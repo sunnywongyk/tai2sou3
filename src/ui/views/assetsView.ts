@@ -244,9 +244,9 @@ export function renderAssetsView(state: LedgerState): string {
 
   return `
     <div class="stack-md">
-      <div class="row-between" style="flex-wrap:wrap">
+      <div class="stack-sm">
         <h1 style="margin:0;font-size:20px;font-weight:800">資產中心</h1>
-        <div class="seg-tabs" role="tablist" aria-label="資產子分類">
+        <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="資產子分類">
           ${([
             ['accounts', '戶口與貸款'],
             ['cards', '信用卡與分期'],

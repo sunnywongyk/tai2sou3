@@ -334,17 +334,16 @@ export function renderDashboardView(
               ${opts.periodSync ? `僅看${escapeHtml(periodSummary.periodLabel)}` : '顯示全期'}
             </button>
           </div>
-          <div class="row-gap">
-            ${state.transactions.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">${svgIcon('download', 'xs')}<span>匯出 CSV</span></button>` : ''}
-            <div class="seg-tabs" role="tablist" aria-label="對帳狀態篩選">
-              ${(['all', 'unreconciled', 'reconciled'] as const)
-                .map(
-                  (mode) =>
-                    `<button type="button" class="seg-tab ${state.txReconcileFilter === mode ? 'active' : ''}" data-reconcile-filter="${mode}">${mode === 'all' ? '全部' : mode === 'unreconciled' ? '未對帳' : '已核對'}</button>`
-                )
-                .join('')}
-            </div>
-          </div>
+          ${state.transactions.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">${svgIcon('download', 'xs')}<span>匯出 CSV</span></button>` : ''}
+        </div>
+
+        <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="對帳狀態篩選">
+          ${(['all', 'unreconciled', 'reconciled'] as const)
+            .map(
+              (mode) =>
+                `<button type="button" class="seg-tab ${state.txReconcileFilter === mode ? 'active' : ''}" data-reconcile-filter="${mode}">${mode === 'all' ? '全部' : mode === 'unreconciled' ? '未對帳' : '已核對'}</button>`
+            )
+            .join('')}
         </div>
 
         <div class="row-gap">

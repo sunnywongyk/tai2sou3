@@ -225,9 +225,9 @@ export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 
 
   return `
     <div class="stack-md">
-      <div class="row-between" style="flex-wrap:wrap">
+      <div class="stack-sm">
         <h1 style="margin:0;font-size:20px;font-weight:800">分析與預算中心</h1>
-        <div class="seg-tabs" role="tablist" aria-label="分析分頁">
+        <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="分析分頁">
           ${([
             ['budget', '預算與預測'],
             ['breakdown', '分類圓餅'],

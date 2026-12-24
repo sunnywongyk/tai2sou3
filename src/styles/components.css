@@ -308,6 +308,23 @@
   box-shadow: var(--shadow-sm);
 }
 
+.seg-tabs.seg-tabs-full {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+}
+
+.seg-tabs.seg-tabs-full .seg-tab {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 6px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .seg-tabs.seg-tabs-6 {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
