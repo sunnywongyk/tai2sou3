@@ -882,11 +882,24 @@ export class Tai2Sou3App {
         </div>`
       : '';
 
+    const iconHome = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/></svg>`;
+    const iconAnalytics = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16V9m5 7V5m5 11v-4"/></svg>`;
+    const iconAssets = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path stroke-linecap="round" d="M2 10h20"/></svg>`;
+    const iconSettings = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>`;
+    const iconEye = this.state.hideBalance
+      ? `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.58 10.58a3 3 0 004.24 4.24M9.88 5.09A9.9 9.9 0 0112 5c6 0 9.5 7 9.5 7a17.2 17.2 0 01-3.17 4.28M6.61 6.61A17.3 17.3 0 002.5 12s3.5 7 9.5 7c1.6 0 3.04-.4 4.3-1.08"/></svg>`
+      : `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="3"/></svg>`;
+    const iconTheme =
+      this.state.generalSettings.theme === 'dark'
+        ? `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>`
+        : `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>`;
+    const iconLock = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path stroke-linecap="round" d="M8 11V7a4 4 0 018 0v4"/></svg>`;
+
     const navItems: Array<[PrimaryTab, string, string]> = [
-      ['dashboard', '總覽', '📒'],
-      ['analytics', '分析預算', '📊'],
-      ['assets', '資產中心', '💼'],
-      ['settings', '設定安全', '⚙️'],
+      ['dashboard', '總覽', iconHome],
+      ['analytics', '報表預算', iconAnalytics],
+      ['assets', '資產卡股', iconAssets],
+      ['settings', '設定安全', iconSettings],
     ];
 
     this.root.innerHTML = `
@@ -895,25 +908,25 @@ export class Tai2Sou3App {
           <div class="brand-lockup">
             <div class="brand-mark">睇數</div>
             <div>
-              <div class="brand-title">睇數 Tai2Sou3</div>
-              <div class="brand-sub">v4.3 · Local-First PWA</div>
+              <div class="brand-title">睇數</div>
+              <div class="brand-sub">香港個人理財引擎 · v4.3</div>
             </div>
           </div>
 
-          <button type="button" class="btn btn-primary btn-block" data-action="open-add-tx" style="padding:12px">+ 快速記帳</button>
+          <button type="button" class="btn btn-block sidebar-cta" data-action="open-add-tx">+ 快速記帳</button>
 
           <nav class="sidebar-nav" aria-label="桌面分頁切換">
             ${navItems
               .map(
                 ([k, label, icon]) =>
-                  `<button type="button" class="sidebar-btn ${tab === k ? 'active' : ''}" data-goto-tab="${k}" aria-current="${tab === k ? 'page' : 'false'}"><span>${icon}</span><span>${label}</span></button>`
+                  `<button type="button" class="sidebar-btn ${tab === k ? 'active' : ''}" data-goto-tab="${k}" aria-current="${tab === k ? 'page' : 'false'}">${icon}<span>${label}</span></button>`
               )
               .join('')}
           </nav>
 
           <div class="sidebar-footer">
-            <div>IndexedDB v2 主儲存 · 零後端追蹤</div>
-            <div style="margin-top:3px">Capacitor iOS / Android 上架就緒</div>
+            <div>IndexedDB v2 本機優先 · 零追蹤</div>
+            <div style="margin-top:3px">AES-256 端對端加密 · 離線 PWA</div>
           </div>
         </aside>
 
@@ -923,19 +936,16 @@ export class Tai2Sou3App {
               <div class="brand-mark">睇數</div>
               <div>
                 <div class="brand-title">睇數</div>
-                <div class="brand-sub">v4.3 PWA</div>
+                <div class="brand-sub">香港個人理財引擎</div>
               </div>
             </div>
             <div class="header-actions">
-              <button type="button" class="icon-btn ${this.state.hideBalance ? 'active' : ''}" data-action="toggle-privacy" title="隱藏或顯示資產金額" aria-label="切換資產隱私模式">
-                ${this.state.hideBalance ? '👁' : '🙈'}
-              </button>
-              <button type="button" class="icon-btn" data-set-theme="${this.state.generalSettings.theme === 'dark' ? 'light' : 'dark'}" title="切換深淺色模式" aria-label="切換深淺色主題">
-                ${this.state.generalSettings.theme === 'dark' ? '☀️' : '🌙'}
-              </button>
+              <button type="button" class="icon-btn emerald-pill" data-goto-tab="analytics" title="報表與預算" aria-label="前往報表與預算">${iconAnalytics}</button>
+              <button type="button" class="icon-btn ${this.state.hideBalance ? 'active' : ''}" data-action="toggle-privacy" title="隱藏或顯示資產金額" aria-label="切換資產隱私模式">${iconEye}</button>
+              <button type="button" class="icon-btn" data-set-theme="${this.state.generalSettings.theme === 'dark' ? 'light' : 'dark'}" title="切換深淺色模式" aria-label="切換深淺色主題">${iconTheme}</button>
               ${
                 this.state.security.pinEnabled
-                  ? `<button type="button" class="icon-btn" data-action="lock-now" title="立即上鎖" aria-label="立即鎖定帳本">🔒</button>`
+                  ? `<button type="button" class="icon-btn" data-action="lock-now" title="立即上鎖" aria-label="立即鎖定帳本">${iconLock}</button>`
                   : ''
               }
             </div>
@@ -945,11 +955,11 @@ export class Tai2Sou3App {
         </div>
 
         <nav class="bottom-nav" aria-label="手機底部導覽">
-          <button type="button" class="nav-item ${tab === 'dashboard' ? 'active' : ''}" data-goto-tab="dashboard" aria-label="總覽與流水"><span>📒</span><span>總覽</span></button>
-          <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="分析與預算"><span>📊</span><span>分析</span></button>
+          <button type="button" class="nav-item ${tab === 'dashboard' ? 'active' : ''}" data-goto-tab="dashboard" aria-label="總覽與流水">${iconHome}<span>總覽</span></button>
+          <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="報表與預算">${iconAnalytics}<span>報表</span></button>
           <button type="button" class="nav-fab" data-action="open-add-tx" aria-label="新增記帳">+</button>
-          <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="資產中心"><span>💼</span><span>資產</span></button>
-          <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="設定與安全"><span>⚙️</span><span>設定</span></button>
+          <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="資產與卡股">${iconAssets}<span>資產</span></button>
+          <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="設定與安全">${iconSettings}<span>設定</span></button>
         </nav>
       </div>
     `;

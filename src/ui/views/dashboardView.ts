@@ -2,7 +2,7 @@ import type { LedgerState, Transaction } from '../../types/ledger.ts';
 import type { StorageHealthReport } from '../../core/storage.ts';
 import { computeNetWorthSummary } from '../../core/ledger.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
-import { computeBudgetSummary } from '../../core/analytics.ts';
+import { computeBudgetSummary, computeMonthlyCashflowTrend } from '../../core/analytics.ts';
 import { escapeHtml, financeMoney, formatDateDisplay, formatMoney } from '../../core/money.ts';
 
 export function filterDashboardTransactions(state: LedgerState, searchQuery: string): Transaction[] {
@@ -27,6 +27,10 @@ export function renderDashboardView(
   const nw = computeNetWorthSummary(state);
   const forecast = computeCashflowForecast(state, 30);
   const budget = computeBudgetSummary(state);
+  const thisMonthTrend = computeMonthlyCashflowTrend(state, 1)[0];
+  const monthInc = thisMonthTrend?.income ?? 0;
+  const monthExp = thisMonthTrend?.expense ?? 0;
+  const stockUnrealizedPnL = financeMoney(nw.stockPricePnLHKD + nw.stockFxPnLHKD);
   const hide = state.hideBalance;
 
   // Filter transactions (asset-only privacy: transactions ALWAYS stay visible!)
@@ -82,14 +86,14 @@ export function renderDashboardView(
                     : '';
                 const rebateBadge =
                   Number(tx.rebateEarned || 0) > 0
-                    ? `<span class="badge positive">+${tx.rebateEarned}${tx.rebateUnit === '飛行里數' ? ' 里' : ' 回贈'}</span>`
+                    ? `<span class="badge warning">+${tx.rebateEarned}${tx.rebateUnit === '飛行里數' ? '里' : '回贈'}</span>`
                     : '';
                 const reimbBadge = tx.reimbursable
                   ? `<span class="badge ${tx.reimbursed ? 'positive' : 'warning'}">${tx.reimbursed ? '已報銷' : '待報銷'}</span>`
                   : '';
                 const tagsHtml = (tx.tags || [])
                   .slice(0, 3)
-                  .map((tg) => `<span class="badge accent">#${escapeHtml(tg)}</span>`)
+                  .map((tg) => `<span class="badge">#${escapeHtml(tg)}</span>`)
                   .join('');
 
                 return `
@@ -115,9 +119,9 @@ export function renderDashboardView(
               <div>
                 <div class="tx-day-header">
                   <span>${escapeHtml(formatDateDisplay(dateStr, state.generalSettings.dateFormat))}</span>
-                  <span class="tabular-nums">
-                    ${dayInc > 0 ? `收 ${formatMoney(financeMoney(dayInc), { respectPrivacy: false })} ` : ''}
-                    ${dayExp > 0 ? `支 ${formatMoney(financeMoney(dayExp), { respectPrivacy: false })}` : ''}
+                  <span class="tabular-nums" style="display:flex;gap:8px">
+                    ${dayInc > 0 ? `<span style="color:var(--positive)">+${formatMoney(financeMoney(dayInc), { respectPrivacy: false })}</span>` : ''}
+                    ${dayExp > 0 ? `<span style="color:var(--danger)">-${formatMoney(financeMoney(dayExp), { respectPrivacy: false })}</span>` : ''}
                   </span>
                 </div>
                 <div class="tx-list">${rows}</div>
@@ -167,29 +171,52 @@ export function renderDashboardView(
   return `
     <div class="stack-md">
       <section class="hero-card" aria-label="資產淨值總覽">
-        <div class="row-between">
-          <div>
-            <div class="hero-label">總資產淨值（HKD · 隱私模式僅遮蔽資產）</div>
-            <div class="hero-amount tabular-nums">${formatMoney(nw.netWorthHKD, { hideBalance: hide })}</div>
+        <div class="hero-inner">
+          <div class="row-between">
+            <span class="hero-label">總資產淨值 (HKD)</span>
+            <div class="row-gap" style="gap:6px">
+              <span class="hero-rebate-pill tabular-nums">可用回贈 ${formatMoney(nw.totalRebateHKD, { hideBalance: hide })}</span>
+              <button type="button" class="btn btn-sm" style="background:rgba(51,65,85,0.7);color:#e2e8f0;padding:3px 9px;font-size:10.5px;border-radius:999px" data-action="toggle-privacy" aria-label="${hide ? '顯示資產金額' : '隱藏資產金額'}">
+                ${hide ? '顯示資產' : '隱藏資產'}
+              </button>
+            </div>
           </div>
-          <button type="button" class="btn btn-sm" style="background:hsla(0,0%,100%,0.14);color:#fff" data-action="toggle-privacy" aria-label="${hide ? '顯示資產金額' : '隱藏資產金額'}">
-            ${hide ? '👁 顯示資產' : '🙈 隱藏資產'}
-          </button>
+          <div class="hero-amount tabular-nums">${formatMoney(nw.netWorthHKD, { hideBalance: hide })}</div>
+          <div class="hero-metrics">
+            <div>
+              <div class="hero-metric-label">流動現金</div>
+              <div class="hero-metric-val tabular-nums">${formatMoney(nw.liquidHKD, { hideBalance: hide })}</div>
+            </div>
+            <div>
+              <div class="hero-metric-label">港美股市值</div>
+              <div class="hero-metric-val stock tabular-nums">${formatMoney(nw.stockHKD, { hideBalance: hide })}</div>
+            </div>
+            <div>
+              <div class="hero-metric-label">${nw.loanDebtHKD > 0 ? '卡數及貸款' : '信用卡欠款'}</div>
+              <div class="hero-metric-val debt tabular-nums">${nw.totalDebtHKD > 0 ? '-' : ''}${formatMoney(nw.totalDebtHKD, { hideBalance: hide })}</div>
+            </div>
+          </div>
         </div>
-        <div class="hero-metrics">
-          <div>
-            <div class="hero-metric-label">流動資金</div>
-            <div class="hero-metric-val tabular-nums">${formatMoney(nw.liquidHKD, { hideBalance: hide })}</div>
+
+        <div class="hero-flow-grid">
+          <div class="hero-flow-box">
+            <div class="hero-flow-label">本月收入</div>
+            <div class="hero-flow-val income tabular-nums">${formatMoney(monthInc, { hideBalance: hide })}</div>
           </div>
-          <div>
-            <div class="hero-metric-label">證券市值</div>
-            <div class="hero-metric-val tabular-nums">${formatMoney(nw.stockHKD, { hideBalance: hide })}</div>
-          </div>
-          <div>
-            <div class="hero-metric-label">卡數及貸款</div>
-            <div class="hero-metric-val tabular-nums" style="color:#fda4af">${formatMoney(nw.totalDebtHKD, { hideBalance: hide })}</div>
+          <div class="hero-flow-box">
+            <div class="hero-flow-label">本月支出</div>
+            <div class="hero-flow-val expense tabular-nums">${formatMoney(monthExp, { hideBalance: hide })}</div>
           </div>
         </div>
+
+        ${
+          state.holdings.length > 0
+            ? `<div class="hero-pnl-strip">
+                <span>股票浮動盈虧（含匯率損益）</span>
+                <strong class="tabular-nums" style="color:${stockUnrealizedPnL >= 0 ? '#34d399' : '#fb7185'}">${formatMoney(stockUnrealizedPnL, { showSign: true, hideBalance: hide })}</strong>
+              </div>`
+            : ''
+        }
       </section>
 
       ${alerts.join('')}
