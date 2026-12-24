@@ -18,6 +18,7 @@ import { processDueCardStatements, processDueSchedules } from '../core/recurring
 import { exportTransactionsCsv } from '../core/reconcile.ts';
 import { buildHongKongDemoState } from '../core/demo.ts';
 import { createUniqueId, escapeHtml, financeMoney, getLocalDateStr } from '../core/money.ts';
+import { resolveLanguage, t } from '../core/i18n.ts';
 import { exportFileCrossPlatform, initBoundVaultHandle, openVaultFromPersonalCloud, scheduleCardDueReminder, triggerHapticLight } from '../platform/bridge.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
@@ -122,7 +123,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '4.4.0 PWA';
+        this.state.appVersion = '4.5.0 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -143,7 +144,7 @@ export class Tai2Sou3App {
         try {
           const activeTab = this.state.activeTab;
           this.state = hydrateAndMigrateState(fresh.raw);
-          this.state.appVersion = '4.4.0 PWA';
+          this.state.appVersion = '4.5.0 PWA';
           this.state.activeTab = activeTab;
           rebuildFinanceState(this.state);
           this.applyTheme(this.state.generalSettings.theme);
@@ -488,6 +489,16 @@ export class Tai2Sou3App {
       return;
     }
 
+    const langBtn = target.closest<HTMLElement>('[data-set-lang]')?.dataset.setLang as 'zh-HK' | 'en' | undefined;
+    if (langBtn) {
+      this.state.generalSettings.language = langBtn;
+      document.documentElement.lang = langBtn;
+      await this.persist();
+      this.render();
+      this.showToast(langBtn === 'en' ? 'Language switched to English' : '已切換為繁體中文（香港）');
+      return;
+    }
+
     const filterTag = target.closest<HTMLElement>('[data-filter-tag]')?.dataset.filterTag;
     if (filterTag) {
       this.state.txTagFilter = filterTag;
@@ -783,7 +794,7 @@ export class Tai2Sou3App {
       }
       case 'load-demo':
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '4.4.0 PWA';
+        this.state.appVersion = '4.5.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本');
@@ -941,10 +952,13 @@ export class Tai2Sou3App {
           canInstallPwa: this.deferredInstallPrompt !== null,
         });
 
+    const lang = resolveLanguage(this.state.generalSettings.language);
+    document.documentElement.lang = lang;
+
     const swUpdateBanner = this.pendingSwWorker
       ? `<div class="alert-banner info" style="margin-bottom:14px">
-          <div><strong class="inline-icon-label">${svgIcon('sparkles', 'sm')}<span>睇數已下載新版本</span></strong><div class="muted">點擊立即更新套用最新離線快取。</div></div>
-          <button type="button" class="btn btn-primary btn-sm" data-action="apply-sw-update">立即更新</button>
+          <div><strong class="inline-icon-label">${svgIcon('sparkles', 'sm')}<span>${escapeHtml(t(lang, 'swUpdateTitle'))}</span></strong><div class="muted">${escapeHtml(t(lang, 'swUpdateDesc'))}</div></div>
+          <button type="button" class="btn btn-primary btn-sm" data-action="apply-sw-update">${escapeHtml(t(lang, 'swUpdateBtn'))}</button>
         </div>`
       : '';
 
@@ -958,10 +972,10 @@ export class Tai2Sou3App {
     const iconLock = svgIcon('lock', 'sm');
 
     const navItems: Array<[PrimaryTab, string, string]> = [
-      ['dashboard', '總覽', iconHome],
-      ['analytics', '報表預算', iconAnalytics],
-      ['assets', '資產卡股', iconAssets],
-      ['settings', '設定安全', iconSettings],
+      ['dashboard', t(lang, 'navDashboard'), iconHome],
+      ['analytics', t(lang, 'navAnalyticsLong'), iconAnalytics],
+      ['assets', t(lang, 'navAssetsLong'), iconAssets],
+      ['settings', t(lang, 'navSettingsLong'), iconSettings],
     ];
 
     this.root.innerHTML = `
@@ -970,18 +984,18 @@ export class Tai2Sou3App {
           <div class="brand-lockup">
             <div class="brand-mark">睇數</div>
             <div>
-              <div class="brand-title">睇數</div>
-              <div class="brand-sub">香港個人理財引擎 · v4.4</div>
+              <div class="brand-title">${escapeHtml(t(lang, 'brandTitle'))}</div>
+              <div class="brand-sub">${escapeHtml(t(lang, 'brandSub'))} · v4.5</div>
             </div>
           </div>
 
-          <button type="button" class="btn btn-block sidebar-cta" data-action="open-add-tx">+ 快速記帳</button>
+          <button type="button" class="btn btn-block sidebar-cta" data-action="open-add-tx">${escapeHtml(t(lang, 'quickAdd'))}</button>
 
           <nav class="sidebar-nav" aria-label="桌面分頁切換">
             ${navItems
               .map(
                 ([k, label, icon]) =>
-                  `<button type="button" class="sidebar-btn ${tab === k ? 'active' : ''}" data-goto-tab="${k}" aria-current="${tab === k ? 'page' : 'false'}">${icon}<span>${label}</span></button>`
+                  `<button type="button" class="sidebar-btn ${tab === k ? 'active' : ''}" data-goto-tab="${k}" aria-current="${tab === k ? 'page' : 'false'}">${icon}<span>${escapeHtml(label)}</span></button>`
               )
               .join('')}
           </nav>
@@ -997,8 +1011,8 @@ export class Tai2Sou3App {
             <div class="brand-lockup">
               <div class="brand-mark">睇數</div>
               <div>
-                <div class="brand-title">睇數</div>
-                <div class="brand-sub">香港個人理財引擎</div>
+                <div class="brand-title">${escapeHtml(t(lang, 'brandTitle'))}</div>
+                <div class="brand-sub">${escapeHtml(t(lang, 'brandSub'))}</div>
               </div>
             </div>
             <div class="header-actions">
@@ -1017,11 +1031,11 @@ export class Tai2Sou3App {
         </div>
 
         <nav class="bottom-nav" aria-label="手機底部導覽">
-          <button type="button" class="nav-item ${tab === 'dashboard' ? 'active' : ''}" data-goto-tab="dashboard" aria-label="總覽與流水">${iconHome}<span>總覽</span></button>
-          <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="報表與預算">${iconAnalytics}<span>報表</span></button>
+          <button type="button" class="nav-item ${tab === 'dashboard' ? 'active' : ''}" data-goto-tab="dashboard" aria-label="總覽與流水">${iconHome}<span>${escapeHtml(t(lang, 'navDashboard'))}</span></button>
+          <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="報表與預算">${iconAnalytics}<span>${escapeHtml(t(lang, 'navAnalytics'))}</span></button>
           <button type="button" class="nav-fab" data-action="open-add-tx" aria-label="新增記帳">+</button>
-          <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="資產與卡股">${iconAssets}<span>資產</span></button>
-          <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="設定與安全">${iconSettings}<span>設定</span></button>
+          <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="資產與卡股">${iconAssets}<span>${escapeHtml(t(lang, 'navAssets'))}</span></button>
+          <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="設定與安全">${iconSettings}<span>${escapeHtml(t(lang, 'navSettings'))}</span></button>
         </nav>
       </div>
     `;

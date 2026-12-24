@@ -22,10 +22,14 @@ const config = {
   plugins: {
     LocalNotifications: {
       smallIcon: 'ic_stat_tai2sou3',
-      iconColor: '#0f766e',
+      iconColor: '#10b981',
     },
     SplashScreen: {
       launchAutoHide: true,
+      backgroundColor: '#0f172a',
+    },
+    StatusBar: {
+      style: 'DARK',
       backgroundColor: '#0f172a',
     },
   },

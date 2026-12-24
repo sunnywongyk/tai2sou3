@@ -1,0 +1,81 @@
+export type AppLanguage = 'zh-HK' | 'en';
+
+const DICT: Record<AppLanguage, Record<string, string>> = {
+  'zh-HK': {
+    brandTitle: '睇數',
+    brandSub: '香港個人理財引擎',
+    quickAdd: '+ 快速記帳',
+    navDashboard: '總覽',
+    navAnalytics: '報表',
+    navAnalyticsLong: '報表預算',
+    navAssets: '資產',
+    navAssetsLong: '資產卡股',
+    navSettings: '設定',
+    navSettingsLong: '設定安全',
+    netWorthLabel: '總資產淨值 (HKD)',
+    availableRebate: '可用回贈',
+    hideAssets: '隱藏資產',
+    showAssets: '顯示資產',
+    liquidCash: '流動現金',
+    stockValue: '港美股市值',
+    cardDebt: '信用卡欠款',
+    periodMonth: '本月',
+    periodLastMonth: '上月',
+    periodQuarter: '近季',
+    periodYear: '本年',
+    periodAll: '全部',
+    txListTitle: '交易流水',
+    settingsTitle: '設定、安全與個人雲端同步',
+    analyticsTitle: '分析與預算中心',
+    assetsTitle: '資產中心',
+    languageLabel: '介面語言 / Language',
+    themeLabel: '支援深淺色模式與系統跟隨',
+    privacySupportBtn: '私隱承諾與診斷',
+    swUpdateTitle: '睇數已下載新版本',
+    swUpdateDesc: '點擊立即更新套用最新離線快取。',
+    swUpdateBtn: '立即更新',
+  },
+  en: {
+    brandTitle: 'Tai2Sou3',
+    brandSub: 'HK Personal Finance Engine',
+    quickAdd: '+ Quick Record',
+    navDashboard: 'Home',
+    navAnalytics: 'Reports',
+    navAnalyticsLong: 'Analytics & Budget',
+    navAssets: 'Assets',
+    navAssetsLong: 'Assets, Cards & Stocks',
+    navSettings: 'Settings',
+    navSettingsLong: 'Settings & Security',
+    netWorthLabel: 'Total Net Worth (HKD)',
+    availableRebate: 'Rebate',
+    hideAssets: 'Hide Assets',
+    showAssets: 'Show Assets',
+    liquidCash: 'Liquid Cash',
+    stockValue: 'Equities Value',
+    cardDebt: 'Card Balance',
+    periodMonth: 'Month',
+    periodLastMonth: 'Last Mo',
+    periodQuarter: 'Quarter',
+    periodYear: 'Year',
+    periodAll: 'All',
+    txListTitle: 'Transactions',
+    settingsTitle: 'Settings, Security & Cloud Vault',
+    analyticsTitle: 'Analytics & Budget Center',
+    assetsTitle: 'Assets Center',
+    languageLabel: 'Language / 介面語言',
+    themeLabel: 'Light, Dark, or Follow System',
+    privacySupportBtn: 'Privacy & Diagnostics',
+    swUpdateTitle: 'Update Ready',
+    swUpdateDesc: 'Tap to reload with the latest offline cache.',
+    swUpdateBtn: 'Update Now',
+  },
+};
+
+export function resolveLanguage(lang?: string): AppLanguage {
+  return lang === 'en' ? 'en' : 'zh-HK';
+}
+
+export function t(lang: AppLanguage | undefined, key: string): string {
+  const code = resolveLanguage(lang);
+  return DICT[code][key] || DICT['zh-HK'][key] || key;
+}

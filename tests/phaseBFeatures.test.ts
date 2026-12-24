@@ -17,6 +17,7 @@ import { computeBudgetSummary, computePeriodCashflowSummary } from '../src/core/
 import { mergeVaultStates } from '../src/core/cloudSync.ts';
 import { fetchLiveFxRates } from '../src/core/liveFx.ts';
 import { buildCardDueIcsContent } from '../src/platform/bridge.ts';
+import { resolveLanguage, t } from '../src/core/i18n.ts';
 
 describe('Phase B — Merchant Smart Memory, AA Split Bill, 3-Way Merge, Dual FX & ICS', () => {
   it('learns merchant category, subcategory, and payment source from transaction history', () => {
@@ -202,5 +203,12 @@ describe('Phase B — Merchant Smart Memory, AA Split Bill, 3-Way Merge, Dual FX
     expect(ics).toContain('RRULE:FREQ=MONTHLY;BYMONTHDAY=12');
     expect(ics).toContain('TRIGGER:-P1D');
     expect(ics).toContain('HSBC Red');
+  });
+
+  it('resolves bilingual zh-HK and en translations with safe zh-HK fallback', () => {
+    expect(resolveLanguage(undefined)).toBe('zh-HK');
+    expect(resolveLanguage('en')).toBe('en');
+    expect(t('zh-HK', 'netWorthLabel')).toBe('總資產淨值 (HKD)');
+    expect(t('en', 'netWorthLabel')).toBe('Total Net Worth (HKD)');
   });
 });

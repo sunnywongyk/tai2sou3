@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>私隱政策 Privacy Policy — 睇數 Tai2Sou3</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #0f172a; --card: #1e293b; --fg: #f8fafc; --muted: #94a3b8; --accent: #10b981; --border: #334155; }
+    @media (prefers-color-scheme: light) {
+      :root { --bg: #f8fafc; --card: #ffffff; --fg: #0f172a; --muted: #475569; --accent: #059669; --border: #e2e8f0; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang HK", "Noto Sans TC", sans-serif; background: var(--bg); color: var(--fg); line-height: 1.7; padding: 24px 16px 64px; }
+    main { max-width: 780px; margin: 0 auto; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; margin-top: 16px; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    h2 { margin: 22px 0 8px; font-size: 17px; color: var(--accent); }
+    p, li { font-size: 14.5px; color: var(--fg); }
+    .muted { color: var(--muted); font-size: 13px; }
+    a { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; background: rgba(16,185,129,0.16); color: var(--accent); font-size: 12px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <p><a href="./">← 返回 睇數 Tai2Sou3</a> · <a href="./support.html">技術支援 Support</a></p>
+    <h1>睇數 Tai2Sou3 私隱政策 · Privacy Policy</h1>
+    <p class="muted">最後更新 Last Updated: 2026-12-24 · <span class="badge">Data Not Collected · 零資料收集</span></p>
+
+    <section class="card">
+      <h2>繁體中文（香港）— Local-First 零追蹤私隱承諾</h2>
+      <p><strong>睇數（Tai2Sou3）</strong> 是一款以「本機優先（Local-First）」為核心設計的香港個人理財與記帳應用程式。我們深信你的財務資料只屬於你本人。</p>
+      <ul>
+        <li><strong>零後端伺服器與零帳號收集</strong>：你的所有戶口結餘、信用卡資料、交易流水、股票持倉、預算與備註，均僅儲存於你裝置本機的 IndexedDB 儲存空間內，絕不會上傳至任何開發者伺服器。</li>
+        <li><strong>零第三方追蹤與廣告</strong>：本應用不包含任何廣告 SDK、行為追蹤器（Analytics）、裝置指紋或第三方資料仲介。</li>
+        <li><strong>端對端加密個人雲端備份（.t2s.enc）</strong>：當你選擇將備份存至個人 iCloud Drive 或 Google Drive 時，檔案會先在你的裝置上以 <code>PBKDF2-SHA256 + AES-GCM-256</code> 完成端對端加密。密碼僅由你掌控，開發者與雲端供應商均無法解密內容。</li>
+        <li><strong>選用公開參考匯率請求</strong>：僅當你主動點擊「同步即時匯率」時，裝置會向公開免費匯率端點（<code>open.er-api.com</code> 或 <code>cdn.jsdelivr.net</code>）發送不含任何個人或帳本資料的唯讀 GET 請求。</li>
+        <li><strong>密碼鎖與生物辨識</strong>：6 位數安全密碼經本機 PBKDF2-SHA256 單向雜湊保存；原生版本之 Face ID / Touch ID 驗證完全由 iOS / Android 作業系統安全晶片處理，本應用無法存取你的生物特徵資料。</li>
+        <li><strong>非金融中介聲明</strong>：睇數僅為個人記帳與資產整理工具，不提供投資意見、證券買賣執行或任何資金託管服務。</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>English — Privacy Policy (App Store &amp; Google Play Compliance)</h2>
+      <p><strong>Tai2Sou3 (睇數)</strong> is built on a strict <strong>Local-First, Zero-Tracking</strong> architecture. We do not operate user accounts or backend databases, and we never collect, sell, or share your personal or financial information.</p>
+      <ul>
+        <li><strong>Data Not Collected</strong>: All accounts, credit cards, transactions, investment holdings, budgets, and notes remain exclusively on your device in local IndexedDB storage.</li>
+        <li><strong>No Ads or Analytics</strong>: Tai2Sou3 contains zero advertising SDKs, behavioral trackers, or third-party telemetry.</li>
+        <li><strong>End-to-End Encrypted Personal Cloud Backups</strong>: Optional <code>.t2s.enc</code> vault exports are encrypted locally using Web Crypto <code>PBKDF2-SHA256</code> (150,000 iterations) and <code>AES-GCM-256</code> before being saved to your personal iCloud Drive, Google Drive, or local storage.</li>
+        <li><strong>Optional Public FX Lookup</strong>: When you manually tap "Sync Live FX", the app makes an anonymous read-only GET request to public exchange-rate endpoints without transmitting any user or ledger data.</li>
+        <li><strong>Data Deletion</strong>: Because all data resides locally on your device, you can permanently delete all data anytime via <em>Settings → Clear All Data</em> or by uninstalling the app.</li>
+      </ul>
+      <p class="muted">Contact / Support: <a href="https://github.com/sunnywongyk/tai2sou3/issues">github.com/sunnywongyk/tai2sou3/issues</a></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -4,6 +4,7 @@ import { getCardAvailableLimitHKD, getCardInstallmentReservedHKD } from '../../c
 import { evaluateHoldingPnL, getTickerInfo, isHKStampExemptETF, mergeHoldingsByTicker } from '../../core/stocks.ts';
 import { computeReconcileSummary } from '../../core/reconcile.ts';
 import { escapeHtml, formatMoney, getCurrencyRate } from '../../core/money.ts';
+import { resolveLanguage, t } from '../../core/i18n.ts';
 import { accountTypeIcon, svgIcon } from '../icons.ts';
 
 export function renderAssetsView(state: LedgerState): string {
@@ -246,10 +247,11 @@ export function renderAssetsView(state: LedgerState): string {
     `;
   }
 
+  const lang = resolveLanguage(state.generalSettings.language);
   return `
     <div class="stack-md">
       <div class="stack-sm">
-        <h1 style="margin:0;font-size:20px;font-weight:800">資產中心</h1>
+        <h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(t(lang, 'assetsTitle'))}</h1>
         <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="資產子分類">
           ${([
             ['accounts', '戶口與貸款'],

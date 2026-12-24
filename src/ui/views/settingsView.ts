@@ -2,6 +2,7 @@ import type { LedgerState, ThemeMode } from '../../types/ledger.ts';
 import type { LocalSnapshotRecord, StorageHealthReport } from '../../core/storage.ts';
 import { getBoundVaultFilename, getPlatformCapabilities, hasBoundVaultHandle } from '../../platform/bridge.ts';
 import { escapeHtml, formatMoney } from '../../core/money.ts';
+import { resolveLanguage, t } from '../../core/i18n.ts';
 import { svgIcon } from '../icons.ts';
 
 export function renderSettingsView(
@@ -12,12 +13,13 @@ export function renderSettingsView(
   const kb = health ? (health.bytes / 1024).toFixed(1) : '0.0';
   const caps = getPlatformCapabilities();
   const boundName = getBoundVaultFilename();
+  const lang = resolveLanguage(state.generalSettings.language);
 
   return `
     <div class="stack-md">
       <div class="row-between" style="flex-wrap:wrap">
-        <h1 style="margin:0;font-size:20px;font-weight:800">設定、安全與個人雲端同步</h1>
-        <button type="button" class="btn btn-sm btn-secondary" data-action="open-privacy-sheet">${svgIcon('shield', 'xs')}<span>私隱承諾與診斷</span></button>
+        <h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(t(lang, 'settingsTitle'))}</h1>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="open-privacy-sheet">${svgIcon('shield', 'xs')}<span>${escapeHtml(t(lang, 'privacySupportBtn'))}</span></button>
       </div>
 
       ${
@@ -37,8 +39,8 @@ export function renderSettingsView(
         <!-- Appearance & General Finance Preferences -->
         <section class="card stack-sm">
           <h2 class="section-title">介面外觀與一般財務偏好</h2>
-          <div class="row-between">
-            <span class="muted">支援深淺色模式與系統跟隨</span>
+          <div class="row-between" style="flex-wrap:wrap;gap:8px">
+            <span class="muted">${escapeHtml(t(lang, 'themeLabel'))}</span>
             <div class="seg-tabs">
               ${(['system', 'light', 'dark'] as ThemeMode[])
                 .map(
@@ -46,6 +48,13 @@ export function renderSettingsView(
                     `<button type="button" class="seg-tab ${state.generalSettings.theme === m ? 'active' : ''}" data-set-theme="${m}">${m === 'system' ? '跟隨系統' : m === 'light' ? '淺色' : '深色'}</button>`
                 )
                 .join('')}
+            </div>
+          </div>
+          <div class="row-between" style="flex-wrap:wrap;gap:8px;padding-top:6px;border-top:1px solid var(--border-subtle)">
+            <span class="muted">${escapeHtml(t(lang, 'languageLabel'))}</span>
+            <div class="seg-tabs">
+              <button type="button" class="seg-tab ${lang === 'zh-HK' ? 'active' : ''}" data-set-lang="zh-HK">繁體中文</button>
+              <button type="button" class="seg-tab ${lang === 'en' ? 'active' : ''}" data-set-lang="en">English</button>
             </div>
           </div>
           <div class="form-grid-2" style="padding-top:8px;border-top:1px solid var(--border-subtle)">

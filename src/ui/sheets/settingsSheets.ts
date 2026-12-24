@@ -734,6 +734,10 @@ export function openPrivacyAndLegalSheet(ctx: AppContext): void {
             <li><strong>非金融中介聲明</strong>：睇數純屬個人記帳與資產整理工具，不涉及證券交易執行、投資建議或資金託管。</li>
           </ul>
         </div>
+        <div class="row-gap" style="flex-wrap:wrap">
+          <a class="btn btn-secondary btn-sm" href="./privacy.html" target="_blank" rel="noopener">完整私隱政策網頁 (Privacy Policy)</a>
+          <a class="btn btn-secondary btn-sm" href="./support.html" target="_blank" rel="noopener">使用教學與支援 (Support)</a>
+        </div>
         <div class="row-gap">
           <button type="button" class="btn btn-secondary btn-block" data-export-diag>${svgIcon('activity', 'xs')}<span>匯出去識別化診斷檔（不含金額與私隱）</span></button>
         </div>

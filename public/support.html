@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>技術支援與常見問題 Support — 睇數 Tai2Sou3</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #0f172a; --card: #1e293b; --fg: #f8fafc; --muted: #94a3b8; --accent: #10b981; --border: #334155; }
+    @media (prefers-color-scheme: light) {
+      :root { --bg: #f8fafc; --card: #ffffff; --fg: #0f172a; --muted: #475569; --accent: #059669; --border: #e2e8f0; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang HK", "Noto Sans TC", sans-serif; background: var(--bg); color: var(--fg); line-height: 1.7; padding: 24px 16px 64px; }
+    main { max-width: 780px; margin: 0 auto; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; margin-top: 16px; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    h2 { margin: 20px 0 8px; font-size: 16px; color: var(--accent); }
+    p, li { font-size: 14.5px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main>
+    <p><a href="./">← 返回 睇數 Tai2Sou3</a> · <a href="./privacy.html">私隱政策 Privacy Policy</a></p>
+    <h1>睇數 Tai2Sou3 技術支援 · Support &amp; FAQ</h1>
+    <p class="muted">香港 Local-First 全能理財記帳 PWA / iOS / Android</p>
+
+    <section class="card">
+      <h2>1. 如何在 iPhone / Android 安裝為獨立離線 App？</h2>
+      <ul>
+        <li><strong>iPhone / iPad (Safari)</strong>：開啟睇數網頁 → 點底部「分享」按鈕 → 選擇「加入主畫面」，即可全屏及完全離線使用。</li>
+        <li><strong>Android (Chrome / Edge)</strong>：點選設定頁中的「立即安裝」提示，或由瀏覽器選單點「安裝應用程式」。</li>
+      </ul>
+
+      <h2>2. 如何在手機與電腦之間安全同步帳本？</h2>
+      <p>前往 <strong>設定 → 個人雲端端對端加密同步</strong>，匯出 <code>.t2s.enc</code> 加密檔存到你的 iCloud Drive 或 Google Drive。在另一部裝置點「匯入／還原」並選擇<strong>「智慧合併兩機紀錄」</strong>，系統會保留雙方新增交易、同步刪除紀錄並自動重算所有戶口、卡數與持倉結餘。</p>
+
+      <h2>3. 什麼是 AA 夾錢分帳與 PayMe/FPS 收款？</h2>
+      <p>記帳支出時勾選「AA 夾錢分帳」並填寫你的個人份額，系統會以全額計算信用卡帳單與回贈，但只把你的個人份額計入本月支出與預算；朋友經 PayMe/FPS 還款後，點開該筆交易按「PayMe/FPS 已收款」即可直接入帳銀行／錢包而不重複計入個人收入。</p>
+
+      <h2>4. 忘記 6 位數安全密碼點算？</h2>
+      <p>由於睇數絕不設有雲端伺服器，開發者無法代為重設密碼。你可以在解鎖畫面點「忘記密碼？」清除本機資料，然後重新匯入你的 <code>.t2s.enc</code> 加密備份。</p>
+
+      <h2>5. 回報問題與功能建議 / Contact Support</h2>
+      <p>如遇任何問題，可在 App 內「設定 → 私隱承諾與診斷」匯出<strong>去識別化診斷檔（零金額、零私隱）</strong>，並透過 GitHub Issues 提交：</p>
+      <p><a href="https://github.com/sunnywongyk/tai2sou3/issues">https://github.com/sunnywongyk/tai2sou3/issues</a></p>
+    </section>
+  </main>
+</body>
+</html>

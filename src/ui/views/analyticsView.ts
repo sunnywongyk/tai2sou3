@@ -10,6 +10,7 @@ import {
 } from '../../core/analytics.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
 import { escapeHtml, formatMoney } from '../../core/money.ts';
+import { resolveLanguage, t } from '../../core/i18n.ts';
 
 export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 30): string {
   const hide = state.hideBalance;
@@ -223,10 +224,11 @@ export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 
     `;
   }
 
+  const lang = resolveLanguage(state.generalSettings.language);
   return `
     <div class="stack-md">
       <div class="stack-sm">
-        <h1 style="margin:0;font-size:20px;font-weight:800">分析與預算中心</h1>
+        <h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(t(lang, 'analyticsTitle'))}</h1>
         <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="分析分頁">
           ${([
             ['budget', '預算與預測'],
