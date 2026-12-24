@@ -42,6 +42,12 @@ interface CapacitorPluginsLike {
   Haptics?: {
     impact?: (opts?: { style?: string }) => Promise<void>;
   };
+  Filesystem?: {
+    writeFile?: (opts: { path: string; data: string; directory?: string; encoding?: string }) => Promise<{ uri?: string }>;
+  };
+  Share?: {
+    share?: (opts: { title?: string; text?: string; url?: string; files?: string[] }) => Promise<unknown>;
+  };
 }
 
 interface WindowWithPlatform extends Window {
@@ -141,14 +147,78 @@ async function ensureWritePermission(handle: FileSystemFileHandleLike): Promise<
 }
 
 /**
+ * Cross-platform file export supporting:
+ * 1) Capacitor Native (Filesystem CACHE + Native Share Sheet — avoids WKWebView <a download> failure)
+ * 2) iOS/Mobile Web Share Sheet (`navigator.canShare({ files })` -> Save directly to iCloud Drive / Files / AirDrop)
+ * 3) Universal browser Blob download fallback
+ */
+export async function exportFileCrossPlatform(
+  filename: string,
+  content: string,
+  mime = 'application/json'
+): Promise<'capacitor-share' | 'web-share' | 'download'> {
+  const win = typeof window !== 'undefined' ? (window as WindowWithPlatform) : null;
+  if (
+    win?.Capacitor?.isNativePlatform?.() &&
+    win.Capacitor.Plugins?.Filesystem?.writeFile &&
+    win.Capacitor.Plugins?.Share?.share
+  ) {
+    try {
+      const writeRes = await win.Capacitor.Plugins.Filesystem.writeFile({
+        path: filename,
+        data: content,
+        directory: 'CACHE',
+        encoding: 'utf8',
+      });
+      if (writeRes?.uri) {
+        await win.Capacitor.Plugins.Share.share({
+          title: filename,
+          url: writeRes.uri,
+          files: [writeRes.uri],
+        });
+        return 'capacitor-share';
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+    }
+  }
+
+  // Prefer native iOS/Mobile Share Sheet when sharing files is supported
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File !== 'undefined') {
+      const shareFile = new File([content], filename, { type: mime });
+      const navWithCanShare = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
+      if (typeof navWithCanShare.canShare === 'function' && navWithCanShare.canShare({ files: [shareFile] })) {
+        await navigator.share({ files: [shareFile], title: filename });
+        return 'web-share';
+      }
+    }
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+  }
+
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return 'download';
+}
+
+/**
  * One-click write to a bound encrypted Vault file (e.g. inside the user's iCloud Drive or Google Drive local folder)
- * using File System Access API when supported (persisting handle in IndexedDB across reloads), falling back to download.
+ * using File System Access API when supported (persisting handle in IndexedDB across reloads),
+ * falling back to Capacitor Share / iOS Web Share Sheet / download.
  */
 export async function saveVaultToPersonalCloud(
   suggestedFilename: string,
   jsonContent: string,
   rebind = false
-): Promise<{ mode: 'fs-access' | 'download'; filename: string }> {
+): Promise<{ mode: 'fs-access' | 'capacitor-share' | 'web-share' | 'download'; filename: string }> {
   const win = window as WindowWithPlatform;
   if (typeof win.showSaveFilePicker === 'function') {
     try {
@@ -177,16 +247,8 @@ export async function saveVaultToPersonalCloud(
     }
   }
 
-  const blob = new Blob([jsonContent], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = suggestedFilename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  return { mode: 'download', filename: suggestedFilename };
+  const mode = await exportFileCrossPlatform(suggestedFilename, jsonContent, 'application/json');
+  return { mode, filename: suggestedFilename };
 }
 
 export async function openVaultFromPersonalCloud(): Promise<{ text: string; filename: string } | null> {
@@ -208,6 +270,44 @@ export async function openVaultFromPersonalCloud(): Promise<{ text: string; file
     return { text: await file.text(), filename: file.name };
   }
   return null;
+}
+
+/**
+ * Generates an RFC-5545 `.ics` calendar reminder file for credit card payment due dates
+ * (works 100% offline on iOS Calendar, macOS Calendar, and Google Calendar with 1-day advance alarm).
+ */
+export function buildCardDueIcsContent(
+  cardName: string,
+  dueDateISO: string,
+  amountHKD: number,
+  dueDay?: number
+): string {
+  const cleanDate = dueDateISO.replace(/-/g, '');
+  const uid = `tai2sou3-due-${cleanDate}-${Math.random().toString(36).slice(2, 8)}@tai2sou3.hk`;
+  const nowStamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+  const rrule = dueDay && dueDay >= 1 && dueDay <= 28 ? `\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=${dueDay}` : '';
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Tai2Sou3//HK Personal Finance PWA//ZH',
+    'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    `DTSTAMP:${nowStamp}`,
+    `DTSTART:${cleanDate}T090000`,
+    `DTEND:${cleanDate}T093000${rrule}`,
+    `SUMMARY:${esc(`睇數還款提醒：${cardName}`)}`,
+    `DESCRIPTION:${esc(`預計結欠 $${amountHKD.toFixed(2)} HKD，請於截止日前繳清卡數避免利息。`)}`,
+    'BEGIN:VALARM',
+    'TRIGGER:-P1D',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${esc(`明日為 ${cardName} 還款到期日`)}`,
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
 }
 
 export async function requestAndSendLocalReminder(title: string, body: string): Promise<boolean> {
@@ -238,8 +338,9 @@ export async function requestAndSendLocalReminder(title: string, body: string): 
 export async function scheduleCardDueReminder(
   cardName: string,
   dueDateISO: string,
-  amountHKD: number
-): Promise<'capacitor' | 'web' | 'unavailable'> {
+  amountHKD: number,
+  dueDay?: number
+): Promise<'capacitor' | 'ics' | 'web' | 'unavailable'> {
   const title = `睇數還款提醒：${cardName}`;
   const body = `${dueDateISO} 到期還款 $${amountHKD.toFixed(2)} HKD，請記得於截止日前繳清。`;
   const win = typeof window !== 'undefined' ? (window as WindowWithPlatform) : null;
@@ -256,8 +357,16 @@ export async function scheduleCardDueReminder(
       return 'unavailable';
     }
   }
-  const ok = await requestAndSendLocalReminder(title, body);
-  return ok ? 'web' : 'unavailable';
+  // On Web/PWA, export an offline RFC-5545 .ics calendar event so iOS/macOS/Android Calendar alerts on the exact due date
+  try {
+    const ics = buildCardDueIcsContent(cardName, dueDateISO, amountHKD, dueDay);
+    const safeName = cardName.replace(/[^\w\u4e00-\u9fff-]+/g, '_');
+    await exportFileCrossPlatform(`tai2sou3_due_${safeName}_${dueDateISO}.ics`, ics, 'text/calendar;charset=utf-8');
+    return 'ics';
+  } catch {
+    const ok = await requestAndSendLocalReminder(title, body);
+    return ok ? 'web' : 'unavailable';
+  }
 }
 
 export async function requestBiometricUnlock(reason = '解鎖睇數帳本'): Promise<{ available: boolean; verified: boolean }> {

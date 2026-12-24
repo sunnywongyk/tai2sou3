@@ -3,7 +3,7 @@ import type { AppContext } from './sheetManager.ts';
 import { createUniqueId, escapeHtml, financeMoney, getLocalDateStr } from '../../core/money.ts';
 import { processDueSchedules, saveRecurringSchedule } from '../../core/recurring.ts';
 import { hashPin, verifyPin } from '../../core/crypto.ts';
-import { buildEncryptedCloudVault, computeStateFingerprint, inspectAndImportVault } from '../../core/cloudSync.ts';
+import { buildEncryptedCloudVault, computeStateFingerprint, inspectAndImportVault, mergeVaultStates } from '../../core/cloudSync.ts';
 import { buildDeidentifiedDiagnostics } from '../../core/ledger.ts';
 import { fetchLiveFxRates } from '../../core/liveFx.ts';
 import { importStatementCsv } from '../../core/reconcile.ts';
@@ -578,6 +578,8 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
           ctx.showToast(
             saved.mode === 'fs-access'
               ? `已直接加密同步至檔案：${saved.filename}`
+              : saved.mode === 'capacitor-share' || saved.mode === 'web-share'
+              ? `已透過原生分享匯出加密 Vault：${saved.filename}`
               : `已下載加密 Vault：${saved.filename}`
           );
         } catch (err) {
@@ -591,21 +593,56 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
 
 export async function handleVaultFileImport(ctx: AppContext, rawText: string): Promise<void> {
   const confirmRestore = (preview: Awaited<ReturnType<typeof inspectAndImportVault>>) => {
-    const conflictNote = preview.isOlderThanLocal ? '注意：此備份時間早於你上次本機同步時間！' : '';
-    ctx.openConfirmSheet({
-      title: `確認還原${preview.isEncrypted ? '加密 Vault' : 'JSON 備份'}？`,
-      message: `${conflictNote} 內容包含 ${preview.accountCount} 個戶口、${preview.cardCount} 張信用卡、${preview.txCount} 筆交易、${preview.holdingCount} 隻持倉。還原前會先為現有資料建立本機快照。`,
-      confirmLabel: '確認還原',
-      onConfirm: async () => {
-        await ctx.storage.createRollingSnapshot(ctx.getState(), '匯入備份前自動快照');
-        preview.state.cloudSync.lastSyncAt = new Date().toISOString();
-        ctx.setState(preview.state);
-        ctx.applyTheme(preview.state.generalSettings.theme);
-        await ctx.persist('完成 Vault 備份還原');
-        ctx.render();
-        ctx.showToast(`已成功還原 ${preview.txCount} 筆交易（兼容 v3/v4 格式）`);
-      },
-    });
+    const local = ctx.getState();
+    const hasLocalData = local.transactions.length > 0 || local.accounts.length > 0 || local.creditCards.length > 0;
+    const conflictNote = preview.isOlderThanLocal
+      ? `<div class="badge warning" style="align-self:flex-start">注意：此備份時間早於本機上次同步時間</div>`
+      : '';
+
+    ctx.openSheet(
+      `還原或合併${preview.isEncrypted ? '加密 Vault' : 'JSON 備份'}`,
+      `
+        <div class="stack-md">
+          ${conflictNote}
+          <div class="card" style="background:var(--bg-surface-muted);padding:12px;font-size:13px">
+            <strong>備份檔內容預覽</strong>
+            <div class="muted" style="margin-top:4px">${preview.accountCount} 個戶口 · ${preview.cardCount} 張信用卡 · ${preview.txCount} 筆交易 · ${preview.holdingCount} 隻持倉</div>
+            <div class="muted" style="margin-top:2px">匯出時間：${escapeHtml(preview.exportedAt.replace('T', ' ').slice(0, 16))}</div>
+          </div>
+          <p class="muted" style="margin:0">操作前會自動為現有本機帳本建立一個還原點快照。</p>
+          ${
+            hasLocalData
+              ? `<button type="button" class="btn btn-primary btn-block" data-vault-merge>智慧合併兩機紀錄（保留本機＋併入新交易，推薦）</button>`
+              : ''
+          }
+          <button type="button" class="btn ${hasLocalData ? 'btn-secondary' : 'btn-primary'} btn-block" data-vault-overwrite>完整覆蓋還原（以備份檔完全取代本機）</button>
+        </div>
+      `,
+      (panel) => {
+        panel.querySelector('[data-vault-merge]')?.addEventListener('click', async () => {
+          await ctx.storage.createRollingSnapshot(ctx.getState(), '智慧合併備份前自動快照');
+          const res = mergeVaultStates(ctx.getState(), preview.state);
+          res.merged.cloudSync.lastSyncAt = new Date().toISOString();
+          ctx.setState(res.merged);
+          ctx.applyTheme(res.merged.generalSettings.theme);
+          await ctx.persist('完成雙機 Vault 智慧合併');
+          ctx.closeSheet();
+          ctx.render();
+          ctx.showToast(`智慧合併完成：新增 ${res.addedTx} 筆、更新 ${res.updatedTx} 筆交易（已重算全部結餘）`);
+        });
+
+        panel.querySelector('[data-vault-overwrite]')?.addEventListener('click', async () => {
+          await ctx.storage.createRollingSnapshot(ctx.getState(), '匯入備份前自動快照');
+          preview.state.cloudSync.lastSyncAt = new Date().toISOString();
+          ctx.setState(preview.state);
+          ctx.applyTheme(preview.state.generalSettings.theme);
+          await ctx.persist('完成 Vault 備份還原');
+          ctx.closeSheet();
+          ctx.render();
+          ctx.showToast(`已成功還原 ${preview.txCount} 筆交易（兼容 v3/v4 格式）`);
+        });
+      }
+    );
   };
 
   try {

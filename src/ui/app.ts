@@ -18,13 +18,14 @@ import { processDueCardStatements, processDueSchedules } from '../core/recurring
 import { exportTransactionsCsv } from '../core/reconcile.ts';
 import { buildHongKongDemoState } from '../core/demo.ts';
 import { createUniqueId, escapeHtml, financeMoney, getLocalDateStr } from '../core/money.ts';
-import { initBoundVaultHandle, openVaultFromPersonalCloud, triggerHapticLight } from '../platform/bridge.ts';
+import { exportFileCrossPlatform, initBoundVaultHandle, openVaultFromPersonalCloud, scheduleCardDueReminder, triggerHapticLight } from '../platform/bridge.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
 import { mountLockScreen } from './lockScreen.ts';
 import { applyOnboardingForm, renderOnboardingView } from './onboarding.ts';
 import { filterDashboardTransactions, renderDashboardTxFeed, renderDashboardView } from './views/dashboardView.ts';
 import { renderAnalyticsView } from './views/analyticsView.ts';
+import { computeNextDueDateISO } from '../core/cards.ts';
 import { renderAssetsView } from './views/assetsView.ts';
 import { renderSettingsView } from './views/settingsView.ts';
 import { SheetManager, type AppContext } from './sheets/sheetManager.ts';
@@ -33,6 +34,7 @@ import {
   openAddAccountSheet,
   openAddCardSheet,
   openAddInstallmentSheet,
+  openBatchHoldingPricesSheet,
   openEarlySettleInstallmentSheet,
   openEditAccountSheet,
   openEditCardSheet,
@@ -543,6 +545,26 @@ export class Tai2Sou3App {
       return;
     }
 
+    const reminderCardId = target.closest<HTMLElement>('[data-card-due-reminder]')?.dataset.cardDueReminder;
+    if (reminderCardId) {
+      const c = this.state.creditCards.find((x) => x.id === reminderCardId);
+      if (c) {
+        const dueISO = computeNextDueDateISO(c, getLocalDateStr());
+        const dueAmt = Math.max(0, financeMoney(c.billedAmount + c.unbilledAmount - c.prepaidBalance));
+        const mode = await scheduleCardDueReminder(c.name, dueISO, dueAmt, c.dueDay);
+        if (mode === 'capacitor') {
+          this.showToast(`已排程原生通知：${c.name} 將於 ${dueISO} 09:00 提醒還款`);
+        } else if (mode === 'ics') {
+          this.showToast(`已匯出「${c.name}」每月 ${c.dueDay} 號還款日曆提醒（.ics）`);
+        } else if (mode === 'web') {
+          this.showToast(`已發送「${c.name}」還款提醒通知`);
+        } else {
+          this.showToast('目前裝置不支援通知或日曆匯出', { isError: true });
+        }
+      }
+      return;
+    }
+
     const lockCardId = target.closest<HTMLElement>('[data-lock-statement]')?.dataset.lockStatement;
     if (lockCardId) {
       const c = this.state.creditCards.find((x) => x.id === lockCardId);
@@ -780,6 +802,9 @@ export class Tai2Sou3App {
       case 'open-add-installment':
         openAddInstallmentSheet(this.ctx);
         break;
+      case 'open-batch-stock-prices':
+        openBatchHoldingPricesSheet(this.ctx);
+        break;
       case 'open-budget-sheet':
         openBudgetAndSinkingSheet(this.ctx);
         break;
@@ -887,15 +912,9 @@ export class Tai2Sou3App {
   }
 
   private downloadTextFile(filename: string, content: string, mime: string): void {
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    void exportFileCrossPlatform(filename, content, mime).catch(() => {
+      // User canceled Share Sheet or export failed gracefully
+    });
   }
 
   render(resetScroll = false): void {

@@ -56,6 +56,7 @@ function openPrimaryDb(): Promise<IDBDatabase> {
 export class LedgerStorage {
   private recoveryCompleted = false;
   private lastPersistedBytes = 0;
+  private writeQueue: Promise<boolean> = Promise.resolve(true);
   private readonly tabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   private channel: BroadcastChannel | null = null;
   private listeners = new Set<() => void>();
@@ -159,41 +160,47 @@ export class LedgerStorage {
     const serialized = JSON.stringify(state);
     this.lastPersistedBytes = serialized.length;
 
-    try {
-      const db = await openPrimaryDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(IDB_STORE_LEDGER, 'readwrite');
-        tx.objectStore(IDB_STORE_LEDGER).put(
-          { savedAt: new Date().toISOString(), schemaVersion: state.schemaVersion, payload: serialized },
-          IDB_PRIMARY_KEY
-        );
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-      db.close();
-
-      if (options.snapshotReason) {
-        await this.createRollingSnapshot(state, options.snapshotReason, serialized);
-      }
-
-      // Mirror lightweight theme preference only to localStorage (never full 5MB ledger!)
+    const runWrite = async (): Promise<boolean> => {
       try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('tai2sou3_theme', state.generalSettings.theme || 'system');
+        const db = await openPrimaryDb();
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE_LEDGER, 'readwrite');
+          tx.objectStore(IDB_STORE_LEDGER).put(
+            { savedAt: new Date().toISOString(), schemaVersion: state.schemaVersion, payload: serialized },
+            IDB_PRIMARY_KEY
+          );
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+
+        if (options.snapshotReason) {
+          await this.createRollingSnapshot(state, options.snapshotReason, serialized);
         }
-      } catch {
-        // Ignore
-      }
 
-      try {
-        this.channel?.postMessage({ type: 'ledger_saved', tabId: this.tabId, savedAt: new Date().toISOString() });
+        // Mirror lightweight theme preference only to localStorage (never full 5MB ledger!)
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('tai2sou3_theme', state.generalSettings.theme || 'system');
+          }
+        } catch {
+          // Ignore
+        }
+
+        try {
+          this.channel?.postMessage({ type: 'ledger_saved', tabId: this.tabId, savedAt: new Date().toISOString() });
+        } catch {
+          // Ignore cross-tab channel errors
+        }
+        return true;
       } catch {
-        // Ignore cross-tab channel errors
+        return false;
       }
-      return true;
-    } catch {
-      return false;
-    }
+    };
+
+    const next = this.writeQueue.then(runWrite, runWrite);
+    this.writeQueue = next;
+    return next;
   }
 
   async saveBoundVaultHandle(handle: unknown | null): Promise<boolean> {

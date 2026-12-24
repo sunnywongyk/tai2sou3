@@ -645,26 +645,149 @@ export function openStockSplitSheet(ctx: AppContext, ticker: string, accountId: 
   );
 }
 
+export function openBatchHoldingPricesSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const active = s.holdings.filter((h) => h.shares > 0);
+  if (active.length === 0) {
+    ctx.showToast('目前未有持股倉位', { isError: true });
+    return;
+  }
+  ctx.openSheet(
+    `批次更新全部持股現價（${active.length} 隻）`,
+    `
+      <form id="sheet-batch-prices-form" class="stack-md">
+        <p class="muted" style="margin:0">一次過輸入各隻持股最新市價，儲存後即時重算總淨值、浮盈及匯兌損益。</p>
+        <div class="stack-sm">
+          ${active
+            .map(
+              (h, idx) => `
+            <div class="row-between card" style="padding:10px 12px;gap:10px">
+              <div style="min-width:0;flex:1">
+                <strong style="font-size:13px">${escapeHtml(h.ticker)}</strong>
+                <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(h.name)} · ${h.shares} 股 (${escapeHtml(h.currency)})</div>
+              </div>
+              <input class="input tabular-nums" style="width:120px" name="hp_${idx}" type="number" step="0.0001" min="0.0001" value="${h.currentPrice}" required />
+            </div>`
+            )
+            .join('')}
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">一鍵更新全部市價</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-batch-prices-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        let updated = 0;
+        active.forEach((h, idx) => {
+          const nextPrice = Number(fd.get(`hp_${idx}`) || 0);
+          if (Number.isFinite(nextPrice) && nextPrice > 0 && nextPrice !== h.currentPrice) {
+            const res = updateHoldingPrice(ctx.getState(), h.ticker, h.accountId, nextPrice);
+            if (res.ok) updated++;
+          }
+        });
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(updated > 0 ? `已批次更新 ${updated} 隻持股最新市價與浮盈` : '未偵測到股價變動');
+      });
+    }
+  );
+}
+
 export function openReconcileSheet(ctx: AppContext, accountRef: string): void {
-  const rec = computeReconcileSummary(ctx.getState(), accountRef);
+  const s = ctx.getState();
+  const rec = computeReconcileSummary(s, accountRef);
   const ccy = rec.currency || 'HKD';
+  const isCard = accountRef.startsWith('card:');
+  const id = accountRef.slice(isCard ? 5 : 4);
+  const unreconciledTxs = s.transactions
+    .filter((tx) => {
+      if (tx.reconciled) return false;
+      return (
+        tx.accountRef === accountRef ||
+        (isCard && tx.cardId === id) ||
+        (!isCard && (tx.fromAccountId === id || tx.toAccountId === id || tx.destinationAccountId === id))
+      );
+    })
+    .slice(0, 30);
+
   ctx.openSheet(
     '月結單對帳與餘額校準',
     `
-      <form id="sheet-reconcile-form" class="stack-md">
+      <div class="stack-md">
         <div class="card" style="background:var(--bg-surface-muted);padding:12px">
           <div class="row-between"><span>帳面結餘 (${escapeHtml(ccy)})</span><strong class="tabular-nums">${escapeHtml(ccy)} ${rec.bookBalanceHKD.toFixed(2)}</strong></div>
           <div class="row-between muted" style="margin-top:4px"><span>已核對 ${rec.reconciledCount} 筆</span><span>未對帳 ${rec.unreconciledCount} 筆</span></div>
         </div>
-        <label class="field">
-          <span class="field-label">銀行／信用卡月結單實際餘額 (${escapeHtml(ccy)})</span>
-          <input class="input tabular-nums" name="stmtBalance" type="number" step="0.01" required placeholder="${rec.bookBalanceHKD.toFixed(2)}" />
-        </label>
-        <p class="muted" style="margin:0">儲存後會按原幣 (${escapeHtml(ccy)}) 自動建立「對帳餘額校準」紀錄並標記已核對，令帳面與結單完全吻合，且不會污染本月支出與預算統計。</p>
-        <button type="submit" class="btn btn-primary btn-block">確認校準餘額</button>
-      </form>
+
+        ${
+          unreconciledTxs.length > 0
+            ? `<div class="stack-sm" style="padding-bottom:10px;border-bottom:1px solid var(--border-subtle)">
+                <div class="row-between">
+                  <strong style="font-size:13px">批量勾選未對帳流水（${unreconciledTxs.length} 筆）</strong>
+                  <button type="button" class="btn btn-sm btn-secondary" data-batch-select-all>全選</button>
+                </div>
+                <div class="stack-sm" style="max-height:200px;overflow-y:auto;padding-right:2px">
+                  ${unreconciledTxs
+                    .map(
+                      (t) => `
+                    <label class="row-between card" style="padding:8px 10px;cursor:pointer;gap:8px;font-size:12.5px">
+                      <span class="row-gap" style="min-width:0">
+                        <input type="checkbox" data-batch-rec-tx="${escapeHtml(t.id)}" />
+                        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(t.date)} · ${escapeHtml(t.title)}</span>
+                      </span>
+                      <strong class="tabular-nums" style="flex-shrink:0">$${t.amountHKD.toFixed(2)}</strong>
+                    </label>`
+                    )
+                    .join('')}
+                </div>
+                <button type="button" class="btn btn-secondary btn-block" data-batch-mark-reconciled>標記已勾選為「已核對」</button>
+              </div>`
+            : ''
+        }
+
+        <form id="sheet-reconcile-form" class="stack-sm">
+          <label class="field">
+            <span class="field-label">銀行／信用卡月結單實際餘額 (${escapeHtml(ccy)})</span>
+            <input class="input tabular-nums" name="stmtBalance" type="number" step="0.01" required placeholder="${rec.bookBalanceHKD.toFixed(2)}" />
+          </label>
+          <p class="muted" style="margin:0">儲存後會按原幣 (${escapeHtml(ccy)}) 自動建立「對帳餘額校準」紀錄並標記已核對，令帳面與結單完全吻合，且不會污染本月支出與預算統計。</p>
+          <button type="submit" class="btn btn-primary btn-block">確認校準餘額</button>
+        </form>
+      </div>
     `,
     (panel) => {
+      panel.querySelector('[data-batch-select-all]')?.addEventListener('click', () => {
+        const boxes = Array.from(panel.querySelectorAll<HTMLInputElement>('[data-batch-rec-tx]'));
+        const allChecked = boxes.every((b) => b.checked);
+        boxes.forEach((b) => {
+          b.checked = !allChecked;
+        });
+      });
+
+      panel.querySelector('[data-batch-mark-reconciled]')?.addEventListener('click', async () => {
+        const checkedIds = Array.from(panel.querySelectorAll<HTMLInputElement>('[data-batch-rec-tx]:checked'))
+          .map((b) => b.dataset.batchRecTx || '')
+          .filter(Boolean);
+        if (checkedIds.length === 0) {
+          ctx.showToast('請先勾選最少一筆待核對交易', { isError: true });
+          return;
+        }
+        const idSet = new Set(checkedIds);
+        const nowIso = new Date().toISOString();
+        for (const tx of ctx.getState().transactions) {
+          if (idSet.has(tx.id)) {
+            tx.reconciled = true;
+            tx.updatedAt = nowIso;
+          }
+        }
+        await ctx.persist();
+        ctx.render();
+        openReconcileSheet(ctx, accountRef);
+        ctx.showToast(`已批量標記 ${checkedIds.length} 筆交易為「已核對」`);
+      });
+
       panel.querySelector<HTMLFormElement>('#sheet-reconcile-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const val = Number(new FormData(ev.target as HTMLFormElement).get('stmtBalance'));

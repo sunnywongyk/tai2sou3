@@ -103,6 +103,7 @@ export function renderAssetsView(state: LedgerState): string {
                       <div class="row-gap">
                         <button type="button" class="btn btn-sm btn-secondary" data-filter-account="card:${escapeHtml(c.id)}">流水</button>
                         <button type="button" class="btn btn-sm btn-secondary" data-open-reconcile="card:${escapeHtml(c.id)}">對帳</button>
+                        <button type="button" class="btn btn-sm btn-secondary" data-card-due-reminder="${escapeHtml(c.id)}" title="加入每月還款日日曆提醒 (.ics)">${svgIcon('calendar', 'xs')}<span>提醒</span></button>
                         <button type="button" class="btn btn-sm btn-secondary" data-lock-statement="${escapeHtml(c.id)}">${c.lockedStatementDate ? '解鎖' : '鎖定'}</button>
                         <button type="button" class="btn btn-sm btn-secondary" data-edit-card="${escapeHtml(c.id)}">設定／規則</button>
                       </div>
@@ -231,11 +232,14 @@ export function renderAssetsView(state: LedgerState): string {
           </div>`;
 
     content = `
-      <div class="row-between" style="flex-wrap:wrap">
+      <div class="row-between" style="flex-wrap:wrap;gap:8px">
         <h2 class="section-title">多券商證券持倉（${costMethod === 'diluted' ? '攤薄成本法' : '移動平均法'}）</h2>
-        <div class="seg-tabs">
-          <button type="button" class="seg-tab ${viewMode === 'merged' ? 'active' : ''}" data-stock-view="merged">合併檢視</button>
-          <button type="button" class="seg-tab ${viewMode === 'byAccount' ? 'active' : ''}" data-stock-view="byAccount">按券商分倉</button>
+        <div class="row-gap">
+          ${state.holdings.some((h) => h.shares > 0) ? `<button type="button" class="btn btn-sm btn-secondary" data-action="open-batch-stock-prices">批次更新現價</button>` : ''}
+          <div class="seg-tabs">
+            <button type="button" class="seg-tab ${viewMode === 'merged' ? 'active' : ''}" data-stock-view="merged">合併檢視</button>
+            <button type="button" class="seg-tab ${viewMode === 'byAccount' ? 'active' : ''}" data-stock-view="byAccount">按券商分倉</button>
+          </div>
         </div>
       </div>
       ${cardsHtml}

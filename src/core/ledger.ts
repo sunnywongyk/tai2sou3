@@ -1177,7 +1177,9 @@ export function softDeleteTransaction(
       return { ok: false, error: res.error || '後續交易依賴此紀錄，未能刪除' };
     }
   }
-  // Keep 30 days / max 100 soft-deleted items
+  // Keep 30 days / max 100 soft-deleted items + sync tombstone for multi-device merge
+  state.tombstoneTxIds = state.tombstoneTxIds || {};
+  state.tombstoneTxIds[removed.id] = removed.deletedAt || new Date().toISOString();
   state.deletedTransactions.unshift(removed);
   const cutoffMs = Date.now() - 30 * 86_400_000;
   state.deletedTransactions = state.deletedTransactions
@@ -1192,6 +1194,8 @@ export function restoreDeletedTransaction(state: LedgerState, txId: string): { o
   const backup = deepClone(state);
   const item = deepClone(state.deletedTransactions[idx]);
   delete item.deletedAt;
+  item.updatedAt = new Date().toISOString();
+  if (state.tombstoneTxIds) delete state.tombstoneTxIds[item.id];
   state.deletedTransactions.splice(idx, 1);
   state.transactions.unshift(item);
 

@@ -14,6 +14,7 @@ import { commitTransaction, duplicateTransaction, editTransaction, softDeleteTra
 import { computeCardRebate } from '../../core/cards.ts';
 import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, normalizeTicker } from '../../core/stocks.ts';
 import { addRecurringDate, saveRecurringSchedule } from '../../core/recurring.ts';
+import { buildMerchantMemory, findMerchantMemory, settleSplitBillPeerShare } from '../../core/merchantMemory.ts';
 import { triggerHapticLight } from '../../platform/bridge.ts';
 import { accountTypeTag, svgIcon } from '../icons.ts';
 
@@ -96,8 +97,10 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
             </label>
           </div>
           <label class="field">
-            <span class="field-label">商戶／描述</span>
-            <input class="input" name="title" placeholder="例如：Starbucks、港鐵、百佳" value="${escapeHtml(preset?.title || '')}" />
+            <span class="field-label">商戶／描述（自動記憶常用分類與卡）</span>
+            <input class="input" name="title" list="tx-merchant-datalist" autocomplete="off" placeholder="例如：Starbucks、大家樂、港鐵、百佳" value="${escapeHtml(preset?.title || '')}" />
+            <datalist id="tx-merchant-datalist"></datalist>
+            <span class="muted hidden" data-merchant-hint style="color:var(--positive);font-size:11px"></span>
           </label>
           <div class="form-grid-2">
             <label class="field">
@@ -110,7 +113,10 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
             </label>
           </div>
           <div class="chart-tooltip-bar" data-live-tx-preview>輸入金額以即時試算折算港幣、外幣費與信用卡回贈</div>
-          <div class="row-gap">
+          <div class="row-gap" style="flex-wrap:wrap">
+            <label class="row-gap" style="font-size:13px;cursor:pointer" data-aa-toggle-wrap>
+              <input type="checkbox" name="enableAASplit" /> <span>AA 夾錢分帳</span>
+            </label>
             <label class="row-gap" style="font-size:13px;cursor:pointer">
               <input type="checkbox" name="reimbursable" /> <span>代墊待報銷</span>
             </label>
@@ -120,6 +126,16 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
             <label class="row-gap" style="font-size:13px;cursor:pointer">
               <input type="checkbox" name="saveAsTemplate" /> <span>存為常用範本</span>
             </label>
+          </div>
+          <div data-aa-split-wrap class="form-grid-2 hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
+            <label class="field">
+              <span class="field-label">我的個人份額 (HKD)</span>
+              <input class="input tabular-nums" name="aaOwnShareHKD" type="number" step="0.01" min="0" placeholder="例如總數 ÷ 人數" />
+            </label>
+            <div class="field" style="justify-content:center">
+              <span class="field-label">待朋友 PayMe/FPS 歸還</span>
+              <strong class="tabular-nums" data-aa-peer-preview style="font-size:15px;color:var(--info)">$0.00</strong>
+            </div>
           </div>
           <div data-inline-rec-wrap class="form-grid-2 hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
             <label class="field">
@@ -358,7 +374,38 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
         stockPreview.textContent = `${info.label} (${info.currency})${stampExempt ? ' · 免印花稅 ETF' : ''} · 費用 ${fee.toFixed(2)} · 總額 ${totalOrig.toFixed(2)} (≈ $${financeMoney(totalOrig * fx).toFixed(2)})`;
       };
 
+      const titleInput = form.querySelector<HTMLInputElement>('input[name="title"]')!;
+      const merchantDatalist = panel.querySelector<HTMLDataListElement>('#tx-merchant-datalist')!;
+      const merchantHint = panel.querySelector<HTMLElement>('[data-merchant-hint]')!;
+      const aaToggleWrap = panel.querySelector<HTMLElement>('[data-aa-toggle-wrap]')!;
+      const aaCb = form.querySelector<HTMLInputElement>('input[name="enableAASplit"]')!;
+      const aaWrap = panel.querySelector<HTMLElement>('[data-aa-split-wrap]')!;
+      const aaOwnInput = form.querySelector<HTMLInputElement>('input[name="aaOwnShareHKD"]')!;
+      const aaPeerPreview = panel.querySelector<HTMLElement>('[data-aa-peer-preview]')!;
+
+      let merchantMemory = buildMerchantMemory(ctx.getState(), preset?.flowType === 'income' ? 'income' : 'expense');
+      const refreshMerchantDatalist = (flow: 'expense' | 'income') => {
+        merchantMemory = buildMerchantMemory(ctx.getState(), flow);
+        merchantDatalist.innerHTML = merchantMemory
+          .slice(0, 40)
+          .map((m) => `<option value="${escapeHtml(m.title)}">${escapeHtml(m.category)} · 曾記 ${m.count} 次</option>`)
+          .join('');
+      };
+      const updateAAPreview = () => {
+        const s = ctx.getState();
+        const fd = new FormData(form);
+        const val = evalSafeAmountExpression(fd.get('amount'));
+        const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
+        const fx = getCurrencyRate(ccy, s.fxRates, s.fxManualOverrides) || 1;
+        const actualHKD = Number(fd.get('actualHKD') || 0);
+        const totalHKD = Number.isFinite(val) && val > 0 ? (actualHKD > 0 ? financeMoney(actualHKD) : financeMoney(val * fx)) : 0;
+        const own = Math.max(0, financeMoney(Number(aaOwnInput.value || 0)));
+        const peer = Math.max(0, financeMoney(totalHKD - own));
+        aaPeerPreview.textContent = `$${peer.toFixed(2)}`;
+      };
+
       populateCats(preset?.flowType === 'income' ? 'income' : 'expense');
+      refreshMerchantDatalist(preset?.flowType === 'income' ? 'income' : 'expense');
       if (preset?.accountRef) accSel.value = preset.accountRef;
       refreshRefundSelector();
       updateStandardPreview();
@@ -371,9 +418,15 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
         panel.querySelector('[data-pane="repay"]')?.classList.toggle('hidden', mode !== 'repay');
         panel.querySelector('[data-pane="cashout"]')?.classList.toggle('hidden', mode !== 'cashout');
         panel.querySelector('[data-pane="stock"]')?.classList.toggle('hidden', mode !== 'stock');
+        aaToggleWrap.classList.toggle('hidden', mode !== 'expense');
+        if (mode !== 'expense') {
+          aaCb.checked = false;
+          aaWrap.classList.add('hidden');
+        }
         amtInput.required = mode === 'expense' || mode === 'income';
         if (mode === 'expense' || mode === 'income') {
           populateCats(mode);
+          refreshMerchantDatalist(mode);
           refreshRefundSelector();
           updateStandardPreview();
         }
@@ -383,13 +436,40 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
         b.addEventListener('click', () => switchMode(b.dataset.txMode || 'expense'));
       });
       makeRecCb.addEventListener('change', () => inlineRecWrap.classList.toggle('hidden', !makeRecCb.checked));
+      aaCb.addEventListener('change', () => {
+        aaWrap.classList.toggle('hidden', !aaCb.checked);
+        if (aaCb.checked) updateAAPreview();
+      });
+      titleInput.addEventListener('change', () => {
+        const hit = findMerchantMemory(merchantMemory, titleInput.value);
+        if (!hit) {
+          merchantHint.classList.add('hidden');
+          return;
+        }
+        if (Array.from(catSel.options).some((o) => o.value === hit.category)) {
+          catSel.value = hit.category;
+          catSel.onchange?.(new Event('change'));
+          if (hit.subcategory && Array.from(subSel.options).some((o) => o.value === hit.subcategory)) {
+            subSel.value = hit.subcategory;
+          }
+        }
+        if (hit.accountRef && Array.from(accSel.options).some((o) => o.value === hit.accountRef)) {
+          accSel.value = hit.accountRef;
+          refreshRefundSelector();
+        }
+        merchantHint.textContent = `已自動套用「${hit.title}」常用分類（${hit.category}）與付款來源`;
+        merchantHint.classList.remove('hidden');
+        updateStandardPreview();
+      });
       accSel.addEventListener('change', () => {
         refreshRefundSelector();
         updateStandardPreview();
       });
       form.addEventListener('input', () => {
-        if (modeInput.value === 'expense' || modeInput.value === 'income') updateStandardPreview();
-        else if (modeInput.value === 'transfer') updateXferPreview();
+        if (modeInput.value === 'expense' || modeInput.value === 'income') {
+          updateStandardPreview();
+          if (aaCb.checked) updateAAPreview();
+        } else if (modeInput.value === 'transfer') updateXferPreview();
         else if (modeInput.value === 'stock') updateStockPreview();
       });
       panel.querySelector('[data-us-div-tax]')?.addEventListener('click', () => {
@@ -402,8 +482,14 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
         }
       });
 
-      amtInput.addEventListener('click', () => ctx.calc.open(amtInput, updateStandardPreview));
-      amtInput.addEventListener('focus', () => ctx.calc.open(amtInput, updateStandardPreview));
+      amtInput.addEventListener('click', () => ctx.calc.open(amtInput, () => {
+        updateStandardPreview();
+        if (aaCb.checked) updateAAPreview();
+      }));
+      amtInput.addEventListener('focus', () => ctx.calc.open(amtInput, () => {
+        updateStandardPreview();
+        if (aaCb.checked) updateAAPreview();
+      }));
 
       const doSubmit = async (keepOpen: boolean) => {
         const s = ctx.getState();
@@ -483,6 +569,12 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
             .split(/[,，]/)
             .map((t) => t.trim())
             .filter(Boolean);
+          const enableAA = mode === 'expense' && fd.get('enableAASplit') === 'on';
+          const aaOwnShare = enableAA ? Math.max(0, financeMoney(Number(fd.get('aaOwnShareHKD') || 0))) : 0;
+          const splitPeerShareHKD = enableAA && amountHKD > aaOwnShare ? financeMoney(amountHKD - aaOwnShare) : 0;
+          if (splitPeerShareHKD > 0 && !tags.includes('AA分帳')) {
+            tags.push('AA分帳');
+          }
           const title = String(fd.get('title') || '').trim() || String(fd.get('category') || '記帳');
           const tx: Transaction = {
             id: createUniqueId('tx'),
@@ -509,7 +601,11 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
             rebateOffsetCardId: rebateOffset > 0 ? rebateOffsetCardId : null,
             refundOfTxId,
             tags,
-            reimbursable: fd.get('reimbursable') === 'on',
+            reimbursable: fd.get('reimbursable') === 'on' || splitPeerShareHKD > 0,
+            splitTotalHKD: splitPeerShareHKD > 0 ? amountHKD : undefined,
+            splitPeerShareHKD: splitPeerShareHKD > 0 ? splitPeerShareHKD : undefined,
+            splitSettled: splitPeerShareHKD > 0 ? false : undefined,
+            updatedAt: new Date().toISOString(),
           };
           const res = commitTransaction(s, tx);
           if (!res.ok) {
@@ -844,6 +940,25 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           ${tx.type === 'expense' ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursable" ${tx.reimbursable ? 'checked' : ''} /> 待報銷</label>` : ''}
           ${tx.reimbursable ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursed" ${tx.reimbursed ? 'checked' : ''} /> 已收回報銷</label>` : ''}
         </div>
+        ${
+          Number(tx.splitPeerShareHKD || 0) > 0 && !tx.splitSettled
+            ? `<div class="card stack-sm" style="background:var(--bg-surface-muted);padding:11px">
+                <div class="row-between">
+                  <strong style="font-size:12.5px">AA 夾錢待收款（個人份額 $${Math.max(0, financeMoney(tx.amountHKD - Number(tx.splitPeerShareHKD))).toFixed(2)}）</strong>
+                  <span class="badge info tabular-nums">待收 $${Number(tx.splitPeerShareHKD).toFixed(2)}</span>
+                </div>
+                <div class="row-gap">
+                  <select class="select" data-aa-settle-acc style="flex:1">
+                    ${state.accounts
+                      .filter((a) => a.type !== 'loan')
+                      .map((a) => `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${escapeHtml(a.name)}</option>`)
+                      .join('')}
+                  </select>
+                  <button type="button" class="btn btn-sm btn-primary" data-settle-aa-now>PayMe/FPS 已收款</button>
+                </div>
+              </div>`
+            : ''
+        }
         <button type="submit" class="btn btn-primary btn-block">儲存修改</button>
         ${canDuplicate ? `<button type="button" class="btn btn-secondary btn-block" data-duplicate-this-tx>${svgIcon('copy', 'xs')}<span>複製為今日新交易</span></button>` : ''}
         <button type="button" class="btn btn-danger-soft btn-block" data-delete-this-tx>刪除此交易（移至 30 日回收筒）</button>
@@ -907,6 +1022,21 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         ctx.closeSheet();
         ctx.render();
         ctx.showToast(res.isLegacy ? '已更新舊版歷史紀錄（戶口結餘不變）' : '已更新交易並重算結餘與同月回贈');
+      });
+
+      panel.querySelector('[data-settle-aa-now]')?.addEventListener('click', async () => {
+        const destSel = panel.querySelector<HTMLSelectElement>('[data-aa-settle-acc]');
+        const destId = destSel?.value || '';
+        const res = settleSplitBillPeerShare(ctx.getState(), tx.id, destId, getLocalDateStr());
+        if (!res.ok) {
+          ctx.showToast(res.error || 'AA 收款核銷失敗', { isError: true });
+          return;
+        }
+        triggerHapticLight();
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已入帳朋友 AA 還款 $${Number(res.settledAmountHKD || 0).toFixed(2)}（不重複計入個人收入）`);
       });
 
       panel.querySelector('[data-duplicate-this-tx]')?.addEventListener('click', async () => {

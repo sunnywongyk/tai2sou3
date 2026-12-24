@@ -3,6 +3,7 @@ import type { StorageHealthReport } from '../../core/storage.ts';
 import { computeNetWorthSummary } from '../../core/ledger.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
 import { computeBudgetSummary, computePeriodCashflowSummary, getPeriodRange } from '../../core/analytics.ts';
+import { getPersonalExpenseHKD } from '../../core/merchantMemory.ts';
 import { escapeHtml, financeMoney, formatDateDisplay, formatMoney } from '../../core/money.ts';
 import { svgIcon } from '../icons.ts';
 
@@ -40,13 +41,14 @@ export function summarizeTransactionsSlice(txs: Transaction[]): { income: number
   let exp = 0;
   let cardRefunds = 0;
   for (const tx of txs) {
+    if (tx.excludeFromStats) continue;
     const amt = Number(tx.amountHKD || 0);
     if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
       cardRefunds += amt;
     } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
       inc += amt;
     } else if (tx.type === 'expense') {
-      exp += amt;
+      exp += getPersonalExpenseHKD(tx);
     }
   }
   const netInc = financeMoney(inc);
@@ -103,9 +105,14 @@ export function renderDashboardTxFeed(
                   Number(tx.rebateEarned || 0) > 0
                     ? `<span class="badge warning">+${tx.rebateEarned}${tx.rebateUnit === '飛行里數' ? '里' : '回贈'}</span>`
                     : '';
-                const reimbBadge = tx.reimbursable
-                  ? `<span class="badge ${tx.reimbursed ? 'positive' : 'warning'}">${tx.reimbursed ? '已報銷' : '待報銷'}</span>`
-                  : '';
+                const splitBadge =
+                  Number(tx.splitPeerShareHKD || 0) > 0
+                    ? `<span class="badge ${tx.splitSettled ? 'positive' : 'info'}">${tx.splitSettled ? 'AA 已收齊' : `AA 待收 $${Number(tx.splitPeerShareHKD).toFixed(0)}`}</span>`
+                    : '';
+                const reimbBadge =
+                  tx.reimbursable && !(Number(tx.splitPeerShareHKD || 0) > 0)
+                    ? `<span class="badge ${tx.reimbursed ? 'positive' : 'warning'}">${tx.reimbursed ? '已報銷' : '待報銷'}</span>`
+                    : '';
                 const tagsHtml = (tx.tags || [])
                   .slice(0, 3)
                   .map((tg) => `<span class="badge">#${escapeHtml(tg)}</span>`)
@@ -119,7 +126,7 @@ export function renderDashboardTxFeed(
                       <div class="tx-meta">
                         <span>${escapeHtml(tx.category)}${tx.subcategory ? ` · ${escapeHtml(tx.subcategory)}` : ''}</span>
                         ${tx.accountName ? `<span>· ${escapeHtml(tx.accountName)}</span>` : ''}
-                        ${origBadge}${rebateBadge}${reimbBadge}${tagsHtml}
+                        ${origBadge}${rebateBadge}${splitBadge}${reimbBadge}${tagsHtml}
                       </div>
                     </div>
                     <div class="tx-amt-col">

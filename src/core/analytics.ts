@@ -1,5 +1,6 @@
 import type { LedgerState, SummaryPeriod, Transaction } from '../types/ledger.ts';
 import { escapeHtml, financeMoney, getLocalDateStr } from './money.ts';
+import { getPersonalExpenseHKD } from './merchantMemory.ts';
 
 export const ANALYTICS_PALETTE = [
   '#10b981', '#4f46e5', '#f59e0b', '#e11d48', '#0284c7',
@@ -11,8 +12,13 @@ export function isTxCountedInSummary(state: LedgerState, tx: Transaction): boole
   const includeCsv = state.generalSettings.includeCsvInSummary !== false;
   const isCsv = tx.importSource === 'CSV';
   if (!((!tx._nonFinancial && !tx.importSource) || (isCsv && includeCsv))) return false;
-  // Optionally exclude pending/reimbursable expenses from personal spend & budget
-  if (state.generalSettings.hideReimbursableFromBudget && tx.type === 'expense' && tx.reimbursable) {
+  // Optionally exclude full-reimbursable company claims from personal spend & budget (keep AA split bills since their own share IS personal spend)
+  if (
+    state.generalSettings.hideReimbursableFromBudget &&
+    tx.type === 'expense' &&
+    tx.reimbursable &&
+    !(Number(tx.splitPeerShareHKD || 0) > 0)
+  ) {
     return false;
   }
   return true;
@@ -90,7 +96,7 @@ export function computePeriodCashflowSummary(
     } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
       income += amt;
     } else if (tx.type === 'expense') {
-      expense += amt;
+      expense += getPersonalExpenseHKD(tx);
     }
   }
   const netExp = Math.max(0, financeMoney(expense - cardRefunds));
@@ -144,19 +150,20 @@ export function computeBudgetSummary(state: LedgerState, refDate = new Date()): 
     const d = String(tx.date || '').slice(0, 10);
     const mainCat = String(tx.category || '其他').split('·')[0].trim() || '其他';
     const amt = Number(tx.amountHKD || 0);
+    const expAmt = tx.type === 'expense' ? getPersonalExpenseHKD(tx) : amt;
     const isCardRefund = tx.type === 'income' && String(tx.accountRef || '').startsWith('card:');
 
     if ((!range.start || d >= range.start) && (!range.end || d <= range.end)) {
       if (tx.type === 'expense') {
-        grossTotal += amt;
-        catGross[mainCat] = financeMoney((catGross[mainCat] || 0) + amt);
+        grossTotal += expAmt;
+        catGross[mainCat] = financeMoney((catGross[mainCat] || 0) + expAmt);
       } else if (isCardRefund) {
         totalRefunds += amt;
         catRefunds[mainCat] = financeMoney((catRefunds[mainCat] || 0) + amt);
       }
     } else if ((!prevRange.start || d >= prevRange.start) && (!prevRange.end || d <= prevRange.end)) {
       if (tx.type === 'expense') {
-        prevCatGross[mainCat] = financeMoney((prevCatGross[mainCat] || 0) + amt);
+        prevCatGross[mainCat] = financeMoney((prevCatGross[mainCat] || 0) + expAmt);
       } else if (isCardRefund) {
         prevCatRefunds[mainCat] = financeMoney((prevCatRefunds[mainCat] || 0) + amt);
       }
@@ -232,7 +239,7 @@ export function computeCategoryBreakdown(state: LedgerState, period: SummaryPeri
     const cat = String(tx.category || '其他').split('·')[0].trim() || '其他';
     const amt = Number(tx.amountHKD || 0);
     if (tx.type === 'expense') {
-      grossMap[cat] = financeMoney((grossMap[cat] || 0) + amt);
+      grossMap[cat] = financeMoney((grossMap[cat] || 0) + getPersonalExpenseHKD(tx));
     } else if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
       refundMap[cat] = financeMoney((refundMap[cat] || 0) + amt);
     }
@@ -298,7 +305,7 @@ export function computeMonthlyCashflowTrend(state: LedgerState, months = 6, now 
       } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
         income += Number(tx.amountHKD || 0);
       } else if (tx.type === 'expense') {
-        expense += Number(tx.amountHKD || 0);
+        expense += getPersonalExpenseHKD(tx);
       }
     }
     expense = Math.max(0, financeMoney(expense - cardRefunds));
