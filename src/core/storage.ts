@@ -1,0 +1,335 @@
+import type { LedgerState } from '../types/ledger.ts';
+
+export const IDB_DB_NAME = 'tai2sou3_v4_primary_db';
+export const IDB_DB_VERSION = 2;
+export const IDB_STORE_LEDGER = 'ledger';
+export const IDB_STORE_SNAPSHOTS = 'snapshots';
+export const IDB_STORE_HANDLES = 'handles';
+export const IDB_PRIMARY_KEY = 'primary_v4';
+export const IDB_VAULT_HANDLE_KEY = 'bound_vault_handle';
+export const LEGACY_V3_STORAGE_KEY = 'hk_ledger_v3_state';
+export const BROADCAST_CHANNEL_NAME = 'tai2sou3_ledger_sync';
+export const MAX_ROLLING_SNAPSHOTS = 7;
+
+export interface LocalSnapshotRecord {
+  id: string;
+  savedAt: string;
+  reason: string;
+  txCount: number;
+  bytes: number;
+  payload: string;
+}
+
+export interface StorageHealthReport {
+  primaryEngine: 'indexedDB' | 'memory';
+  persisted: boolean;
+  bytes: number;
+  snapshotCount: number;
+  daysSinceBackup: number | null;
+  backupReminderDue: boolean;
+}
+
+function openPrimaryDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(IDB_DB_NAME, IDB_DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE_LEDGER)) {
+        db.createObjectStore(IDB_STORE_LEDGER);
+      }
+      if (!db.objectStoreNames.contains(IDB_STORE_SNAPSHOTS)) {
+        db.createObjectStore(IDB_STORE_SNAPSHOTS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(IDB_STORE_HANDLES)) {
+        db.createObjectStore(IDB_STORE_HANDLES);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
+  });
+}
+
+export class LedgerStorage {
+  private recoveryCompleted = false;
+  private lastPersistedBytes = 0;
+  private readonly tabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  private channel: BroadcastChannel | null = null;
+  private listeners = new Set<() => void>();
+
+  constructor() {
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        this.channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+        this.channel.onmessage = (ev: MessageEvent<{ type?: string; tabId?: string }>) => {
+          if (ev.data?.type === 'ledger_saved' && ev.data?.tabId !== this.tabId) {
+            for (const cb of this.listeners) cb();
+          }
+        };
+      } catch {
+        this.channel = null;
+      }
+    }
+  }
+
+  /**
+   * Subscribe to cross-tab ledger saves via BroadcastChannel so multiple open PWA windows stay synchronized.
+   */
+  onExternalUpdate(cb: () => void): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+
+  closeChannel(): void {
+    try {
+      this.channel?.close();
+    } catch {
+      // Ignore
+    }
+    this.channel = null;
+    this.listeners.clear();
+  }
+
+  async requestPersistentStorage(): Promise<boolean> {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+        return await navigator.storage.persist();
+      }
+    } catch {
+      // Ignore permission errors in headless/sandbox environments
+    }
+    return false;
+  }
+
+  /**
+   * Read primary ledger without EVER writing an empty state before inspection completes.
+   * Priority: IndexedDB primary_v4 -> legacy localStorage hk_ledger_v3_state -> null (fresh install).
+   */
+  async loadRaw(): Promise<{ raw: string | null; source: 'idb' | 'legacy-ls' | 'fresh' }> {
+    try {
+      const db = await openPrimaryDb();
+      const rec = await new Promise<{ payload?: string } | undefined>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_LEDGER, 'readonly');
+        const req = tx.objectStore(IDB_STORE_LEDGER).get(IDB_PRIMARY_KEY);
+        req.onsuccess = () => resolve(req.result as { payload?: string } | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      if (rec?.payload) {
+        this.recoveryCompleted = true;
+        this.lastPersistedBytes = rec.payload.length;
+        return { raw: rec.payload, source: 'idb' };
+      }
+    } catch {
+      // Fall through to legacy localStorage
+    }
+
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const legacy = localStorage.getItem(LEGACY_V3_STORAGE_KEY);
+        if (legacy) {
+          this.recoveryCompleted = true;
+          this.lastPersistedBytes = legacy.length;
+          return { raw: legacy, source: 'legacy-ls' };
+        }
+      }
+    } catch {
+      // Ignore localStorage access error
+    }
+
+    this.recoveryCompleted = true;
+    return { raw: null, source: 'fresh' };
+  }
+
+  async save(state: LedgerState, options: { allowEmptyOverwrite?: boolean; snapshotReason?: string } = {}): Promise<boolean> {
+    const isEmpty =
+      state.accounts.length === 0 &&
+      state.creditCards.length === 0 &&
+      state.transactions.length === 0 &&
+      state.holdings.length === 0;
+    if (!this.recoveryCompleted && isEmpty && !options.allowEmptyOverwrite) {
+      return false;
+    }
+
+    const serialized = JSON.stringify(state);
+    this.lastPersistedBytes = serialized.length;
+
+    try {
+      const db = await openPrimaryDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_LEDGER, 'readwrite');
+        tx.objectStore(IDB_STORE_LEDGER).put(
+          { savedAt: new Date().toISOString(), schemaVersion: state.schemaVersion, payload: serialized },
+          IDB_PRIMARY_KEY
+        );
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+
+      if (options.snapshotReason) {
+        await this.createRollingSnapshot(state, options.snapshotReason, serialized);
+      }
+
+      // Mirror lightweight theme preference only to localStorage (never full 5MB ledger!)
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('tai2sou3_theme', state.generalSettings.theme || 'system');
+        }
+      } catch {
+        // Ignore
+      }
+
+      try {
+        this.channel?.postMessage({ type: 'ledger_saved', tabId: this.tabId, savedAt: new Date().toISOString() });
+      } catch {
+        // Ignore cross-tab channel errors
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async saveBoundVaultHandle(handle: unknown | null): Promise<boolean> {
+    try {
+      const db = await openPrimaryDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_HANDLES, 'readwrite');
+        const store = tx.objectStore(IDB_STORE_HANDLES);
+        if (handle == null) store.delete(IDB_VAULT_HANDLE_KEY);
+        else store.put(handle, IDB_VAULT_HANDLE_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async loadBoundVaultHandle<T = unknown>(): Promise<T | null> {
+    try {
+      const db = await openPrimaryDb();
+      const handle = await new Promise<T | null>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_HANDLES, 'readonly');
+        const req = tx.objectStore(IDB_STORE_HANDLES).get(IDB_VAULT_HANDLE_KEY);
+        req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      return handle;
+    } catch {
+      return null;
+    }
+  }
+
+  async clearAllLocalData(): Promise<void> {
+    try {
+      const db = await openPrimaryDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([IDB_STORE_LEDGER, IDB_STORE_SNAPSHOTS, IDB_STORE_HANDLES], 'readwrite');
+        tx.objectStore(IDB_STORE_LEDGER).clear();
+        tx.objectStore(IDB_STORE_SNAPSHOTS).clear();
+        tx.objectStore(IDB_STORE_HANDLES).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch {
+      // Ignore
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(LEGACY_V3_STORAGE_KEY);
+      }
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem('tai2sou3_pin_guard');
+      }
+    } catch {
+      // Ignore
+    }
+    this.recoveryCompleted = true;
+    this.lastPersistedBytes = 0;
+  }
+
+  async createRollingSnapshot(state: LedgerState, reason: string, preSerialized?: string): Promise<void> {
+    try {
+      const payload = preSerialized || JSON.stringify(state);
+      const db = await openPrimaryDb();
+      const record: LocalSnapshotRecord = {
+        id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        savedAt: new Date().toISOString(),
+        reason,
+        txCount: state.transactions.length,
+        bytes: payload.length,
+        payload,
+      };
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_SNAPSHOTS, 'readwrite');
+        const store = tx.objectStore(IDB_STORE_SNAPSHOTS);
+        store.put(record);
+        const allReq = store.getAll();
+        allReq.onsuccess = () => {
+          const all = (allReq.result as LocalSnapshotRecord[]).sort((a, b) =>
+            b.savedAt.localeCompare(a.savedAt)
+          );
+          for (const extra of all.slice(MAX_ROLLING_SNAPSHOTS)) {
+            store.delete(extra.id);
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch {
+      // Best-effort rolling snapshot
+    }
+  }
+
+  async listSnapshots(): Promise<LocalSnapshotRecord[]> {
+    try {
+      const db = await openPrimaryDb();
+      const all = await new Promise<LocalSnapshotRecord[]>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_SNAPSHOTS, 'readonly');
+        const req = tx.objectStore(IDB_STORE_SNAPSHOTS).getAll();
+        req.onsuccess = () => resolve((req.result as LocalSnapshotRecord[]) || []);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      return all.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    } catch {
+      return [];
+    }
+  }
+
+  async getHealth(state: LedgerState): Promise<StorageHealthReport> {
+    const snapshots = await this.listSnapshots();
+    const persisted = await this.requestPersistentStorage();
+    let daysSinceBackup: number | null = null;
+    if (state.lastBackupAt) {
+      const diffMs = Date.now() - new Date(state.lastBackupAt).getTime();
+      if (Number.isFinite(diffMs) && diffMs >= 0) {
+        daysSinceBackup = Math.floor(diffMs / 86_400_000);
+      }
+    }
+    const remindDays = Math.max(1, Number(state.cloudSync?.autoRemindDays || 14));
+    const hasMeaningfulData = state.transactions.length >= 3 || state.accounts.length > 0;
+    const backupReminderDue = hasMeaningfulData && (daysSinceBackup === null || daysSinceBackup >= remindDays);
+
+    return {
+      primaryEngine: typeof indexedDB !== 'undefined' ? 'indexedDB' : 'memory',
+      persisted,
+      bytes: this.lastPersistedBytes || JSON.stringify(state).length,
+      snapshotCount: snapshots.length,
+      daysSinceBackup,
+      backupReminderDue,
+    };
+  }
+}

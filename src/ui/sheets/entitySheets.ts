@@ -1,0 +1,686 @@
+import type { LedgerState, RewardUnit } from '../../types/ledger.ts';
+import type { AppContext } from './sheetManager.ts';
+import {
+  ALL_CURRENCIES,
+  createUniqueId,
+  escapeHtml,
+  financeMoney,
+  getLocalDateStr,
+} from '../../core/money.ts';
+import {
+  commitTransaction,
+  deleteAccountSafely,
+  deleteCardSafely,
+  manualStatementRollover,
+  registerBaseAccount,
+  registerBaseCard,
+  settleInstallmentPlanEarly,
+  updateHoldingPrice,
+} from '../../core/ledger.ts';
+import { HK_CARD_CATALOG } from '../../core/cards.ts';
+import { computeReconcileSummary, createCalibrationTransaction } from '../../core/reconcile.ts';
+import { processDueSchedules } from '../../core/recurring.ts';
+
+export function openAddAccountSheet(ctx: AppContext): void {
+  ctx.openSheet(
+    '新增戶口／貸款',
+    `
+      <form id="sheet-add-acc" class="stack-sm">
+        <label class="field"><span class="field-label">名稱</span><input class="input" name="name" required placeholder="例如：ZA Bank 活期" /></label>
+        <div class="form-grid-2">
+          <label class="field">
+            <span class="field-label">類型</span>
+            <select class="select" name="type">
+              <option value="bank">銀行戶口</option>
+              <option value="wallet">電子錢包／八達通</option>
+              <option value="broker">證券戶口</option>
+              <option value="loan">貸款負債</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">幣種</span>
+            <select class="select" name="currency">${ALL_CURRENCIES.map((c) => `<option value="${c.code}">${c.code}</option>`).join('')}</select>
+          </label>
+        </div>
+        <label class="field"><span class="field-label">期初結餘／貸款結欠</span><input class="input tabular-nums" name="balance" type="number" step="0.01" value="0" required /></label>
+        <button type="submit" class="btn btn-primary btn-block">新增戶口</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-add-acc')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const type = String(fd.get('type') || 'bank') as LedgerState['accounts'][number]['type'];
+        const acc = {
+          id: createUniqueId('acc'),
+          name: String(fd.get('name') || '').trim(),
+          type,
+          currency: String(fd.get('currency') || 'HKD'),
+          balance: financeMoney(Number(fd.get('balance') || 0)),
+          icon: type === 'loan' ? '📄' : type === 'broker' ? '📈' : type === 'wallet' ? '📱' : '🏦',
+        };
+        const s = ctx.getState();
+        s.accounts.push(acc);
+        registerBaseAccount(s, acc);
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已新增戶口「${acc.name}」`);
+      });
+    }
+  );
+}
+
+export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
+  const s = ctx.getState();
+  const acc = s.accounts.find((a) => a.id === accountId);
+  if (!acc) return;
+  ctx.openSheet(
+    `管理戶口 · ${acc.name}`,
+    `
+      <form id="sheet-edit-acc" class="stack-sm">
+        <label class="field"><span class="field-label">戶口名稱</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">圖示</span><input class="input" name="icon" value="${escapeHtml(acc.icon || '🏦')}" maxlength="4" /></label>
+          <label class="field"><span class="field-label">幣種</span><input class="input" value="${escapeHtml(acc.currency)}" readonly /></label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">儲存變更</button>
+        <button type="button" class="btn btn-danger-soft btn-block" data-del-acc>刪除此戶口</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-edit-acc')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        acc.name = String(fd.get('name') || acc.name).trim();
+        acc.icon = String(fd.get('icon') || acc.icon || '🏦').trim();
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已更新戶口「${acc.name}」`);
+      });
+      panel.querySelector('[data-del-acc]')?.addEventListener('click', () => {
+        ctx.openConfirmSheet({
+          title: `確定刪除戶口「${acc.name}」？`,
+          message: '若戶口仍有交易或股票持倉引用，系統將自動保護並阻止刪除。',
+          confirmLabel: '確認刪除',
+          danger: true,
+          onConfirm: async () => {
+            const res = deleteAccountSafely(ctx.getState(), acc.id);
+            if (!res.ok) {
+              ctx.showToast(res.error || '未能刪除戶口', { isError: true });
+              return;
+            }
+            await ctx.persist();
+            ctx.render();
+            ctx.showToast(`已刪除戶口「${acc.name}」`);
+          },
+        });
+      });
+    }
+  );
+}
+
+export function openAddCardSheet(ctx: AppContext): void {
+  ctx.openSheet(
+    '新增信用卡',
+    `
+      <form id="sheet-add-card" class="stack-sm">
+        <div class="seg-tabs" style="width:100%">
+          <button type="button" class="seg-tab active" data-card-source="catalog" style="flex:1">香港熱門卡範本</button>
+          <button type="button" class="seg-tab" data-card-source="custom" style="flex:1">自訂銀行與卡名</button>
+        </div>
+        <input type="hidden" name="cardSource" value="catalog" />
+
+        <div data-card-pane="catalog">
+          <label class="field">
+            <span class="field-label">選擇香港常用卡範本</span>
+            <select class="select" name="tplIdx">
+              ${HK_CARD_CATALOG.map((c, i) => `<option value="${i}">${escapeHtml(c.name)} (${c.rewardUnit})</option>`).join('')}
+            </select>
+          </label>
+        </div>
+
+        <div data-card-pane="custom" class="stack-sm hidden">
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">發卡銀行／機構</span><input class="input" name="customBank" placeholder="例如：Mox / Sim / AE / DBS" /></label>
+            <label class="field"><span class="field-label">信用卡名稱</span><input class="input" name="customName" placeholder="例如：Mox Credit" /></label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">獎賞單位</span>
+              <select class="select" name="customRewardUnit">
+                <option value="現金回贈">現金回贈 (%)</option>
+                <option value="飛行里數">飛行里數 ($/里)</option>
+                <option value="積分獎賞">積分獎賞 (%)</option>
+              </select>
+            </label>
+            <label class="field"><span class="field-label">基本回贈 (%) 或 港幣/里</span><input class="input tabular-nums" name="customRateVal" type="number" step="0.01" min="0" value="1.0" /></label>
+          </div>
+          <label class="field"><span class="field-label">外幣簽帳手續費 (%)</span><input class="input tabular-nums" name="customFxFeePct" type="number" step="0.01" min="0" value="1.95" /></label>
+        </div>
+
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">卡尾 4 位</span><input class="input" name="last4" maxlength="4" value="0000" /></label>
+          <label class="field"><span class="field-label">信用額 (HKD)</span><input class="input tabular-nums" name="limit" type="number" value="50000" /></label>
+        </div>
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">截數日</span><input class="input" name="stmtDay" type="number" min="1" max="28" value="18" /></label>
+          <label class="field"><span class="field-label">還款日</span><input class="input" name="dueDay" type="number" min="1" max="28" value="12" /></label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">新增信用卡</button>
+      </form>
+    `,
+    (panel) => {
+      const form = panel.querySelector<HTMLFormElement>('#sheet-add-card')!;
+      const sourceInput = form.querySelector<HTMLInputElement>('input[name="cardSource"]')!;
+      const customBankEl = form.querySelector<HTMLInputElement>('input[name="customBank"]')!;
+      const customNameEl = form.querySelector<HTMLInputElement>('input[name="customName"]')!;
+      const unitSel = form.querySelector<HTMLSelectElement>('select[name="customRewardUnit"]')!;
+      const rateEl = form.querySelector<HTMLInputElement>('input[name="customRateVal"]')!;
+
+      const setSource = (src: 'catalog' | 'custom') => {
+        sourceInput.value = src;
+        panel.querySelectorAll<HTMLElement>('[data-card-source]').forEach((b) => b.classList.toggle('active', b.dataset.cardSource === src));
+        panel.querySelector('[data-card-pane="catalog"]')?.classList.toggle('hidden', src !== 'catalog');
+        panel.querySelector('[data-card-pane="custom"]')?.classList.toggle('hidden', src !== 'custom');
+        customBankEl.required = src === 'custom';
+        customNameEl.required = src === 'custom';
+      };
+
+      panel.querySelectorAll<HTMLElement>('[data-card-source]').forEach((b) => {
+        b.addEventListener('click', () => setSource(b.dataset.cardSource === 'custom' ? 'custom' : 'catalog'));
+      });
+      unitSel.addEventListener('change', () => {
+        rateEl.value = unitSel.value === '飛行里數' ? '6' : '1.0';
+      });
+
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(form);
+        const isCustom = String(fd.get('cardSource')) === 'custom';
+        const tpl = HK_CARD_CATALOG[Number(fd.get('tplIdx') || 0)] || HK_CARD_CATALOG[0];
+        const customUnit = String(fd.get('customRewardUnit') || '現金回贈') as RewardUnit;
+        const customRateVal = Math.max(0, Number(fd.get('customRateVal') || 0));
+
+        const card = isCustom
+          ? {
+              id: createUniqueId('cc'),
+              bank: String(fd.get('customBank') || '自訂銀行').trim(),
+              name: String(fd.get('customName') || '自訂信用卡').trim(),
+              last4: String(fd.get('last4') || '0000').slice(0, 4),
+              limit: financeMoney(Number(fd.get('limit') || 50000)),
+              statementDay: Math.max(1, Math.min(28, Number(fd.get('stmtDay') || 18))),
+              dueDay: Math.max(1, Math.min(28, Number(fd.get('dueDay') || 12))),
+              billedAmount: 0,
+              unbilledAmount: 0,
+              prepaidBalance: 0,
+              rebateBalance: 0,
+              milesBalance: 0,
+              rewardUnit: customUnit,
+              baseRate: customUnit === '飛行里數' ? 0 : customRateVal / 100,
+              hkdPerMile: customUnit === '飛行里數' ? Math.max(0.1, customRateVal || 6) : 0,
+              fxFeeRate: Math.max(0, Number(fd.get('customFxFeePct') || 0)) / 100,
+              theme: 'linear-gradient(135deg,#0f766e,#1e293b)',
+              rules: [],
+            }
+          : {
+              id: createUniqueId('cc'),
+              bank: tpl.bank,
+              name: tpl.name,
+              last4: String(fd.get('last4') || '0000').slice(0, 4),
+              limit: financeMoney(Number(fd.get('limit') || 50000)),
+              statementDay: Math.max(1, Math.min(28, Number(fd.get('stmtDay') || 18))),
+              dueDay: Math.max(1, Math.min(28, Number(fd.get('dueDay') || 12))),
+              billedAmount: 0,
+              unbilledAmount: 0,
+              prepaidBalance: 0,
+              rebateBalance: 0,
+              milesBalance: 0,
+              rewardUnit: tpl.rewardUnit,
+              baseRate: tpl.baseRate,
+              hkdPerMile: tpl.hkdPerMile,
+              fxFeeRate: tpl.fxFeeRate,
+              theme: tpl.theme,
+              rules: tpl.defaultRules.map((r) => ({ ...r, id: createUniqueId('rule') })),
+            };
+
+        const s = ctx.getState();
+        s.creditCards.push(card);
+        registerBaseCard(s, card);
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已新增信用卡「${card.name}」`);
+      });
+    }
+  );
+}
+
+export function openEditCardSheet(ctx: AppContext, cardId: string): void {
+  const s = ctx.getState();
+  const c = s.creditCards.find((x) => x.id === cardId);
+  if (!c) return;
+  const isMiles = c.rewardUnit === '飛行里數';
+
+  ctx.openSheet(
+    `管理信用卡 · ${c.name}`,
+    `
+      <form id="sheet-edit-card" class="stack-sm">
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">卡名</span><input class="input" name="name" value="${escapeHtml(c.name)}" required /></label>
+          <label class="field"><span class="field-label">卡尾 4 位</span><input class="input" name="last4" maxlength="4" value="${escapeHtml(c.last4)}" /></label>
+        </div>
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">信用額 (HKD)</span><input class="input tabular-nums" name="limit" type="number" step="100" value="${c.limit}" /></label>
+          <label class="field"><span class="field-label">外幣簽帳手續費 (%)</span><input class="input tabular-nums" name="fxFeePct" type="number" step="0.01" min="0" value="${((c.fxFeeRate || 0) * 100).toFixed(2)}" /></label>
+        </div>
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">截數日</span><input class="input" name="stmtDay" type="number" min="1" max="28" value="${c.statementDay}" /></label>
+          <label class="field"><span class="field-label">還款日</span><input class="input" name="dueDay" type="number" min="1" max="28" value="${c.dueDay}" /></label>
+        </div>
+        <div class="form-grid-2">
+          <label class="field">
+            <span class="field-label">回贈類型</span>
+            <select class="select" name="rewardUnit">
+              <option value="現金回贈" ${!isMiles ? 'selected' : ''}>現金回贈</option>
+              <option value="飛行里數" ${isMiles ? 'selected' : ''}>飛行里數</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">${isMiles ? '基本里數 (HK$/里)' : '基本回贈 (%)'}</span>
+            <input class="input tabular-nums" name="baseVal" type="number" step="0.01" value="${isMiles ? c.hkdPerMile : Number((c.baseRate * 100).toFixed(2))}" />
+          </label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">儲存信用卡設定</button>
+        <div class="row-gap">
+          <button type="button" class="btn btn-secondary btn-sm" style="flex:1" data-open-rules>管理回贈規則 (${c.rules.length})</button>
+          ${!isMiles && c.rebateBalance > 0 ? `<button type="button" class="btn btn-secondary btn-sm" style="flex:1" data-open-redeem>兌換回贈 ($${c.rebateBalance.toFixed(0)})</button>` : ''}
+          ${c.unbilledAmount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" style="flex:1" data-manual-rollover>手動結轉月結單</button>` : ''}
+        </div>
+        <button type="button" class="btn btn-danger-soft btn-block" data-del-card>刪除此信用卡</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-edit-card')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        c.name = String(fd.get('name') || c.name).trim();
+        c.last4 = String(fd.get('last4') || c.last4).slice(0, 4);
+        c.limit = Math.max(0, financeMoney(Number(fd.get('limit') || c.limit)));
+        c.fxFeeRate = Math.max(0, Number(fd.get('fxFeePct') || 0) / 100);
+        c.statementDay = Math.min(28, Math.max(1, Number(fd.get('stmtDay') || c.statementDay)));
+        c.dueDay = Math.min(28, Math.max(1, Number(fd.get('dueDay') || c.dueDay)));
+        const unit = String(fd.get('rewardUnit') || '現金回贈') as RewardUnit;
+        c.rewardUnit = unit;
+        const val = Number(fd.get('baseVal') || 0);
+        if (unit === '飛行里數') {
+          c.hkdPerMile = val > 0 ? val : 5;
+          c.baseRate = 0;
+        } else {
+          c.baseRate = Math.max(0, val / 100);
+          c.hkdPerMile = 0;
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已更新信用卡「${c.name}」`);
+      });
+
+      panel.querySelector('[data-open-rules]')?.addEventListener('click', () => openCardRulesSheet(ctx, c.id));
+      panel.querySelector('[data-open-redeem]')?.addEventListener('click', () => openRedeemRebateSheet(ctx, c.id));
+      panel.querySelector('[data-manual-rollover]')?.addEventListener('click', async () => {
+        const res = manualStatementRollover(ctx.getState(), c.id);
+        if (!res.ok) {
+          ctx.showToast(res.error || '結轉失敗', { isError: true });
+          return;
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已結轉 $${Number(res.rolledHKD || 0).toFixed(2)} 至已出月結單`);
+      });
+      panel.querySelector('[data-del-card]')?.addEventListener('click', () => {
+        ctx.openConfirmSheet({
+          title: `確定刪除信用卡「${c.name}」？`,
+          message: '若仍有交易或免息分期關聯此卡，系統會阻止刪除以保護帳本完整性。',
+          confirmLabel: '確認刪除',
+          danger: true,
+          onConfirm: async () => {
+            const res = deleteCardSafely(ctx.getState(), c.id);
+            if (!res.ok) {
+              ctx.showToast(res.error || '未能刪除信用卡', { isError: true });
+              return;
+            }
+            await ctx.persist();
+            ctx.render();
+            ctx.showToast(`已刪除信用卡「${c.name}」`);
+          },
+        });
+      });
+    }
+  );
+}
+
+export function openCardRulesSheet(ctx: AppContext, cardId: string): void {
+  const s = ctx.getState();
+  const c = s.creditCards.find((x) => x.id === cardId);
+  if (!c) return;
+  const isMiles = c.rewardUnit === '飛行里數';
+
+  ctx.openSheet(
+    `回贈／里數加碼規則 · ${c.name}`,
+    `
+      <div class="stack-md">
+        <div class="stack-sm">
+          ${
+            c.rules.length === 0
+              ? `<div class="muted">目前未設定特別加碼規則（一律按基本回贈率計算）。</div>`
+              : c.rules
+                  .map(
+                    (r) => `
+                <div class="row-between card" style="padding:10px 12px">
+                  <div>
+                    <strong style="font-size:13px">${escapeHtml(r.name)}</strong>
+                    <div class="muted">${r.category ? `分類：${escapeHtml(r.category)} · ` : ''}${r.merchantKeywords?.length ? `商戶：${escapeHtml(r.merchantKeywords.join('/'))} · ` : ''}${isMiles ? `$${r.hkdPerMile}/里` : `${((r.rate || 0) * 100).toFixed(1)}%`}${r.monthlyCap ? ` · 月上限 $${r.monthlyCap}` : ''}</div>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-danger-soft" data-del-rule="${escapeHtml(r.id)}">刪除</button>
+                </div>`
+                  )
+                  .join('')
+          }
+        </div>
+        <form id="sheet-add-rule" class="stack-sm" style="padding-top:10px;border-top:1px solid var(--border-subtle)">
+          <strong style="font-size:13px">+ 新增回贈規則</strong>
+          <input class="input" name="name" required placeholder="規則名稱（如：網上簽帳 4%）" />
+          <div class="form-grid-2">
+            <input class="input" name="category" placeholder="分類（選填，如 飲食）" />
+            <input class="input" name="keywords" placeholder="商戶關鍵字（逗號分隔）" />
+          </div>
+          <div class="form-grid-2">
+            <input class="input tabular-nums" name="val" type="number" step="0.01" required placeholder="${isMiles ? 'HK$/里（如 2）' : '回贈率 %（如 4）'}" />
+            <input class="input tabular-nums" name="cap" type="number" step="100" placeholder="每月簽帳上限 HKD（選填）" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">新增規則</button>
+        </form>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelectorAll<HTMLElement>('[data-del-rule]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          c.rules = c.rules.filter((r) => r.id !== btn.dataset.delRule);
+          await ctx.persist();
+          openCardRulesSheet(ctx, cardId);
+        });
+      });
+      panel.querySelector<HTMLFormElement>('#sheet-add-rule')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const val = Number(fd.get('val') || 0);
+        const cap = Number(fd.get('cap') || 0);
+        c.rules.push({
+          id: createUniqueId('rule'),
+          name: String(fd.get('name') || '').trim(),
+          category: String(fd.get('category') || '').trim() || undefined,
+          merchantKeywords: String(fd.get('keywords') || '')
+            .split(/[,，]/)
+            .map((k) => k.trim())
+            .filter(Boolean),
+          rate: isMiles ? undefined : Math.max(0, val / 100),
+          hkdPerMile: isMiles ? (val > 0 ? val : 5) : undefined,
+          monthlyCap: cap > 0 ? financeMoney(cap) : undefined,
+          isPromo: true,
+        });
+        await ctx.persist();
+        openCardRulesSheet(ctx, cardId);
+        ctx.showToast('已新增信用卡回贈規則');
+      });
+    }
+  );
+}
+
+export function openRedeemRebateSheet(ctx: AppContext, cardId: string): void {
+  const c = ctx.getState().creditCards.find((x) => x.id === cardId);
+  if (!c) return;
+  ctx.openSheet(
+    `兌換現金回贈 · ${c.name}`,
+    `
+      <form id="sheet-redeem-form" class="stack-md">
+        <div class="muted">可用回贈：<strong>$${c.rebateBalance.toFixed(2)}</strong> · 總卡數欠款：<strong>$${(c.billedAmount + c.unbilledAmount).toFixed(2)}</strong></div>
+        <label class="field">
+          <span class="field-label">兌換抵銷卡數金額 (HKD)</span>
+          <input class="input tabular-nums" name="amt" type="number" step="0.01" min="0.01" max="${c.rebateBalance}" value="${Math.min(c.rebateBalance, c.billedAmount + c.unbilledAmount).toFixed(2)}" required />
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">確認兌換抵銷卡數</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-redeem-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const amt = financeMoney(Number(new FormData(ev.target as HTMLFormElement).get('amt') || 0));
+        const res = commitTransaction(ctx.getState(), {
+          id: createUniqueId('txrdm'),
+          date: getLocalDateStr(),
+          type: 'rebate_redeem',
+          title: `兌換 ${c.name} 回贈抵銷卡數`,
+          category: '回贈兌換',
+          amountHKD: amt,
+          cardId: c.id,
+          accountName: c.name,
+        });
+        if (!res.ok) {
+          ctx.showToast(res.error || '兌換失敗', { isError: true });
+          return;
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已兌換 $${amt.toFixed(2)} 回贈抵銷卡數`);
+      });
+    }
+  );
+}
+
+export function openAddInstallmentSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  if (s.creditCards.length === 0) {
+    ctx.showToast('請先新增信用卡再建立免息分期', { isError: true });
+    return;
+  }
+  ctx.openSheet(
+    '新增信用卡免息分期',
+    `
+      <form id="sheet-add-inst" class="stack-sm">
+        <label class="field"><span class="field-label">信用卡</span><select class="select" name="cardId">${s.creditCards.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('')}</select></label>
+        <label class="field"><span class="field-label">項目名稱</span><input class="input" name="title" required placeholder="例如：iPhone 17 Pro 12期免息" /></label>
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">分期總額 (HKD)</span><input class="input tabular-nums" name="total" type="number" step="0.01" required /></label>
+          <label class="field"><span class="field-label">總期數（月）</span><input class="input tabular-nums" name="months" type="number" min="2" max="60" value="12" required /></label>
+        </div>
+        <label class="field"><span class="field-label">首期扣款日期</span><input class="input" name="startDate" type="date" value="${getLocalDateStr()}" required /></label>
+        <button type="submit" class="btn btn-primary btn-block">建立分期計劃</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-add-inst')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const total = financeMoney(Number(fd.get('total') || 0));
+        const months = Math.max(2, parseInt(String(fd.get('months') || '12'), 10));
+        const startDate = String(fd.get('startDate') || getLocalDateStr());
+        s.installmentPlans.push({
+          id: createUniqueId('inst'),
+          cardId: String(fd.get('cardId') || ''),
+          title: String(fd.get('title') || '').trim(),
+          category: '服飾',
+          totalAmountHKD: total,
+          totalMonths: months,
+          postedMonths: 0,
+          monthlyAmountHKD: financeMoney(total / months),
+          startDate,
+          nextDate: startDate,
+          enabled: true,
+        });
+        processDueSchedules(s);
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast('已建立信用卡免息分期並同步扣減可用信用額');
+      });
+    }
+  );
+}
+
+export function openEarlySettleInstallmentSheet(ctx: AppContext, planId: string): void {
+  const plan = ctx.getState().installmentPlans.find((p) => p.id === planId);
+  if (!plan) return;
+  const remMonths = Math.max(0, plan.totalMonths - plan.postedMonths);
+  const remHKD = Math.max(0, financeMoney(plan.totalAmountHKD - plan.monthlyAmountHKD * plan.postedMonths));
+  ctx.openSheet(
+    `提早清還／取消分期 · ${plan.title}`,
+    `
+      <div class="stack-md">
+        <p class="muted" style="margin:0">尚餘 <strong>${remMonths} 期</strong>（餘額約 <strong>$${remHKD.toFixed(2)}</strong>）。你可選擇一次過入帳清還，或僅取消後續自動扣期（釋放信用額）。</p>
+        <button type="button" class="btn btn-primary btn-block" data-settle-lump>一次過入帳清還 $${remHKD.toFixed(2)} 並結束分期</button>
+        <button type="button" class="btn btn-danger-soft btn-block" data-settle-cancel>僅取消餘下分期（不產生新帳項）</button>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector('[data-settle-lump]')?.addEventListener('click', async () => {
+        const res = settleInstallmentPlanEarly(ctx.getState(), plan.id, true);
+        if (!res.ok) {
+          ctx.showToast(res.error || '操作失敗', { isError: true });
+          return;
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已一次過清還 $${Number(res.settledHKD || 0).toFixed(2)} 並結束分期`);
+      });
+      panel.querySelector('[data-settle-cancel]')?.addEventListener('click', async () => {
+        settleInstallmentPlanEarly(ctx.getState(), plan.id, false);
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast('已取消餘下分期並釋放預留信用額');
+      });
+    }
+  );
+}
+
+export function openUpdateHoldingPriceSheet(ctx: AppContext, ticker: string, accountId: string): void {
+  const h = ctx.getState().holdings.find((x) => x.ticker === ticker && x.accountId === accountId);
+  if (!h) return;
+  ctx.openSheet(
+    `更新現價 · ${h.name} (${h.ticker})`,
+    `
+      <form id="sheet-price-form" class="stack-md">
+        <label class="field">
+          <span class="field-label">最新市價（${escapeHtml(h.currency)}）</span>
+          <input class="input input-lg tabular-nums" name="price" type="number" step="0.0001" min="0.0001" value="${h.currentPrice}" required />
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">更新市價與浮盈</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-price-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const price = Number(new FormData(ev.target as HTMLFormElement).get('price') || 0);
+        const res = updateHoldingPrice(ctx.getState(), ticker, accountId, price);
+        if (!res.ok) {
+          ctx.showToast(res.error || '更新失敗', { isError: true });
+          return;
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已更新 ${ticker} 現價為 ${h.currency} ${price}`);
+      });
+    }
+  );
+}
+
+export function openStockSplitSheet(ctx: AppContext, ticker: string, accountId: string): void {
+  ctx.openSheet(
+    `拆股／合股公司行動 · ${ticker}`,
+    `
+      <form id="sheet-split-form" class="stack-md">
+        <label class="field">
+          <span class="field-label">拆股倍數（例：1 拆 10 填 10；10 合 1 填 0.1）</span>
+          <input class="input tabular-nums" name="ratio" type="number" step="0.0001" min="0.0001" value="10" required />
+        </label>
+        <label class="field">
+          <span class="field-label">生效日期</span>
+          <input class="input" name="date" type="date" value="${getLocalDateStr()}" required />
+        </label>
+        <p class="muted" style="margin:0">總持股成本與現金不變，系統會自動按比例重算股數、會計均價及攤薄回本價。</p>
+        <button type="submit" class="btn btn-primary btn-block">套用拆股／合股</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-split-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const ratio = Number(fd.get('ratio') || 0);
+        const res = commitTransaction(ctx.getState(), {
+          id: createUniqueId('txsplit'),
+          date: String(fd.get('date') || getLocalDateStr()),
+          type: 'stock_split',
+          stockAction: 'split',
+          ticker,
+          accountId,
+          splitRatio: ratio,
+          amountHKD: 0,
+          title: `公司行動：${ticker} (${ratio >= 1 ? `1拆${ratio}` : `合股×${ratio}`})`,
+          category: '投資',
+        });
+        if (!res.ok) {
+          ctx.showToast(res.error || '拆股失敗', { isError: true });
+          return;
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已為 ${ticker} 套用 ×${ratio} 拆股／合股調整`);
+      });
+    }
+  );
+}
+
+export function openReconcileSheet(ctx: AppContext, accountRef: string): void {
+  const rec = computeReconcileSummary(ctx.getState(), accountRef);
+  ctx.openSheet(
+    '月結單對帳與餘額校準',
+    `
+      <form id="sheet-reconcile-form" class="stack-md">
+        <div class="card" style="background:var(--bg-surface-muted);padding:12px">
+          <div class="row-between"><span>帳面結餘</span><strong class="tabular-nums">$${rec.bookBalanceHKD.toFixed(2)}</strong></div>
+          <div class="row-between muted" style="margin-top:4px"><span>已核對 ${rec.reconciledCount} 筆</span><span>未對帳 ${rec.unreconciledCount} 筆</span></div>
+        </div>
+        <label class="field">
+          <span class="field-label">銀行／信用卡月結單實際餘額</span>
+          <input class="input tabular-nums" name="stmtBalance" type="number" step="0.01" required placeholder="${rec.bookBalanceHKD.toFixed(2)}" />
+        </label>
+        <p class="muted" style="margin:0">儲存後會自動建立一筆「對帳餘額校準」紀錄並標記已核對，令帳面與銀行結單完全吻合。</p>
+        <button type="submit" class="btn btn-primary btn-block">確認校準餘額</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-reconcile-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const val = Number(new FormData(ev.target as HTMLFormElement).get('stmtBalance'));
+        const res = createCalibrationTransaction(ctx.getState(), accountRef, val);
+        if (!res.ok) {
+          ctx.showToast(res.error || '校準失敗', { isError: true });
+          return;
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(
+          Math.abs(res.diff || 0) < 0.005 ? '帳面與月結單已完全相符！' : `已完成對帳校準（差額 $${Number(res.diff).toFixed(2)}）`
+        );
+      });
+    }
+  );
+}

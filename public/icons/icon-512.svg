@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0f172a"/>
+  <rect x="56" y="56" width="400" height="400" rx="92" fill="#0f766e"/>
+  <path d="M126 340 L204 256 L272 296 L386 164" fill="none" stroke="#99f6e4" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="386" cy="164" r="22" fill="#f0fdfa"/>
+  <text x="256" y="420" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'PingFang HK','Noto Sans TC',sans-serif" font-weight="800" font-size="90" fill="#f0fdfa" letter-spacing="10">睇數</text>
+</svg>

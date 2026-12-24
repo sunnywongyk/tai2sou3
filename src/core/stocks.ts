@@ -1,0 +1,350 @@
+import type { BrokerProfile, Holding } from '../types/ledger.ts';
+import { financeMoney, getCurrencyRate } from './money.ts';
+
+export const DEFAULT_BROKERS: BrokerProfile[] = [
+  {
+    id: 'futu',
+    name: '富途牛牛 Futu',
+    platformFee: 15,
+    minComm: 3,
+    commRate: 0.0003,
+    stampRate: 0.001,
+    levyRate: 0.000105,
+    isDefault: true,
+    usFeeProfile: {
+      configured: true,
+      commissionRate: 0,
+      perShareFee: 0.0049,
+      minCommission: 0.99,
+      maxPctOfNotional: 0.005,
+      platformFee: 1.0,
+      secFeePer1000: 0.0278,
+      tafPerShare: 0.000166,
+      regulatoryFeePerOrder: 0,
+    },
+  },
+  {
+    id: 'ibkr',
+    name: '盈透證券 IBKR',
+    platformFee: 0,
+    minComm: 18,
+    commRate: 0.0008,
+    stampRate: 0.001,
+    levyRate: 0.000105,
+    isDefault: true,
+    usFeeProfile: {
+      configured: true,
+      commissionRate: 0,
+      perShareFee: 0.0035,
+      minCommission: 0.35,
+      maxPctOfNotional: 0.01,
+      platformFee: 0,
+      secFeePer1000: 0.0278,
+      tafPerShare: 0.000166,
+      regulatoryFeePerOrder: 0,
+    },
+  },
+  {
+    id: 'hsbc',
+    name: '滙豐投資 HSBC',
+    platformFee: 0,
+    minComm: 100,
+    commRate: 0.0025,
+    stampRate: 0.001,
+    levyRate: 0.000105,
+    isDefault: true,
+  },
+  {
+    id: 'sofi',
+    name: 'SoFi HK',
+    platformFee: 0,
+    minComm: 0,
+    commRate: 0,
+    stampRate: 0.001,
+    levyRate: 0.000105,
+    isDefault: true,
+    usFeeProfile: {
+      configured: true,
+      commissionRate: 0,
+      perShareFee: 0,
+      minCommission: 0,
+      maxPctOfNotional: 0,
+      platformFee: 0,
+      secFeePer1000: 0.0278,
+      tafPerShare: 0.000166,
+      regulatoryFeePerOrder: 0,
+    },
+  },
+];
+
+export const HK_STAMP_EXEMPT_ETF_CODES = new Set([
+  '2800.HK', '2822.HK', '2823.HK', '2828.HK', '2833.HK', '2840.HK',
+  '3010.HK', '3032.HK', '3033.HK', '3067.HK', '3081.HK', '3110.HK',
+  '3115.HK', '3188.HK', '3416.HK', '3419.HK', '9067.HK', '9801.HK',
+]);
+
+export const HK_REIT_CODES = new Set([
+  '0823.HK', '0405.HK', '0435.HK', '0625.HK', '0778.HK', '0808.HK', '1275.HK', '2778.HK',
+]);
+
+export interface TickerInfo {
+  market: string;
+  currency: string;
+  label: string;
+}
+
+const SUFFIX_MAP: Record<string, [string, string, string]> = {
+  '.T': ['JP', 'JPY', '日本股票'],
+  '.TO': ['CA', 'CAD', '加拿大股票'],
+  '.V': ['CA', 'CAD', '加拿大股票'],
+  '.L': ['UK', 'GBP', '英國股票'],
+  '.SW': ['CH', 'CHF', '瑞士股票'],
+  '.S': ['CH', 'CHF', '瑞士股票'],
+  '.DE': ['DE', 'EUR', '德國股票'],
+  '.F': ['DE', 'EUR', '歐洲股票'],
+  '.PA': ['FR', 'EUR', '法國股票'],
+  '.AS': ['NL', 'EUR', '荷蘭股票'],
+  '.MI': ['IT', 'EUR', '意大利股票'],
+  '.MC': ['ES', 'EUR', '西班牙股票'],
+  '.BR': ['BE', 'EUR', '比利時股票'],
+  '.VI': ['AT', 'EUR', '奧地利股票'],
+  '.HE': ['FI', 'EUR', '芬蘭股票'],
+  '.LS': ['PT', 'EUR', '葡萄牙股票'],
+  '.IR': ['IE', 'EUR', '愛爾蘭股票'],
+  '.TW': ['TW', 'TWD', '台灣股票'],
+  '.TWO': ['TW', 'TWD', '台灣股票'],
+  '.KS': ['KR', 'KRW', '韓國股票'],
+  '.KQ': ['KR', 'KRW', '韓國股票'],
+  '.AX': ['AU', 'AUD', '澳洲股票'],
+  '.NZ': ['NZ', 'NZD', '紐西蘭股票'],
+  '.SS': ['CN', 'CNY', '中國股票'],
+  '.SZ': ['CN', 'CNY', '中國股票'],
+  '.SI': ['SG', 'SGD', '新加坡股票'],
+  '.KL': ['MY', 'MYR', '馬來西亞股票'],
+  '.BK': ['TH', 'THB', '泰國股票'],
+  '.NS': ['IN', 'INR', '印度股票'],
+  '.BO': ['IN', 'INR', '印度股票'],
+  '.JO': ['ZA', 'ZAR', '南非股票'],
+  '.MX': ['MX', 'MXN', '墨西哥股票'],
+};
+
+export function normalizeTicker(rawInput: string): string {
+  const raw = String(rawInput || '').trim().toUpperCase();
+  if (/^\d{1,5}$/.test(raw)) return `${raw.slice(-4).padStart(4, '0')}.HK`;
+  if (raw.endsWith('.HK')) {
+    const code = raw.slice(0, -3);
+    if (/^\d{1,5}$/.test(code)) return `${code.slice(-4).padStart(4, '0')}.HK`;
+  }
+  return raw;
+}
+
+export function getTickerInfo(ticker: string): TickerInfo {
+  const raw = normalizeTicker(ticker);
+  if (raw.endsWith('.HK') || /^\d{1,5}$/.test(raw)) {
+    return { market: 'HK', currency: 'HKD', label: '港股' };
+  }
+  for (const [suffix, info] of Object.entries(SUFFIX_MAP)) {
+    if (raw.endsWith(suffix)) {
+      return { market: info[0], currency: info[1], label: info[2] };
+    }
+  }
+  return { market: 'US', currency: 'USD', label: '美股' };
+}
+
+export function isHKStampExemptETF(ticker: string, name = ''): boolean {
+  const norm = normalizeTicker(ticker);
+  if (!norm.endsWith('.HK')) return false;
+  if (HK_REIT_CODES.has(norm)) return false;
+  if (HK_STAMP_EXEMPT_ETF_CODES.has(norm)) return true;
+  const upperName = String(name || '').toUpperCase();
+  if (upperName.includes('REIT') || upperName.includes('房託') || upperName.includes('房地產')) return false;
+  return upperName.includes('ETF') || upperName.includes('盈富') || upperName.includes('恒生科技');
+}
+
+export interface BrokerFeeQuote {
+  total: number;
+  market: string;
+  estimated: boolean;
+  stampExempt: boolean;
+  breakdown: Record<string, number>;
+}
+
+export function getBrokerFeeQuote(
+  brokers: BrokerProfile[],
+  brokerId: string,
+  gross: number,
+  market = 'HK',
+  shares = 0,
+  action: 'buy' | 'sell' = 'buy',
+  opts: { stampExempt?: boolean } = {}
+): BrokerFeeQuote {
+  const list = brokers.length > 0 ? brokers : DEFAULT_BROKERS;
+  const b = list.find((x) => x.id === brokerId) || list[0];
+  const notional = Math.max(0, Number(gross || 0));
+
+  if (market !== 'HK') {
+    const configured = market === 'US' ? b.usFeeProfile || {} : b.marketFeeProfiles?.[market] || {};
+    const isConfigured = configured.configured === true;
+    const commissionRate = Math.max(0, Number(configured.commissionRate ?? b.commRate ?? 0));
+    const minCommission = Math.max(0, Number(configured.minCommission ?? b.minComm ?? 0));
+    const perShareFee = Math.max(0, Number(configured.perShareFee ?? 0));
+    const maxPctOfNotional = Math.max(0, Number(configured.maxPctOfNotional ?? 0));
+    const platformFee = Math.max(0, Number(configured.platformFee ?? 0));
+    const secFeePer1000 = Math.max(0, Number(configured.secFeePer1000 ?? 0));
+    const tafPerShare = Math.max(0, Number(configured.tafPerShare ?? 0));
+    const regulatoryFeePerOrder = Math.max(0, Number(configured.regulatoryFeePerOrder ?? 0));
+    const shareCount = Math.max(0, Number(shares || 0));
+
+    let rawComm =
+      commissionRate > 0 || perShareFee > 0
+        ? Math.max(notional * commissionRate, shareCount * perShareFee)
+        : 0;
+    if (maxPctOfNotional > 0 && notional > 0) {
+      rawComm = Math.min(rawComm, notional * maxPctOfNotional);
+    }
+    const commission =
+      (commissionRate > 0 || minCommission > 0 || perShareFee > 0) && notional > 0
+        ? Math.max(minCommission, rawComm)
+        : 0;
+    const secFee = market === 'US' && action === 'sell' ? (notional / 1000) * secFeePer1000 : 0;
+    const tafFee = market === 'US' && action === 'sell' ? shareCount * tafPerShare : 0;
+    const regulatoryFee = market === 'US' && action === 'sell' ? regulatoryFeePerOrder : 0;
+    const total = financeMoney(commission + platformFee + secFee + tafFee + regulatoryFee);
+    return {
+      total,
+      market,
+      estimated: !isConfigured,
+      stampExempt: false,
+      breakdown: {
+        commission: financeMoney(commission),
+        platformFee: financeMoney(platformFee),
+        secFee: financeMoney(secFee),
+        tafFee: financeMoney(tafFee),
+        regulatoryFee: financeMoney(regulatoryFee),
+      },
+    };
+  }
+
+  const stampExempt = !!opts.stampExempt;
+  const stampDuty = !stampExempt && b.stampRate > 0 ? Math.ceil(notional * b.stampRate) : 0;
+  const levy = notional * b.levyRate;
+  const commission = notional > 0 ? Math.max(b.minComm, notional * b.commRate) : 0;
+  const platformFee = notional > 0 ? b.platformFee : 0;
+  return {
+    total: financeMoney(stampDuty + levy + commission + platformFee),
+    market: 'HK',
+    estimated: false,
+    stampExempt,
+    breakdown: {
+      stampDuty: financeMoney(stampDuty),
+      levy: financeMoney(levy),
+      commission: financeMoney(commission),
+      platformFee: financeMoney(platformFee),
+    },
+  };
+}
+
+export interface HoldingValuation {
+  marketValueHKD: number;
+  costBasisHKD: number;
+  totalPnLHKD: number;
+  pricePnLHKD: number;
+  fxPnLHKD: number;
+  pnlPct: number;
+  valuationMissing: boolean;
+}
+
+/**
+ * Decompose unrealized stock P&L into Price P&L (at historical cost FX) and FX P&L (currency movement on market value).
+ * Identity: pricePnLHKD + fxPnLHKD === totalPnLHKD (within 1 cent rounding).
+ */
+export function evaluateHoldingPnL(
+  h: Holding,
+  fxRates: Record<string, number>,
+  manualOverrides?: Record<string, number>
+): HoldingValuation {
+  const ccy = String(h.currency || getTickerInfo(h.ticker).currency || 'HKD').toUpperCase();
+  const currentFx = getCurrencyRate(ccy, fxRates, manualOverrides);
+  const shares = Number(h.shares || 0);
+  const currentPrice = Number(h.currentPrice || 0);
+  const weightedCost = Number(h.weightedAvgCost ?? h.avgCost ?? 0);
+  const costBasisHKD = h.costBasisHKD != null && Number.isFinite(h.costBasisHKD) ? h.costBasisHKD : null;
+
+  if (!(currentFx > 0) || costBasisHKD == null || h.legacyCostNeedsReview) {
+    return {
+      marketValueHKD: 0,
+      costBasisHKD: 0,
+      totalPnLHKD: 0,
+      pricePnLHKD: 0,
+      fxPnLHKD: 0,
+      pnlPct: 0,
+      valuationMissing: true,
+    };
+  }
+
+  const marketValueOrig = shares * currentPrice;
+  const costBasisOrig = shares * weightedCost;
+  const marketValueHKD = financeMoney(marketValueOrig * currentFx);
+  const totalPnLHKD = financeMoney(marketValueHKD - costBasisHKD);
+  const costFx = h.costBasisFxRate > 0 ? h.costBasisFxRate : costBasisOrig > 0 ? costBasisHKD / costBasisOrig : currentFx;
+
+  // Price P&L measured at historical cost FX; FX P&L is exact remainder so they always reconcile cleanly
+  const pricePnLHKD = financeMoney((marketValueOrig - costBasisOrig) * costFx);
+  const fxPnLHKD = ccy === 'HKD' ? 0 : financeMoney(totalPnLHKD - pricePnLHKD);
+  const pnlPct = costBasisHKD > 0 ? Number(((totalPnLHKD / costBasisHKD) * 100).toFixed(2)) : 0;
+
+  return {
+    marketValueHKD,
+    costBasisHKD,
+    totalPnLHKD,
+    pricePnLHKD: ccy === 'HKD' ? totalPnLHKD : pricePnLHKD,
+    fxPnLHKD,
+    pnlPct,
+    valuationMissing: false,
+  };
+}
+
+export interface MergedHolding extends Holding {
+  _accIds: string[];
+  _lotCount: number;
+}
+
+export function mergeHoldingsByTicker(holdings: Holding[]): MergedHolding[] {
+  const byTicker = new Map<string, MergedHolding>();
+  for (const h of holdings) {
+    const existing = byTicker.get(h.ticker);
+    if (!existing) {
+      byTicker.set(h.ticker, {
+        ...h,
+        _accIds: h.accountId ? [h.accountId] : [],
+        _lotCount: 1,
+      });
+    } else {
+      const s1 = Number(existing.shares || 0);
+      const s2 = Number(h.shares || 0);
+      const tot = s1 + s2;
+      const w1 = Number(existing.weightedAvgCost ?? existing.avgCost ?? 0);
+      const w2 = Number(h.weightedAvgCost ?? h.avgCost ?? 0);
+      existing.shares = Number(tot.toFixed(6));
+      existing.weightedAvgCost = tot > 0 ? Number(((s1 * w1 + s2 * w2) / tot).toFixed(6)) : 0;
+      existing.avgCost = existing.weightedAvgCost;
+      existing.costBasisHKD =
+        existing.costBasisHKD != null && h.costBasisHKD != null
+          ? financeMoney(existing.costBasisHKD + h.costBasisHKD)
+          : null;
+      existing.costBasisFxRate =
+        existing.costBasisHKD != null && tot * existing.weightedAvgCost > 0
+          ? Number((existing.costBasisHKD / (tot * existing.weightedAvgCost)).toFixed(6))
+          : existing.costBasisFxRate;
+      const d1 = Number(existing.dilutedCostBasisOrig ?? s1 * w1);
+      const d2 = Number(h.dilutedCostBasisOrig ?? s2 * w2);
+      existing.dilutedCostBasisOrig = Number((d1 + d2).toFixed(6));
+      existing.dilutedBreakevenPrice = tot > 0 ? Number((existing.dilutedCostBasisOrig / tot).toFixed(6)) : 0;
+      existing.dividendTotalHKD = financeMoney((existing.dividendTotalHKD || 0) + (h.dividendTotalHKD || 0));
+      existing.legacyCostNeedsReview = !!(existing.legacyCostNeedsReview || h.legacyCostNeedsReview);
+      if (h.accountId && !existing._accIds.includes(h.accountId)) existing._accIds.push(h.accountId);
+      existing._lotCount += 1;
+    }
+  }
+  return [...byTicker.values()];
+}

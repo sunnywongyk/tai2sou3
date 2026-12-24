@@ -1,0 +1,149 @@
+import type { LedgerState, ThemeMode } from '../../types/ledger.ts';
+import type { LedgerStorage } from '../../core/storage.ts';
+import type { PopupCalculator } from '../calculator.ts';
+import { escapeHtml } from '../../core/money.ts';
+
+export interface ConfirmSheetOpts {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: () => Promise<void> | void;
+}
+
+export interface AppContext {
+  getState: () => LedgerState;
+  setState: (next: LedgerState) => void;
+  persist: (snapshotReason?: string, allowEmptyOverwrite?: boolean) => Promise<void>;
+  render: () => void;
+  showToast: (msg: string, opts?: { isError?: boolean; undoTxId?: string }) => void;
+  openSheet: (title: string, bodyHtml: string, onMount?: (panel: HTMLElement) => void) => void;
+  closeSheet: () => void;
+  openConfirmSheet: (opts: ConfirmSheetOpts) => void;
+  calc: PopupCalculator;
+  storage: LedgerStorage;
+  applyTheme: (mode: ThemeMode) => void;
+  downloadTextFile: (filename: string, content: string, mime: string) => void;
+}
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+export class SheetManager {
+  private activeSheet: HTMLElement | null = null;
+  private previousFocused: HTMLElement | null = null;
+  private keyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private onBeforeClose: () => void;
+
+  constructor(onBeforeClose: () => void) {
+    this.onBeforeClose = onBeforeClose;
+  }
+
+  isOpen(): boolean {
+    return this.activeSheet !== null;
+  }
+
+  open(title: string, bodyHtml: string, onMount?: (panel: HTMLElement) => void): void {
+    this.close();
+    this.previousFocused = document.activeElement as HTMLElement | null;
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'sheet-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-label', title);
+    backdrop.innerHTML = `
+      <div class="sheet-panel">
+        <div class="sheet-header">
+          <h2 class="sheet-title">${escapeHtml(title)}</h2>
+          <button type="button" class="icon-btn" data-sheet-close aria-label="關閉視窗">✕</button>
+        </div>
+        <div class="sheet-body">${bodyHtml}</div>
+      </div>
+    `;
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop || (e.target as HTMLElement).closest('[data-sheet-close]')) {
+        this.close();
+      }
+    });
+    document.body.appendChild(backdrop);
+    this.activeSheet = backdrop;
+    onMount?.(backdrop);
+
+    // Accessible Focus Trap: focus first control & cycle Tab/Shift+Tab inside panel
+    const panel = backdrop.querySelector<HTMLElement>('.sheet-panel');
+    const getFocusable = () =>
+      Array.from(panel?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) || []).filter(
+        (el) => el.offsetParent !== null
+      );
+
+    const firstControls = getFocusable();
+    if (firstControls.length > 0) {
+      // Prefer focusing the first non-close form input if present, otherwise first control
+      const preferred = firstControls.find((el) => !el.hasAttribute('data-sheet-close')) || firstControls[0];
+      preferred.focus();
+    }
+
+    this.keyHandler = (e: KeyboardEvent) => {
+      if (!this.activeSheet) return;
+      if (e.key === 'Escape') {
+        // Let PopupCalculator handle Escape first if open
+        if (document.querySelector('.calc-backdrop')) return;
+        e.preventDefault();
+        this.close();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const list = getFocusable();
+        if (list.length === 0) return;
+        const first = list[0];
+        const last = list[list.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !panel?.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !panel?.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', this.keyHandler);
+  }
+
+  openConfirm(opts: ConfirmSheetOpts): void {
+    this.open(
+      opts.title,
+      `
+        <div class="stack-md">
+          <p style="margin:0;font-size:14px;color:var(--text-secondary)">${escapeHtml(opts.message)}</p>
+          <div class="form-grid-2">
+            <button type="button" class="btn btn-secondary" data-sheet-close>取消</button>
+            <button type="button" class="btn ${opts.danger ? 'btn-danger' : 'btn-primary'}" data-confirm-go>${escapeHtml(opts.confirmLabel)}</button>
+          </div>
+        </div>
+      `,
+      (panel) => {
+        panel.querySelector('[data-confirm-go]')?.addEventListener('click', async () => {
+          this.close();
+          await opts.onConfirm();
+        });
+      }
+    );
+  }
+
+  close(): void {
+    this.onBeforeClose();
+    if (this.keyHandler) {
+      window.removeEventListener('keydown', this.keyHandler);
+      this.keyHandler = null;
+    }
+    this.activeSheet?.remove();
+    this.activeSheet = null;
+    if (this.previousFocused && document.contains(this.previousFocused)) {
+      this.previousFocused.focus();
+    }
+    this.previousFocused = null;
+  }
+}

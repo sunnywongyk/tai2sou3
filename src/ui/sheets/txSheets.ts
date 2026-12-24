@@ -1,0 +1,931 @@
+import type { LedgerState, RecurringFrequency, Transaction } from '../../types/ledger.ts';
+import type { AppContext } from './sheetManager.ts';
+import {
+  ALL_CURRENCIES,
+  createUniqueId,
+  escapeHtml,
+  evalSafeAmountExpression,
+  financeMoney,
+  formatCrossFxQuote,
+  getCurrencyRate,
+  getLocalDateStr,
+} from '../../core/money.ts';
+import { commitTransaction, duplicateTransaction, editTransaction, softDeleteTransaction } from '../../core/ledger.ts';
+import { computeCardRebate } from '../../core/cards.ts';
+import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, normalizeTicker } from '../../core/stocks.ts';
+import { addRecurringDate, saveRecurringSchedule } from '../../core/recurring.ts';
+import { triggerHapticLight } from '../../platform/bridge.ts';
+
+export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTemplates'][number]): void {
+  const state = ctx.getState();
+  const accOpts = state.accounts
+    .filter((a) => a.type !== 'loan')
+    .map((a) => `<option value="acc:${escapeHtml(a.id)}">${escapeHtml(a.icon || '🏦')} ${escapeHtml(a.name)} (${a.currency})</option>`)
+    .join('');
+  const cardOpts = state.creditCards
+    .map((c) => `<option value="card:${escapeHtml(c.id)}">💳 ${escapeHtml(c.name)}</option>`)
+    .join('');
+  const allAccOpts = state.accounts
+    .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.icon || '🏦')} ${escapeHtml(a.name)} (${a.currency}${a.type === 'loan' ? ' · 貸款' : ''})</option>`)
+    .join('');
+  const cashCards = state.creditCards.filter((c) => c.rewardUnit !== '飛行里數' && c.rebateBalance > 0);
+  const rebateOffsetOpts =
+    `<option value="">不使用回贈抵銷</option>` +
+    cashCards
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}（可用 $${c.rebateBalance.toFixed(2)}）</option>`)
+      .join('');
+  const curOpts = ALL_CURRENCIES.map((c) => `<option value="${c.code}">${c.code} ${c.name}</option>`).join('');
+
+  ctx.openSheet(
+    '快速記帳',
+    `
+      <form id="sheet-add-tx-form" class="stack-md">
+        <div class="seg-tabs" style="width:100%">
+          <button type="button" class="seg-tab active" data-tx-mode="expense" style="flex:1">支出</button>
+          <button type="button" class="seg-tab" data-tx-mode="income" style="flex:1">收入／退款</button>
+          <button type="button" class="seg-tab" data-tx-mode="transfer" style="flex:1">轉帳／還貸</button>
+          <button type="button" class="seg-tab" data-tx-mode="repay" style="flex:1">還卡數</button>
+          <button type="button" class="seg-tab" data-tx-mode="cashout" style="flex:1">套現</button>
+          <button type="button" class="seg-tab" data-tx-mode="stock" style="flex:1">股票</button>
+        </div>
+        <input type="hidden" name="mode" value="${preset?.flowType || 'expense'}" />
+
+        <div data-pane="standard" class="stack-sm">
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">金額（點擊彈出計算機）</span>
+              <input class="input input-lg tabular-nums" name="amount" inputmode="none" placeholder="0.00" value="${preset ? preset.amountOriginal : ''}" data-open-calc required />
+            </label>
+            <label class="field">
+              <span class="field-label">交易貨幣</span>
+              <select class="select" name="currency">${curOpts}</select>
+            </label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">主分類</span>
+              <select class="select" name="category"></select>
+            </label>
+            <label class="field">
+              <span class="field-label">子分類</span>
+              <select class="select" name="subcategory"></select>
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">付款／入帳來源</span>
+            <select class="select" name="accountRef">${accOpts}${cardOpts}</select>
+          </label>
+          <div data-refund-link-wrap class="field hidden">
+            <span class="field-label">連結原信用卡消費（退款時自動按比例沖回回贈／里數）</span>
+            <select class="select" name="refundOfTxId"><option value="">不連結（一般信用卡退款）</option></select>
+          </div>
+          <div data-rebate-offset-wrap class="form-grid-2">
+            <label class="field">
+              <span class="field-label">回贈抵銷來源（選填）</span>
+              <select class="select" name="rebateOffsetCardId">${rebateOffsetOpts}</select>
+            </label>
+            <label class="field">
+              <span class="field-label">抵銷金額 (HKD)</span>
+              <input class="input tabular-nums" name="rebateOffsetAmt" type="number" step="0.01" min="0" value="0" />
+            </label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">商戶／描述</span>
+              <input class="input" name="title" placeholder="例如：Starbucks、港鐵" value="${escapeHtml(preset?.title || '')}" />
+            </label>
+            <label class="field">
+              <span class="field-label">日期</span>
+              <input class="input" name="date" type="date" value="${getLocalDateStr()}" required />
+            </label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">標籤（逗號分隔）</span>
+              <input class="input" name="tags" placeholder="日常, 旅行, 報銷" value="${escapeHtml((preset?.tags || []).join(', '))}" />
+            </label>
+            <label class="field">
+              <span class="field-label">結單實扣港幣（選填，外幣用）</span>
+              <input class="input tabular-nums" name="actualHKD" type="number" step="0.01" placeholder="留空按匯率換算" />
+            </label>
+          </div>
+          <div class="chart-tooltip-bar" data-live-tx-preview>輸入金額以即時試算折算港幣、外幣費與信用卡回贈</div>
+          <div class="row-gap">
+            <label class="row-gap" style="font-size:13px;cursor:pointer">
+              <input type="checkbox" name="reimbursable" /> <span>代墊待報銷</span>
+            </label>
+            <label class="row-gap" style="font-size:13px;cursor:pointer">
+              <input type="checkbox" name="makeRecurring" /> <span>同時設為定期交易</span>
+            </label>
+          </div>
+          <div data-inline-rec-wrap class="form-grid-2 hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
+            <label class="field">
+              <span class="field-label">重複頻率</span>
+              <select class="select" name="recFreq">
+                <option value="每日">每日</option>
+                <option value="每週">每週</option>
+                <option value="每月" selected>每月</option>
+                <option value="每年">每年</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">重覆次數（0 = 無限期）</span>
+              <input class="input tabular-nums" name="recTotalCount" type="number" min="0" value="0" />
+            </label>
+          </div>
+        </div>
+
+        <div data-pane="transfer" class="stack-sm hidden">
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">轉出戶口</span><select class="select" name="fromAcc">${allAccOpts}</select></label>
+            <label class="field"><span class="field-label">轉入戶口（可選貸款）</span><select class="select" name="toAcc">${allAccOpts}</select></label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">轉出金額（按轉出幣種）</span><input class="input tabular-nums" name="xferFromAmt" type="number" step="0.01" placeholder="0.00" /></label>
+            <label class="field"><span class="field-label">實際到帳（跨幣種選填）</span><input class="input tabular-nums" name="xferToAmt" type="number" step="0.01" placeholder="留空自動換算" /></label>
+          </div>
+          <label class="field"><span class="field-label">其中貸款利息（HKD · 還貸款選填）</span><input class="input tabular-nums" name="loanInterest" type="number" step="0.01" value="0" /></label>
+          <div class="chart-tooltip-bar" data-live-xfer-preview>跨幣轉帳可輸入實際到帳金額以統一檢視隱含匯率</div>
+        </div>
+
+        <div data-pane="repay" class="stack-sm hidden">
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">扣款戶口</span><select class="select" name="repayAcc">${allAccOpts}</select></label>
+            <label class="field"><span class="field-label">還款信用卡</span><select class="select" name="repayCard">${state.creditCards.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (欠 $${(c.billedAmount + c.unbilledAmount).toFixed(0)})</option>`).join('')}</select></label>
+          </div>
+          <label class="field"><span class="field-label">還款金額 (HKD)</span><input class="input tabular-nums" name="repayAmt" type="number" step="0.01" placeholder="0.00" /></label>
+        </div>
+
+        <div data-pane="cashout" class="stack-sm hidden">
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">套現信用卡</span><select class="select" name="coCard">${state.creditCards.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('')}</select></label>
+            <label class="field"><span class="field-label">入帳銀行／錢包</span><select class="select" name="coDest">${allAccOpts}</select></label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">套現總額 (HKD)</span><input class="input tabular-nums" name="coGross" type="number" step="0.01" placeholder="0.00" /></label>
+            <label class="field"><span class="field-label">手續費 (HKD)</span><input class="input tabular-nums" name="coFee" type="number" step="0.01" value="0" /></label>
+          </div>
+        </div>
+
+        <div data-pane="stock" class="stack-sm hidden">
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">操作</span>
+              <select class="select" name="stockAction">
+                <option value="buy">買入股票</option>
+                <option value="sell">賣出股票</option>
+                <option value="dividend">記錄股息</option>
+              </select>
+            </label>
+            <label class="field"><span class="field-label">代號（如 2800.HK / NVDA / NESN.SW）</span><input class="input mono" name="ticker" placeholder="2800.HK" /></label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">股數（股息免填）</span><input class="input tabular-nums" name="shares" type="number" step="0.0001" placeholder="100" /></label>
+            <label class="field"><span class="field-label">成交價／股息總額（原幣）</span><input class="input tabular-nums" name="price" type="number" step="0.0001" placeholder="0.00" /></label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">扣款／入帳券商戶口</span><select class="select" name="stockAcc">${allAccOpts}</select></label>
+            <label class="field"><span class="field-label">券商費率範本</span><select class="select" name="brokerId">${state.brokers.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('')}</select></label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">實際手續費覆寫（原幣，留空自動計）</span><input class="input tabular-nums" name="customFeeOrig" type="number" step="0.01" placeholder="自動套用券商費率" /></label>
+            <label class="field"><span class="field-label">股息預扣稅（原幣）</span><input class="input tabular-nums" name="taxOrig" type="number" step="0.01" value="0" /></label>
+          </div>
+          <div class="row-between">
+            <div class="chart-tooltip-bar" data-live-stock-preview style="flex:1;margin-top:0">輸入代號、股數與成交價以預覽費用（ETF 自動 0% 印花稅）</div>
+            <button type="button" class="btn btn-sm btn-secondary" data-us-div-tax style="margin-left:8px">美股 30% 稅</button>
+          </div>
+        </div>
+
+        <div class="row-gap">
+          <button type="submit" class="btn btn-primary" style="flex:1">儲存記帳</button>
+          <button type="button" class="btn btn-secondary" data-save-another>儲存並再記一筆</button>
+        </div>
+      </form>
+    `,
+    (panel) => {
+      const form = panel.querySelector<HTMLFormElement>('#sheet-add-tx-form')!;
+      const modeInput = form.querySelector<HTMLInputElement>('input[name="mode"]')!;
+      const catSel = form.querySelector<HTMLSelectElement>('select[name="category"]')!;
+      const subSel = form.querySelector<HTMLSelectElement>('select[name="subcategory"]')!;
+      const accSel = form.querySelector<HTMLSelectElement>('select[name="accountRef"]')!;
+      const amtInput = form.querySelector<HTMLInputElement>('input[name="amount"]')!;
+      const refundWrap = panel.querySelector<HTMLElement>('[data-refund-link-wrap]')!;
+      const refundSel = form.querySelector<HTMLSelectElement>('select[name="refundOfTxId"]')!;
+      const offsetWrap = panel.querySelector<HTMLElement>('[data-rebate-offset-wrap]')!;
+      const makeRecCb = form.querySelector<HTMLInputElement>('input[name="makeRecurring"]')!;
+      const inlineRecWrap = panel.querySelector<HTMLElement>('[data-inline-rec-wrap]')!;
+      const livePreview = panel.querySelector<HTMLElement>('[data-live-tx-preview]')!;
+      const xferPreview = panel.querySelector<HTMLElement>('[data-live-xfer-preview]')!;
+      const stockPreview = panel.querySelector<HTMLElement>('[data-live-stock-preview]')!;
+
+      const populateCats = (flow: 'expense' | 'income') => {
+        const s = ctx.getState();
+        const map = flow === 'income' ? s.customIncomeCategories : s.customCategories;
+        const cats = Object.keys(map);
+        catSel.innerHTML = cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        if (preset?.category && cats.includes(preset.category)) catSel.value = preset.category;
+        const fillSub = () => {
+          const subs = map[catSel.value] || [];
+          subSel.innerHTML =
+            `<option value="">（不指定）</option>` +
+            subs.map((sub) => `<option value="${escapeHtml(sub)}">${escapeHtml(sub)}</option>`).join('');
+          if (preset?.subcategory && subs.includes(preset.subcategory)) subSel.value = preset.subcategory;
+        };
+        fillSub();
+        catSel.onchange = () => {
+          fillSub();
+          updateStandardPreview();
+        };
+      };
+
+      const refreshRefundSelector = () => {
+        const isCardRefund = modeInput.value === 'income' && accSel.value.startsWith('card:');
+        refundWrap.classList.toggle('hidden', !isCardRefund);
+        offsetWrap.classList.toggle('hidden', modeInput.value !== 'expense');
+        if (isCardRefund) {
+          const candidates = ctx
+            .getState()
+            .transactions.filter((t) => t.type === 'expense' && t.accountRef === accSel.value)
+            .slice(0, 30);
+          refundSel.innerHTML =
+            `<option value="">不連結（一般信用卡退款）</option>` +
+            candidates
+              .map(
+                (t) =>
+                  `<option value="${escapeHtml(t.id)}">${escapeHtml(t.date)} · ${escapeHtml(t.title)} ($${t.amountHKD.toFixed(2)})</option>`
+              )
+              .join('');
+        }
+      };
+
+      const updateStandardPreview = () => {
+        const s = ctx.getState();
+        const fd = new FormData(form);
+        const val = evalSafeAmountExpression(fd.get('amount'));
+        if (!Number.isFinite(val) || val <= 0) {
+          livePreview.textContent = '輸入金額以即時試算折算港幣、外幣費與信用卡回贈';
+          return;
+        }
+        const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
+        const fx = getCurrencyRate(ccy, s.fxRates, s.fxManualOverrides) || 1;
+        const actualHKD = Number(fd.get('actualHKD') || 0);
+        const offsetAmt = fd.get('rebateOffsetCardId') ? Math.max(0, Number(fd.get('rebateOffsetAmt') || 0)) : 0;
+        let grossHKD = actualHKD > 0 ? financeMoney(actualHKD) : financeMoney(val * fx);
+        let fxFeeHKD = 0;
+        const accRef = String(fd.get('accountRef') || '');
+        const parts: string[] = [];
+
+        if (accRef.startsWith('card:') && modeInput.value === 'expense') {
+          const card = s.creditCards.find((c) => c.id === accRef.slice(5));
+          if (card) {
+            if (ccy !== 'HKD') {
+              if (actualHKD > 0) fxFeeHKD = Math.max(0, financeMoney(actualHKD - val * fx));
+              else if (Number(card.fxFeeRate || 0) > 0) {
+                fxFeeHKD = financeMoney(grossHKD * Number(card.fxFeeRate));
+                grossHKD = financeMoney(grossHKD + fxFeeHKD);
+              }
+            }
+            const netHKD = Math.max(0, financeMoney(grossHKD - offsetAmt));
+            const rw = computeCardRebate(
+              card,
+              netHKD,
+              String(fd.get('category') || ''),
+              String(fd.get('title') || ''),
+              String(fd.get('date') || getLocalDateStr()),
+              s.transactions,
+              undefined,
+              fxFeeHKD
+            );
+            parts.push(`實付 $${netHKD.toFixed(2)}`);
+            if (fxFeeHKD > 0) parts.push(`含外幣費 $${fxFeeHKD.toFixed(2)}`);
+            parts.push(`預計回贈 +${rw.rebate}${rw.unit === '飛行里數' ? '里' : '元'}（${rw.ruleName}）`);
+          }
+        } else {
+          const netHKD = Math.max(0, financeMoney(grossHKD - offsetAmt));
+          parts.push(`折算港幣 $${netHKD.toFixed(2)}${ccy !== 'HKD' ? ` (1 ${ccy} ≈ ${fx.toFixed(4)} HKD)` : ''}`);
+        }
+        livePreview.textContent = parts.join(' · ');
+      };
+
+      const updateXferPreview = () => {
+        const s = ctx.getState();
+        const fd = new FormData(form);
+        const fromAcc = s.accounts.find((a) => a.id === fd.get('fromAcc'));
+        const toAcc = s.accounts.find((a) => a.id === fd.get('toAcc'));
+        const fAmt = Number(fd.get('xferFromAmt') || 0);
+        const tAmt = Number(fd.get('xferToAmt') || 0);
+        if (fromAcc && toAcc && fromAcc.currency !== toAcc.currency && fAmt > 0 && tAmt > 0) {
+          const q = formatCrossFxQuote(fromAcc.currency, fAmt, toAcc.currency, tAmt);
+          xferPreview.textContent = `隱含實際匯率：${q.text}`;
+        } else if (fromAcc && toAcc && toAcc.type === 'loan' && fAmt > 0) {
+          const interest = Math.max(0, Number(fd.get('loanInterest') || 0));
+          xferPreview.textContent = `償還本金 $${Math.max(0, financeMoney(fAmt - interest)).toFixed(2)} · 利息支出 $${interest.toFixed(2)}`;
+        } else {
+          xferPreview.textContent = '跨幣轉帳可輸入實際到帳金額以統一檢視隱含匯率';
+        }
+      };
+
+      const updateStockPreview = () => {
+        const s = ctx.getState();
+        const fd = new FormData(form);
+        const action = String(fd.get('stockAction') || 'buy') as 'buy' | 'sell' | 'dividend';
+        const ticker = normalizeTicker(String(fd.get('ticker') || ''));
+        const shares = Number(fd.get('shares') || 0);
+        const price = Number(fd.get('price') || 0);
+        const brokerId = String(fd.get('brokerId') || 'futu');
+        if (!ticker || !(price > 0)) {
+          stockPreview.textContent = '輸入代號、股數與成交價以預覽費用（ETF 自動 0% 印花稅）';
+          return;
+        }
+        const info = getTickerInfo(ticker);
+        const fx = getCurrencyRate(info.currency, s.fxRates, s.fxManualOverrides) || 1;
+        if (action === 'dividend') {
+          const tax = Math.max(0, Number(fd.get('taxOrig') || 0));
+          const net = Math.max(0, price - tax);
+          stockPreview.textContent = `${info.label} (${info.currency}) 淨股息 ${net.toFixed(2)} ≈ $${financeMoney(net * fx).toFixed(2)} HKD`;
+          return;
+        }
+        if (!(shares > 0)) return;
+        const stampExempt = info.market === 'HK' && isHKStampExemptETF(ticker);
+        const q = getBrokerFeeQuote(s.brokers, brokerId, shares * price, info.market, shares, action, { stampExempt });
+        const customFeeRaw = String(fd.get('customFeeOrig') || '').trim();
+        const fee = customFeeRaw !== '' ? Math.max(0, Number(customFeeRaw)) : q.total;
+        const totalOrig = action === 'buy' ? shares * price + fee : Math.max(0, shares * price - fee);
+        stockPreview.textContent = `${info.label} (${info.currency})${stampExempt ? ' · 免印花稅 ETF' : ''} · 費用 ${fee.toFixed(2)} · 總額 ${totalOrig.toFixed(2)} (≈ $${financeMoney(totalOrig * fx).toFixed(2)})`;
+      };
+
+      populateCats(preset?.flowType === 'income' ? 'income' : 'expense');
+      if (preset?.accountRef) accSel.value = preset.accountRef;
+      refreshRefundSelector();
+      updateStandardPreview();
+
+      const switchMode = (mode: string) => {
+        modeInput.value = mode;
+        panel.querySelectorAll<HTMLElement>('[data-tx-mode]').forEach((b) => b.classList.toggle('active', b.dataset.txMode === mode));
+        panel.querySelector('[data-pane="standard"]')?.classList.toggle('hidden', mode !== 'expense' && mode !== 'income');
+        panel.querySelector('[data-pane="transfer"]')?.classList.toggle('hidden', mode !== 'transfer');
+        panel.querySelector('[data-pane="repay"]')?.classList.toggle('hidden', mode !== 'repay');
+        panel.querySelector('[data-pane="cashout"]')?.classList.toggle('hidden', mode !== 'cashout');
+        panel.querySelector('[data-pane="stock"]')?.classList.toggle('hidden', mode !== 'stock');
+        amtInput.required = mode === 'expense' || mode === 'income';
+        if (mode === 'expense' || mode === 'income') {
+          populateCats(mode);
+          refreshRefundSelector();
+          updateStandardPreview();
+        }
+      };
+
+      panel.querySelectorAll<HTMLElement>('[data-tx-mode]').forEach((b) => {
+        b.addEventListener('click', () => switchMode(b.dataset.txMode || 'expense'));
+      });
+      makeRecCb.addEventListener('change', () => inlineRecWrap.classList.toggle('hidden', !makeRecCb.checked));
+      accSel.addEventListener('change', () => {
+        refreshRefundSelector();
+        updateStandardPreview();
+      });
+      form.addEventListener('input', () => {
+        if (modeInput.value === 'expense' || modeInput.value === 'income') updateStandardPreview();
+        else if (modeInput.value === 'transfer') updateXferPreview();
+        else if (modeInput.value === 'stock') updateStockPreview();
+      });
+      panel.querySelector('[data-us-div-tax]')?.addEventListener('click', () => {
+        const priceEl = form.querySelector<HTMLInputElement>('input[name="price"]')!;
+        const taxEl = form.querySelector<HTMLInputElement>('input[name="taxOrig"]')!;
+        const gross = Number(priceEl.value || 0);
+        if (gross > 0) {
+          taxEl.value = financeMoney(gross * 0.3).toFixed(2);
+          updateStockPreview();
+        }
+      });
+
+      amtInput.addEventListener('click', () => ctx.calc.open(amtInput, updateStandardPreview));
+      amtInput.addEventListener('focus', () => ctx.calc.open(amtInput, updateStandardPreview));
+
+      const doSubmit = async (keepOpen: boolean) => {
+        const s = ctx.getState();
+        const fd = new FormData(form);
+        const mode = String(fd.get('mode') || 'expense');
+        const date = String(fd.get('date') || getLocalDateStr());
+
+        if (mode === 'expense' || mode === 'income') {
+          const rawVal = evalSafeAmountExpression(fd.get('amount'));
+          if (!Number.isFinite(rawVal) || rawVal <= 0) {
+            ctx.showToast('請輸入大於零的有效金額', { isError: true });
+            return;
+          }
+          const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
+          const fx = getCurrencyRate(ccy, s.fxRates, s.fxManualOverrides) || 1;
+          const actualHKD = Number(fd.get('actualHKD') || 0);
+          const accRef = String(fd.get('accountRef') || '');
+          let grossHKD = actualHKD > 0 ? financeMoney(actualHKD) : financeMoney(rawVal * fx);
+          let fxFeeHKD = 0;
+
+          const rebateOffsetCardId = mode === 'expense' ? String(fd.get('rebateOffsetCardId') || '') || null : null;
+          const rebateOffset = rebateOffsetCardId ? Math.max(0, financeMoney(Number(fd.get('rebateOffsetAmt') || 0))) : 0;
+          const refundOfTxId = mode === 'income' && accRef.startsWith('card:') ? String(fd.get('refundOfTxId') || '') || null : null;
+
+          let accountName = '';
+          let rebateEarned = 0;
+          let rebateUnit: Transaction['rebateUnit'] = null;
+          let rebateRuleId: string | null = null;
+          let rebateRuleName: string | null = null;
+
+          if (accRef.startsWith('card:')) {
+            const card = s.creditCards.find((c) => c.id === accRef.slice(5));
+            if (!card) {
+              ctx.showToast('請先建立信用卡或選擇戶口', { isError: true });
+              return;
+            }
+            accountName = card.name;
+            if (mode === 'expense' && ccy !== 'HKD') {
+              if (actualHKD > 0) fxFeeHKD = Math.max(0, financeMoney(actualHKD - rawVal * fx));
+              else if (Number(card.fxFeeRate || 0) > 0) {
+                fxFeeHKD = financeMoney(grossHKD * Number(card.fxFeeRate));
+                grossHKD = financeMoney(grossHKD + fxFeeHKD);
+              }
+            }
+          } else if (accRef.startsWith('acc:')) {
+            const acc = s.accounts.find((a) => a.id === accRef.slice(4));
+            if (!acc) {
+              ctx.showToast('請先建立戶口', { isError: true });
+              return;
+            }
+            accountName = acc.name;
+          } else {
+            ctx.showToast('請選擇付款／入帳來源', { isError: true });
+            return;
+          }
+
+          const amountHKD = Math.max(0, financeMoney(grossHKD - rebateOffset));
+          if (accRef.startsWith('card:') && mode === 'expense') {
+            const card = s.creditCards.find((c) => c.id === accRef.slice(5))!;
+            const rw = computeCardRebate(
+              card,
+              amountHKD,
+              String(fd.get('category') || ''),
+              String(fd.get('title') || ''),
+              date,
+              s.transactions,
+              undefined,
+              fxFeeHKD
+            );
+            rebateEarned = rw.rebate;
+            rebateUnit = rw.unit;
+            rebateRuleId = rw.ruleId;
+            rebateRuleName = rw.ruleName;
+          }
+
+          const tags = String(fd.get('tags') || '')
+            .split(/[,，]/)
+            .map((t) => t.trim())
+            .filter(Boolean);
+          const title = String(fd.get('title') || '').trim() || String(fd.get('category') || '記帳');
+          const tx: Transaction = {
+            id: createUniqueId('tx'),
+            date,
+            type: mode,
+            title,
+            merchant: title,
+            category: String(fd.get('category') || '其他'),
+            subcategory: String(fd.get('subcategory') || ''),
+            amountHKD,
+            grossAmountHKD: grossHKD,
+            originalCurrency: ccy,
+            originalAmount: rawVal,
+            txFxRate: ccy === 'HKD' ? 1 : Number((grossHKD / rawVal).toFixed(6)),
+            fxFeeHKD,
+            accountRef: accRef,
+            accountName,
+            isCard: accRef.startsWith('card:'),
+            rebateEarned,
+            rebateUnit,
+            rebateRuleId,
+            rebateRuleName,
+            rebateOffset: rebateOffset > 0 ? rebateOffset : undefined,
+            rebateOffsetCardId: rebateOffset > 0 ? rebateOffsetCardId : null,
+            refundOfTxId,
+            tags,
+            reimbursable: fd.get('reimbursable') === 'on',
+          };
+          const res = commitTransaction(s, tx);
+          if (!res.ok) {
+            ctx.showToast(res.error || '記帳失敗', { isError: true });
+            return;
+          }
+
+          if (makeRecCb.checked) {
+            const freq = String(fd.get('recFreq') || '每月') as RecurringFrequency;
+            const totalCount = Math.max(0, parseInt(String(fd.get('recTotalCount') || '0'), 10));
+            const nextDate = addRecurringDate(date, freq, Number(date.slice(8, 10)));
+            const recSave = saveRecurringSchedule(s, {
+              title,
+              amount: amountHKD,
+              amountOriginal: rawVal,
+              originalCurrency: ccy,
+              frequency: freq,
+              nextDate: totalCount === 1 ? '' : nextDate,
+              category: tx.category,
+              flowType: mode,
+              type: mode,
+              accountRef: accRef,
+              accountName,
+              endMode: totalCount > 0 ? 'count' : 'indefinite',
+              indefinite: totalCount === 0,
+              totalCount,
+              endDate: '',
+              enabled: totalCount !== 1,
+            });
+            if (recSave.item) recSave.item.postedCount = 1;
+          }
+        } else if (mode === 'transfer') {
+          const fromId = String(fd.get('fromAcc') || '');
+          const toId = String(fd.get('toAcc') || '');
+          const fromAcc = s.accounts.find((a) => a.id === fromId);
+          const toAcc = s.accounts.find((a) => a.id === toId);
+          const fromAmt = financeMoney(Number(fd.get('xferFromAmt') || 0));
+          const toAmtCustom = Number(fd.get('xferToAmt') || 0);
+          const loanInterest = financeMoney(Number(fd.get('loanInterest') || 0));
+          if (!fromAcc || !toAcc || fromId === toId || !(fromAmt > 0)) {
+            ctx.showToast('請選擇不同戶口並輸入大於零的轉出金額', { isError: true });
+            return;
+          }
+          const fromFx = getCurrencyRate(fromAcc.currency, s.fxRates, s.fxManualOverrides) || 1;
+          const amountHKD = financeMoney(fromAmt * fromFx);
+          const quote = toAmtCustom > 0 ? formatCrossFxQuote(fromAcc.currency, fromAmt, toAcc.currency, toAmtCustom) : { rate: null, text: '' };
+          const res = commitTransaction(s, {
+            id: createUniqueId('tx'),
+            date,
+            type: 'transfer',
+            title: `${toAcc.type === 'loan' ? '貸款還款' : '戶口轉帳'}：${fromAcc.name} ➔ ${toAcc.name}`,
+            category: toAcc.type === 'loan' ? '貸款還款' : '戶口轉帳',
+            amountHKD,
+            accountRef: `acc:${fromAcc.id}`,
+            accountName: fromAcc.name,
+            fromAccountId: fromAcc.id,
+            toAccountId: toAcc.id,
+            fromAmount: fromAmt,
+            toAmount: toAmtCustom > 0 ? financeMoney(toAmtCustom) : null,
+            impliedFxRate: quote.rate,
+            loanInterestHKD: toAcc.type === 'loan' ? loanInterest : 0,
+            loanPrincipalHKD: toAcc.type === 'loan' ? financeMoney(amountHKD - loanInterest) : undefined,
+            note: quote.text ? `實際匯率：${quote.text}` : '',
+          });
+          if (!res.ok) {
+            ctx.showToast(res.error || '轉帳失敗', { isError: true });
+            return;
+          }
+        } else if (mode === 'repay') {
+          const accId = String(fd.get('repayAcc') || '');
+          const cardId = String(fd.get('repayCard') || '');
+          const amt = financeMoney(Number(fd.get('repayAmt') || 0));
+          const card = s.creditCards.find((c) => c.id === cardId);
+          const acc = s.accounts.find((a) => a.id === accId);
+          if (!card || !acc || !(amt > 0)) {
+            ctx.showToast('請選擇扣款戶口、信用卡與正數金額', { isError: true });
+            return;
+          }
+          const res = commitTransaction(s, {
+            id: createUniqueId('tx'),
+            date,
+            type: 'repay',
+            title: `繳付 ${card.name} 卡數`,
+            category: '卡數還款',
+            amountHKD: amt,
+            accountRef: `acc:${acc.id}`,
+            accountName: acc.name,
+            fromAccountId: acc.id,
+            cardId: card.id,
+            targetName: card.name,
+          });
+          if (!res.ok) {
+            ctx.showToast(res.error || '還款失敗', { isError: true });
+            return;
+          }
+        } else if (mode === 'cashout') {
+          const cardId = String(fd.get('coCard') || '');
+          const destId = String(fd.get('coDest') || '');
+          const gross = financeMoney(Number(fd.get('coGross') || 0));
+          const fee = Math.max(0, financeMoney(Number(fd.get('coFee') || 0)));
+          const card = s.creditCards.find((c) => c.id === cardId);
+          if (!card || !(gross > fee)) {
+            ctx.showToast('請選擇信用卡並確保套現總額大於手續費', { isError: true });
+            return;
+          }
+          const res = commitTransaction(s, {
+            id: createUniqueId('txco'),
+            date,
+            type: 'cashout',
+            title: `信用卡套現：${card.name}`,
+            category: '信用卡套現',
+            amountHKD: gross,
+            feeHKD: fee,
+            netCashAmt: financeMoney(gross - fee),
+            cardId: card.id,
+            destinationAccountId: destId,
+            accountRef: `card:${card.id}`,
+            accountName: card.name,
+          });
+          if (!res.ok) {
+            ctx.showToast(res.error || '套現記錄失敗', { isError: true });
+            return;
+          }
+        } else if (mode === 'stock') {
+          const action = String(fd.get('stockAction') || 'buy') as 'buy' | 'sell' | 'dividend';
+          const ticker = normalizeTicker(String(fd.get('ticker') || ''));
+          const info = getTickerInfo(ticker);
+          const fx = getCurrencyRate(info.currency, s.fxRates, s.fxManualOverrides) || 1;
+          const accId = String(fd.get('stockAcc') || '');
+          const brokerId = String(fd.get('brokerId') || 'futu');
+          const price = Number(fd.get('price') || 0);
+          const shares = Number(fd.get('shares') || 0);
+          const taxOrig = Math.max(0, Number(fd.get('taxOrig') || 0));
+          const customFeeStr = String(fd.get('customFeeOrig') || '').trim();
+
+          if (action === 'dividend') {
+            const netHKD = financeMoney(Math.max(0, price - taxOrig) * fx);
+            const res = commitTransaction(s, {
+              id: createUniqueId('txdiv'),
+              date,
+              type: 'stock_dividend',
+              stockAction: 'dividend',
+              ticker,
+              stockName: ticker,
+              accountId: accId,
+              originalCurrency: info.currency,
+              originalAmount: price,
+              taxOrig,
+              txFxRate: fx,
+              amountHKD: netHKD,
+              title: `股息入帳：${ticker}`,
+              category: '投資',
+            });
+            if (!res.ok) {
+              ctx.showToast(res.error || '股息記錄失敗', { isError: true });
+              return;
+            }
+          } else {
+            const stampExempt = info.market === 'HK' && isHKStampExemptETF(ticker);
+            const q = getBrokerFeeQuote(s.brokers, brokerId, shares * price, info.market, shares, action, { stampExempt });
+            const feeOrig = customFeeStr !== '' ? Math.max(0, Number(customFeeStr)) : q.total;
+            const res = commitTransaction(s, {
+              id: createUniqueId('txst'),
+              date,
+              type: 'stock',
+              stockAction: action,
+              ticker,
+              stockName: ticker,
+              accountId: accId,
+              brokerId,
+              shares,
+              price,
+              feeOrig,
+              stampExempt,
+              originalCurrency: info.currency,
+              txFxRate: fx,
+              amountHKD: financeMoney((shares * price + (action === 'buy' ? feeOrig : -feeOrig)) * fx),
+              title: `${action === 'buy' ? '買入' : '賣出'} ${ticker} (${shares}股)`,
+              category: '投資',
+            });
+            if (!res.ok) {
+              ctx.showToast(res.error || '股票交易失敗', { isError: true });
+              return;
+            }
+          }
+        }
+
+        triggerHapticLight();
+        await ctx.persist();
+        ctx.render();
+        if (keepOpen) {
+          amtInput.value = '';
+          updateStandardPreview();
+          ctx.showToast('已儲存！可繼續記下一筆');
+        } else {
+          ctx.closeSheet();
+          ctx.showToast('已成功記錄並更新結餘');
+        }
+      };
+
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        void doSubmit(false);
+      });
+      panel.querySelector('[data-save-another]')?.addEventListener('click', () => void doSubmit(true));
+    }
+  );
+}
+
+export function openEditTxSheet(ctx: AppContext, txId: string): void {
+  const state = ctx.getState();
+  const tx = state.transactions.find((x) => x.id === txId);
+  if (!tx) return;
+  const linkedRefunds = state.transactions.filter((x) => x.type === 'income' && x.refundOfTxId === tx.id);
+
+  const canSwitchAcc =
+    tx._financeEngineVersion === 1 &&
+    (tx.type === 'expense' || tx.type === 'income') &&
+    !tx.rebateOffsetCardId &&
+    !tx.refundOfTxId;
+
+  const accSelectOpts = [
+    ...state.accounts
+      .filter((a) => a.type !== 'loan')
+      .map((a) => `<option value="acc:${escapeHtml(a.id)}" ${tx.accountRef === `acc:${a.id}` ? 'selected' : ''}>${escapeHtml(a.icon || '🏦')} ${escapeHtml(a.name)} (${a.currency})</option>`),
+    ...(tx.type === 'expense'
+      ? state.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}" ${tx.accountRef === `card:${c.id}` ? 'selected' : ''}>💳 ${escapeHtml(c.name)}</option>`)
+      : []),
+  ].join('');
+
+  const isForeignStd =
+    tx._financeEngineVersion === 1 &&
+    (tx.type === 'expense' || tx.type === 'income') &&
+    Boolean(tx.originalCurrency && tx.originalCurrency !== 'HKD');
+  const canDuplicate = tx.type !== 'holding_adjustment' && tx.type !== 'statement_close';
+
+  ctx.openSheet(
+    '編輯交易',
+    `
+      <form id="sheet-edit-tx-form" class="stack-sm">
+        <div class="form-grid-2">
+          <label class="field">
+            <span class="field-label">商戶／標題</span>
+            <input class="input" name="title" value="${escapeHtml(tx.title)}" required />
+          </label>
+          <label class="field">
+            <span class="field-label">日期</span>
+            <input class="input" name="date" type="date" value="${escapeHtml(tx.date)}" required />
+          </label>
+        </div>
+        ${
+          isForeignStd
+            ? `<div class="form-grid-2">
+                <label class="field">
+                  <span class="field-label">原幣金額 (${escapeHtml(tx.originalCurrency || '')})</span>
+                  <input class="input tabular-nums" name="originalAmount" type="number" step="0.01" min="0.01" value="${Number(tx.originalAmount || 0)}" required />
+                </label>
+                <label class="field">
+                  <span class="field-label">折算匯率 (1 ${escapeHtml(tx.originalCurrency || '')} → HKD)</span>
+                  <input class="input tabular-nums" name="txFxRate" type="number" step="0.000001" min="0.000001" value="${Number(tx.txFxRate || 1)}" required />
+                </label>
+              </div>`
+            : ''
+        }
+        <div class="form-grid-2">
+          <label class="field">
+            <span class="field-label">金額 (HKD)</span>
+            <input class="input tabular-nums" name="amountHKD" type="number" step="0.01" value="${tx.amountHKD}" ${tx.type === 'holding_adjustment' || tx.type === 'stock' ? 'readonly' : ''} />
+          </label>
+          <label class="field">
+            <span class="field-label">分類</span>
+            <input class="input" name="category" value="${escapeHtml(tx.category)}" />
+          </label>
+        </div>
+        ${
+          canSwitchAcc
+            ? `<label class="field"><span class="field-label">付款／入帳來源（可原子切換戶口↔信用卡）</span><select class="select" name="accountRef">${accSelectOpts}</select></label>`
+            : ''
+        }
+        ${
+          tx.rebateOffsetCardId
+            ? `<label class="field"><span class="field-label">回贈抵銷金額 (HKD)</span><input class="input tabular-nums" name="rebateOffset" type="number" step="0.01" min="0" value="${Number(tx.rebateOffset || 0)}" /></label>`
+            : ''
+        }
+        ${
+          tx.type === 'transfer'
+            ? `<div class="form-grid-2">
+                <label class="field"><span class="field-label">實際到帳金額（轉入幣種）</span><input class="input tabular-nums" name="toAmount" type="number" step="0.01" value="${tx.toAmount ?? ''}" /></label>
+                <label class="field"><span class="field-label">其中貸款利息 (HKD)</span><input class="input tabular-nums" name="loanInterestHKD" type="number" step="0.01" value="${tx.loanInterestHKD ?? 0}" /></label>
+              </div>`
+            : ''
+        }
+        ${
+          tx.type === 'stock'
+            ? `<div class="form-grid-2">
+                <label class="field"><span class="field-label">股數</span><input class="input tabular-nums" name="shares" type="number" step="0.0001" value="${tx.shares ?? ''}" /></label>
+                <label class="field"><span class="field-label">成交價（原幣）</span><input class="input tabular-nums" name="price" type="number" step="0.0001" value="${tx.price ?? ''}" /></label>
+              </div>
+              <label class="field"><span class="field-label">手續費（原幣）</span><input class="input tabular-nums" name="feeOrig" type="number" step="0.01" value="${tx.feeOrig ?? 0}" /></label>`
+            : ''
+        }
+        <label class="field">
+          <span class="field-label">標籤（逗號分隔）</span>
+          <input class="input" name="tags" value="${escapeHtml((tx.tags || []).join(', '))}" />
+        </label>
+        <label class="field">
+          <span class="field-label">備註</span>
+          <input class="input" name="note" value="${escapeHtml(tx.note || '')}" />
+        </label>
+        <div class="row-gap">
+          <label class="row-gap" style="font-size:13px"><input type="checkbox" name="reconciled" ${tx.reconciled ? 'checked' : ''} /> 已對帳核對</label>
+          ${tx.type === 'expense' ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursable" ${tx.reimbursable ? 'checked' : ''} /> 待報銷</label>` : ''}
+          ${tx.reimbursable ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursed" ${tx.reimbursed ? 'checked' : ''} /> 已收回報銷</label>` : ''}
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">儲存修改</button>
+        ${canDuplicate ? `<button type="button" class="btn btn-secondary btn-block" data-duplicate-this-tx>📋 複製為今日新交易</button>` : ''}
+        <button type="button" class="btn btn-danger-soft btn-block" data-delete-this-tx>刪除此交易（移至 30 日回收筒）</button>
+      </form>
+    `,
+    (panel) => {
+      const form = panel.querySelector<HTMLFormElement>('#sheet-edit-tx-form')!;
+      if (isForeignStd) {
+        const origInput = form.querySelector<HTMLInputElement>('input[name="originalAmount"]');
+        const rateInput = form.querySelector<HTMLInputElement>('input[name="txFxRate"]');
+        const hkdInput = form.querySelector<HTMLInputElement>('input[name="amountHKD"]');
+        const offsetInput = form.querySelector<HTMLInputElement>('input[name="rebateOffset"]');
+        const syncFromForeign = () => {
+          const orig = Number(origInput?.value || 0);
+          const rate = Number(rateInput?.value || 0);
+          const offset = Number(offsetInput?.value || 0);
+          if (orig > 0 && rate > 0 && hkdInput) {
+            hkdInput.value = String(Math.max(0, financeMoney(orig * rate - offset)));
+          }
+        };
+        origInput?.addEventListener('input', syncFromForeign);
+        rateInput?.addEventListener('input', syncFromForeign);
+        hkdInput?.addEventListener('input', () => {
+          const orig = Number(origInput?.value || 0);
+          const hkd = Number(hkdInput?.value || 0);
+          const offset = Number(offsetInput?.value || 0);
+          if (orig > 0 && hkd >= 0 && rateInput) {
+            rateInput.value = String(Number(((hkd + offset) / orig).toFixed(6)));
+          }
+        });
+      }
+
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(form);
+        const res = editTransaction(ctx.getState(), tx.id, {
+          title: String(fd.get('title') || ''),
+          date: String(fd.get('date') || ''),
+          category: String(fd.get('category') || ''),
+          amountHKD: Number(fd.get('amountHKD')),
+          originalAmount: fd.has('originalAmount') ? Number(fd.get('originalAmount')) : undefined,
+          txFxRate: fd.has('txFxRate') ? Number(fd.get('txFxRate')) : undefined,
+          accountRef: fd.has('accountRef') ? String(fd.get('accountRef') || '') : undefined,
+          rebateOffset: fd.has('rebateOffset') ? Number(fd.get('rebateOffset')) : undefined,
+          toAmount: fd.has('toAmount') && String(fd.get('toAmount')).trim() !== '' ? Number(fd.get('toAmount')) : undefined,
+          loanInterestHKD: fd.has('loanInterestHKD') ? Number(fd.get('loanInterestHKD')) : undefined,
+          shares: fd.has('shares') ? Number(fd.get('shares')) : undefined,
+          price: fd.has('price') ? Number(fd.get('price')) : undefined,
+          feeOrig: fd.has('feeOrig') ? Number(fd.get('feeOrig')) : undefined,
+          tags: String(fd.get('tags') || '').split(/[,，]/),
+          note: String(fd.get('note') || ''),
+          reconciled: fd.get('reconciled') === 'on',
+          reimbursable: fd.get('reimbursable') === 'on',
+          reimbursed: fd.get('reimbursed') === 'on',
+        });
+        if (!res.ok) {
+          ctx.showToast(res.error || '修改失敗', { isError: true });
+          return;
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(res.isLegacy ? '已更新舊版歷史紀錄（戶口結餘不變）' : '已更新交易並重算結餘與同月回贈');
+      });
+
+      panel.querySelector('[data-duplicate-this-tx]')?.addEventListener('click', async () => {
+        const res = duplicateTransaction(ctx.getState(), tx.id, getLocalDateStr());
+        if (!res.ok) {
+          ctx.showToast(res.error || '複製交易失敗', { isError: true });
+          return;
+        }
+        triggerHapticLight();
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已複製「${tx.title}」為今日新交易並更新結餘`);
+      });
+
+      panel.querySelector('[data-delete-this-tx]')?.addEventListener('click', () => {
+        const warnMsg =
+          linkedRefunds.length > 0
+            ? `⚠ 注意：此原消費已連結 ${linkedRefunds.length} 筆退款，直接刪除會令退款變成信用卡預付餘額！確定刪除嗎？`
+            : tx._financeEngineVersion !== 1
+            ? '此為舊版遷移前紀錄，刪除只移除流水顯示、不會變動現有結餘。'
+            : '交易將移至 30 日回收筒，你可隨時按「撤銷」或到設定頁還原。';
+
+        ctx.openConfirmSheet({
+          title: '確認刪除此交易？',
+          message: warnMsg,
+          confirmLabel: '移至回收筒',
+          danger: true,
+          onConfirm: async () => {
+            const res = softDeleteTransaction(ctx.getState(), tx.id);
+            if (!res.ok) {
+              ctx.showToast(res.error || '刪除失敗', { isError: true });
+              return;
+            }
+            await ctx.persist();
+            ctx.render();
+            ctx.showToast(res.isLegacy ? '已刪除舊版紀錄（結餘不變）' : '已移至回收筒並重算結餘', {
+              undoTxId: res.deleted?.id,
+            });
+          },
+        });
+      });
+    }
+  );
+}

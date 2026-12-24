@@ -1,0 +1,216 @@
+import type { SecuritySettings } from '../types/ledger.ts';
+import { verifyPin } from '../core/crypto.ts';
+import { requestBiometricUnlock } from '../platform/bridge.ts';
+
+const PIN_GUARD_KEY = 'tai2sou3_pin_guard';
+
+interface PinGuardState {
+  failedAttempts: number;
+  lockoutUntil: number;
+}
+
+function loadPinGuard(): PinGuardState {
+  try {
+    const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(PIN_GUARD_KEY) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PinGuardState>;
+      return {
+        failedAttempts: Math.max(0, Number(parsed.failedAttempts || 0)),
+        lockoutUntil: Math.max(0, Number(parsed.lockoutUntil || 0)),
+      };
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return { failedAttempts: 0, lockoutUntil: 0 };
+}
+
+function savePinGuard(guard: PinGuardState): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(PIN_GUARD_KEY, JSON.stringify(guard));
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function mountLockScreen(
+  security: SecuritySettings,
+  onUnlock: () => void,
+  onForgotReset?: () => Promise<void>
+): HTMLElement {
+  const overlay = document.createElement('div');
+  overlay.className = 'lock-overlay';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', '睇數安全密碼鎖');
+
+  let entered = '';
+  let errorMsg = '';
+  let showForgotConfirm = false;
+  let guard = loadPinGuard();
+  let cooldownTimer: number | null = null;
+
+  const getRemainingSec = () => Math.max(0, Math.ceil((guard.lockoutUntil - Date.now()) / 1000));
+
+  const stopTimer = () => {
+    if (cooldownTimer !== null) {
+      window.clearInterval(cooldownTimer);
+      cooldownTimer = null;
+    }
+  };
+
+  const cleanupAndUnlock = () => {
+    stopTimer();
+    guard = { failedAttempts: 0, lockoutUntil: 0 };
+    savePinGuard(guard);
+    window.removeEventListener('keydown', keyListener);
+    overlay.remove();
+    onUnlock();
+  };
+
+  const startCooldownTicker = () => {
+    stopTimer();
+    if (getRemainingSec() <= 0) return;
+    cooldownTimer = window.setInterval(() => {
+      if (getRemainingSec() <= 0) {
+        stopTimer();
+        errorMsg = '';
+      }
+      renderInner();
+    }, 1000);
+  };
+
+  const renderInner = () => {
+    const remSec = getRemainingSec();
+    const lockedOut = remSec > 0;
+    const dots = Array.from({ length: 6 }, (_, i) =>
+      `<span class="pin-dot ${i < entered.length ? 'filled' : ''}"></span>`
+    ).join('');
+
+    const statusLine = lockedOut
+      ? `<span style="color:var(--danger);font-weight:700">密碼錯誤次數過多，請於 ${remSec} 秒後重試</span>`
+      : errorMsg
+      ? `<span style="color:var(--danger)">${errorMsg}</span>`
+      : '輸入 6 位數字密碼解鎖帳本';
+
+    overlay.innerHTML = `
+      <div class="lock-card">
+        <div class="brand-mark" style="width:52px;height:52px;font-size:18px;border-radius:16px">睇數</div>
+        <div>
+          <h1 style="margin:0;font-size:20px;font-weight:800">請輸入安全密碼</h1>
+          <p class="muted" style="margin:4px 0 0" aria-live="polite">${statusLine}</p>
+        </div>
+        ${
+          showForgotConfirm
+            ? `<div class="card stack-sm" style="width:100%;text-align:left;background:var(--bg-surface-muted)">
+                <div style="font-size:13px;font-weight:800;color:var(--danger)">忘記密碼？Local-First 安全說明</div>
+                <p class="muted" style="margin:0;line-height:1.5">「睇數」絕不設有雲端伺服器，因此無法代為重設密碼。如確定忘記密碼，你可清除此裝置的本機資料，之後再重新匯入你的個人雲端加密 <code>.t2s.enc</code> Vault 備份。</p>
+                <div class="row-gap">
+                  <button type="button" class="btn btn-sm btn-secondary" data-forgot-cancel style="flex:1">返回輸入密碼</button>
+                  <button type="button" class="btn btn-sm btn-danger-soft" data-forgot-confirm style="flex:1">確認清除本機並重設</button>
+                </div>
+              </div>`
+            : `
+              <div class="pin-dots" aria-live="polite">${dots}</div>
+              <div class="pin-pad">
+                ${['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫']
+                  .map(
+                    (k) =>
+                      `<button type="button" class="pin-key" data-pin-key="${k}" ${lockedOut ? 'disabled style="opacity:0.45;cursor:not-allowed"' : ''} aria-label="${k === 'C' ? '清除' : k === '⌫' ? '退格' : k}">${k}</button>`
+                  )
+                  .join('')}
+              </div>
+              <div class="row-gap" style="width:100%;justify-content:center;margin-top:4px">
+                ${security.biometricEnabled ? `<button type="button" class="btn btn-sm btn-secondary" data-bio-unlock>Face ID / 生物辨識</button>` : ''}
+                ${onForgotReset ? `<button type="button" class="btn btn-sm btn-ghost" data-forgot-open>忘記密碼？</button>` : ''}
+              </div>
+            `
+        }
+      </div>
+    `;
+  };
+
+  const handleDigit = async (k: string) => {
+    if (showForgotConfirm || getRemainingSec() > 0) return;
+    errorMsg = '';
+    if (k === 'C') {
+      entered = '';
+    } else if (k === '⌫') {
+      entered = entered.slice(0, -1);
+    } else if (/^\d$/.test(k) && entered.length < 6) {
+      entered += k;
+    }
+    renderInner();
+    if (entered.length === 6) {
+      const ok = await verifyPin(entered, security.pinHash, security.pinSalt);
+      if (ok) {
+        cleanupAndUnlock();
+      } else {
+        entered = '';
+        guard.failedAttempts += 1;
+        if (guard.failedAttempts >= 5) {
+          const step = guard.failedAttempts - 5;
+          const cooldownSec = Math.min(120, 30 * Math.pow(2, step));
+          guard.lockoutUntil = Date.now() + cooldownSec * 1000;
+          errorMsg = `連續錯誤 ${guard.failedAttempts} 次，已鎖定 ${cooldownSec} 秒`;
+          startCooldownTicker();
+        } else {
+          const left = 5 - guard.failedAttempts;
+          errorMsg = `密碼不正確（尚餘 ${left} 次機會）`;
+        }
+        savePinGuard(guard);
+        renderInner();
+      }
+    }
+  };
+
+  overlay.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    const pinBtn = target.closest<HTMLElement>('[data-pin-key]');
+    if (pinBtn) {
+      void handleDigit(pinBtn.dataset.pinKey || '');
+      return;
+    }
+    if (target.closest('[data-bio-unlock]')) {
+      void requestBiometricUnlock().then((res) => {
+        if (res.verified) cleanupAndUnlock();
+        else {
+          errorMsg = res.available ? '生物辨識驗證未通過，請改用 6 位密碼' : '此裝置／瀏覽器未支援原生生物辨識，請輸入 6 位密碼';
+          renderInner();
+        }
+      });
+      return;
+    }
+    if (target.closest('[data-forgot-open]')) {
+      showForgotConfirm = true;
+      renderInner();
+      return;
+    }
+    if (target.closest('[data-forgot-cancel]')) {
+      showForgotConfirm = false;
+      renderInner();
+      return;
+    }
+    if (target.closest('[data-forgot-confirm]') && onForgotReset) {
+      stopTimer();
+      window.removeEventListener('keydown', keyListener);
+      overlay.remove();
+      void onForgotReset();
+    }
+  });
+
+  const keyListener = (e: KeyboardEvent) => {
+    if (showForgotConfirm || getRemainingSec() > 0) return;
+    if (/^\d$/.test(e.key)) void handleDigit(e.key);
+    else if (e.key === 'Backspace') void handleDigit('⌫');
+    else if (e.key === 'Escape') void handleDigit('C');
+  };
+  window.addEventListener('keydown', keyListener);
+
+  if (getRemainingSec() > 0) startCooldownTicker();
+  renderInner();
+  document.body.appendChild(overlay);
+  return overlay;
+}

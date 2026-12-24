@@ -1,0 +1,21 @@
+{
+  "name": "tai2sou3-pwa",
+  "private": true,
+  "version": "4.3.0",
+  "type": "module",
+  "description": "睇數（Tai2Sou3）v4.3 Gold Master — 香港全能離線理財記帳 PWA（Capacitor iOS / Android 上架就緒）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "cap:sync": "npm run build && npx cap sync"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

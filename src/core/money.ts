@@ -1,0 +1,201 @@
+export const DEFAULT_FX_RATES: Record<string, number> = {
+  HKD: 1.0,
+  CNY: 1.075,
+  USD: 7.785,
+  JPY: 0.0512,
+  EUR: 8.5475,
+  GBP: 10.239,
+  TWD: 0.251,
+  KRW: 0.0059,
+  AUD: 5.12,
+  CAD: 5.64,
+  SGD: 5.83,
+  CHF: 8.85,
+  THB: 0.228,
+  MYR: 1.76,
+  MOP: 0.9709,
+  VND: 0.00031,
+  IDR: 0.00049,
+  INR: 0.092,
+  PHP: 0.133,
+  NZD: 4.56,
+  TRY: 0.223,
+  MXN: 0.382,
+  AED: 2.119,
+  ZAR: 0.425,
+};
+
+export const ALL_CURRENCIES: Array<{ code: string; name: string; base?: boolean }> = [
+  { code: 'HKD', name: '港幣', base: true },
+  { code: 'USD', name: '美元' },
+  { code: 'CNY', name: '人民幣' },
+  { code: 'JPY', name: '日圓' },
+  { code: 'EUR', name: '歐元' },
+  { code: 'GBP', name: '英鎊' },
+  { code: 'CHF', name: '瑞士法郎' },
+  { code: 'TWD', name: '新台幣' },
+  { code: 'KRW', name: '韓圓' },
+  { code: 'AUD', name: '澳元' },
+  { code: 'CAD', name: '加元' },
+  { code: 'SGD', name: '新加坡元' },
+  { code: 'NZD', name: '紐西蘭元' },
+  { code: 'THB', name: '泰銖' },
+  { code: 'MYR', name: '馬來西亞令吉' },
+  { code: 'MOP', name: '澳門元' },
+];
+
+export function financeMoney(value: unknown): number {
+  const n = Number(value || 0);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + (n >= 0 ? 1e-9 : -1e-9)) * 100) / 100;
+}
+
+export function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value == null ? null : value));
+}
+
+export function createUniqueId(prefix = 'id'): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+    }
+  } catch {
+    // Fallback below
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function getLocalDateStr(date = new Date()): string {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return getLocalDateStr(new Date());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function safeDateISO(raw: unknown, fallback = getLocalDateStr()): string {
+  const s = String(raw || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return fallback;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return fallback;
+  return s;
+}
+
+export function formatDateDisplay(iso: string, fmt: 'YYYY-MM-DD' | 'DD/MM/YYYY' = 'YYYY-MM-DD'): string {
+  const s = safeDateISO(iso, '');
+  if (!s) return String(iso || '');
+  if (fmt === 'DD/MM/YYYY') {
+    const [y, m, d] = s.split('-');
+    return `${d}/${m}/${y}`;
+  }
+  return s;
+}
+
+export function formatMoney(
+  num: number,
+  options: { showSign?: boolean; hideBalance?: boolean; respectPrivacy?: boolean; currency?: string } = {}
+): string {
+  const { showSign = false, hideBalance = false, respectPrivacy = true, currency = 'HKD' } = options;
+  if (respectPrivacy && hideBalance) return '••••••';
+  const val = Number(num || 0);
+  const formatted = Math.abs(val).toLocaleString('en-HK', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const sym = currency === 'HKD' ? '$' : `${currency} `;
+  if (showSign) return (val >= 0 ? `+${sym}` : `-${sym}`) + formatted;
+  return (val < 0 ? `-${sym}` : sym) + formatted;
+}
+
+export function getCurrencyRate(
+  code: string,
+  fxRates: Record<string, number>,
+  manualOverrides?: Record<string, number>
+): number {
+  const c = String(code || 'HKD').trim().toUpperCase();
+  if (c === 'HKD') return 1;
+  const ov = Number(manualOverrides?.[c] || 0);
+  if (ov > 0 && Number.isFinite(ov)) return ov;
+  const r = Number(fxRates?.[c] || DEFAULT_FX_RATES[c] || 0);
+  return r > 0 && Number.isFinite(r) ? r : 0;
+}
+
+export function formatCrossFxQuote(
+  fromCur: string,
+  fromAmt: number,
+  toCur: string,
+  toAmt: number
+): { rate: number | null; text: string } {
+  if (!(fromAmt > 0) || !(toAmt > 0)) return { rate: null, text: '' };
+  const fc = fromCur.toUpperCase();
+  const tc = toCur.toUpperCase();
+  if (fc === 'HKD' && tc !== 'HKD') {
+    const rate = Number((fromAmt / toAmt).toFixed(6));
+    return { rate, text: `1 ${tc} = ${rate.toFixed(4)} HKD` };
+  }
+  if (tc === 'HKD' && fc !== 'HKD') {
+    const rate = Number((toAmt / fromAmt).toFixed(6));
+    return { rate, text: `1 ${fc} = ${rate.toFixed(4)} HKD` };
+  }
+  const rate = Number((toAmt / fromAmt).toFixed(6));
+  return { rate, text: `1 ${fc} = ${rate.toFixed(4)} ${tc}` };
+}
+
+export function evalSafeAmountExpression(raw: unknown): number {
+  const cleaned = String(raw || '')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/\s+/g, '');
+  if (!cleaned) return NaN;
+  if (/^[0-9]+(?:\.[0-9]+)?$/.test(cleaned)) return Number(cleaned);
+  if (!/^[0-9+\-*/.]+$/.test(cleaned)) return NaN;
+  const tokens = cleaned.match(/[0-9]+(?:\.[0-9]+)?|[+\-*/]/g);
+  if (!tokens || tokens.join('') !== cleaned) return NaN;
+
+  const vals: number[] = [];
+  const ops: string[] = [];
+  let expectNum = true;
+  for (const tok of tokens) {
+    if (expectNum) {
+      if (!/^[0-9]/.test(tok)) return NaN;
+      vals.push(Number(tok));
+      expectNum = false;
+    } else {
+      if (!/^[+\-*/]$/.test(tok)) return NaN;
+      ops.push(tok);
+      expectNum = true;
+    }
+  }
+  if (expectNum || vals.length !== ops.length + 1) return NaN;
+
+  const mulVals: number[] = [vals[0]];
+  const mulOps: string[] = [];
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    const next = vals[i + 1];
+    if (op === '*' || op === '/') {
+      const prev = mulVals.pop() ?? 0;
+      if (op === '/' && next === 0) return NaN;
+      mulVals.push(op === '*' ? prev * next : prev / next);
+    } else {
+      mulOps.push(op);
+      mulVals.push(next);
+    }
+  }
+  let res = mulVals[0];
+  for (let i = 0; i < mulOps.length; i++) {
+    res = mulOps[i] === '+' ? res + mulVals[i + 1] : res - mulVals[i + 1];
+  }
+  return Number.isFinite(res) ? financeMoney(res) : NaN;
+}
+
+export function escapeHtml(str: unknown): string {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}

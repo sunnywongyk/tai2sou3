@@ -1,0 +1,75 @@
+import './styles/tokens.css';
+import './styles/layout.css';
+import './styles/components.css';
+import { Tai2Sou3App } from './ui/app.ts';
+import { LedgerStorage } from './core/storage.ts';
+
+function installGlobalCrashGuard(): void {
+  const showEmergencyRecovery = (errMsg: string) => {
+    if (document.getElementById('tai2sou3-crash-guard')) return;
+    const banner = document.createElement('div');
+    banner.id = 'tai2sou3-crash-guard';
+    banner.setAttribute('role', 'alert');
+    banner.style.cssText =
+      'position:fixed;inset:16px;z-index:200;display:flex;align-items:center;justify-content:center;pointer-events:none';
+    banner.innerHTML = `
+      <div style="pointer-events:auto;max-width:440px;width:100%;background:#1e293b;color:#f8fafc;border-radius:18px;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);font-family:system-ui,sans-serif">
+        <strong style="font-size:15px">⚠ 睇數偵測到未預期錯誤（你的本機資料完全安全）</strong>
+        <p style="font-size:12px;color:#cbd5e1;margin:8px 0 14px;word-break:break-word">${String(errMsg || 'Unknown error').slice(0, 180)}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="crash-export-btn" type="button" style="flex:1;padding:10px;border:none;border-radius:10px;background:#0f766e;color:#fff;font-weight:700;cursor:pointer">立即匯出緊急備份</button>
+          <button id="crash-reload-btn" type="button" style="padding:10px 14px;border:none;border-radius:10px;background:#334155;color:#fff;font-weight:700;cursor:pointer">重新載入</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(banner);
+    document.getElementById('crash-reload-btn')?.addEventListener('click', () => window.location.reload());
+    document.getElementById('crash-export-btn')?.addEventListener('click', async () => {
+      const storage = new LedgerStorage();
+      const { raw } = await storage.loadRaw();
+      const blob = new Blob([raw || '{}'], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tai2sou3_emergency_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  };
+
+  window.addEventListener('error', (e) => showEmergencyRecovery(e.message));
+  window.addEventListener('unhandledrejection', (e) => showEmergencyRecovery(String(e.reason || 'Unhandled promise rejection')));
+}
+
+function registerOfflineServiceWorker(app: Tai2Sou3App): void {
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker
+        .register('./sw.js')
+        .then((reg) => {
+          if (reg.waiting) app.notifyUpdateAvailable(reg.waiting);
+          reg.addEventListener('updatefound', () => {
+            const next = reg.installing;
+            if (!next) return;
+            next.addEventListener('statechange', () => {
+              if (next.state === 'installed' && navigator.serviceWorker.controller) {
+                app.notifyUpdateAvailable(next);
+              }
+            });
+          });
+        })
+        .catch(() => {
+          // Ignore in restricted dev sandboxes
+        });
+    });
+  }
+}
+
+installGlobalCrashGuard();
+
+const mountEl = document.getElementById('app');
+if (mountEl) {
+  const app = new Tai2Sou3App(mountEl);
+  void app.init();
+  registerOfflineServiceWorker(app);
+}

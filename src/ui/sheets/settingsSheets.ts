@@ -1,0 +1,660 @@
+import type { RecurringFrequency, RecurringTransaction } from '../../types/ledger.ts';
+import type { AppContext } from './sheetManager.ts';
+import { createUniqueId, escapeHtml, financeMoney, getLocalDateStr } from '../../core/money.ts';
+import { processDueSchedules, saveRecurringSchedule } from '../../core/recurring.ts';
+import { hashPin } from '../../core/crypto.ts';
+import { buildEncryptedCloudVault, computeStateFingerprint, inspectAndImportVault } from '../../core/cloudSync.ts';
+import { buildDeidentifiedDiagnostics } from '../../core/ledger.ts';
+import { fetchLiveFxRates } from '../../core/liveFx.ts';
+import { importStatementCsv } from '../../core/reconcile.ts';
+import { getBoundVaultFilename, hasBoundVaultHandle, saveVaultToPersonalCloud } from '../../platform/bridge.ts';
+
+export function openBudgetAndSinkingSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const cats = Object.keys(s.customCategories);
+  ctx.openSheet(
+    '每月預算、分類結轉與年度儲備基金',
+    `
+      <div class="stack-md">
+        <form id="sheet-budget-form" class="stack-sm">
+          <label class="field">
+            <span class="field-label">每月總消費預算 (HKD)</span>
+            <input class="input tabular-nums" name="monthlyTotal" type="number" step="100" value="${s.budgets.monthlyTotal || 0}" />
+          </label>
+          <div class="stack-sm">
+            ${cats
+              .slice(0, 10)
+              .map(
+                (c) => `
+              <div class="row-between" style="gap:10px">
+                <span style="font-size:13px;font-weight:700;min-width:68px">${escapeHtml(c)}</span>
+                <input class="input tabular-nums" style="flex:1" name="cat_${escapeHtml(c)}" type="number" step="50" value="${s.budgets.categories[c] || ''}" placeholder="不設限" />
+                <label style="font-size:11px;display:flex;align-items:center;gap:4px"><input type="checkbox" name="roll_${escapeHtml(c)}" ${s.budgets.rolloverCategories?.[c] ? 'checked' : ''} /> 結轉</label>
+              </div>`
+              )
+              .join('')}
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">儲存預算設定</button>
+        </form>
+
+        <div class="stack-sm" style="padding-top:12px;border-top:1px solid var(--border-subtle)">
+          <strong style="font-size:13px">年度儲備基金（Sinking Funds，如交稅／旅行／保險）</strong>
+          ${s.budgets.sinkingFunds
+            .map(
+              (sf) => `
+            <div class="row-between card" style="padding:10px 12px">
+              <div>
+                <strong style="font-size:13px">${escapeHtml(sf.name)}</strong>
+                <div class="muted tabular-nums">已儲 $${sf.savedHKD.toFixed(0)} / 目標 $${sf.targetHKD.toFixed(0)} · 月供 $${sf.monthlyContributionHKD.toFixed(0)}</div>
+              </div>
+              <button type="button" class="btn btn-sm btn-danger-soft" data-del-sf="${escapeHtml(sf.id)}">刪除</button>
+            </div>`
+            )
+            .join('')}
+          <form id="sheet-add-sf" class="stack-sm">
+            <input class="input" name="name" required placeholder="目標名稱（如：2027 交稅儲備）" />
+            <div class="form-grid-2">
+              <input class="input tabular-nums" name="target" type="number" step="100" required placeholder="目標金額 HKD" />
+              <input class="input tabular-nums" name="saved" type="number" step="100" value="0" placeholder="現已儲備 HKD" />
+            </div>
+            <div class="form-grid-2">
+              <input class="input tabular-nums" name="monthly" type="number" step="50" required placeholder="每月預留 HKD" />
+              <input class="input" name="targetDate" type="date" value="2027-01-31" required />
+            </div>
+            <button type="submit" class="btn btn-secondary btn-block">+ 新增年度儲備目標</button>
+          </form>
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-budget-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        s.budgets.monthlyTotal = Math.max(0, financeMoney(Number(fd.get('monthlyTotal') || 0)));
+        const nextCats: Record<string, number> = {};
+        const nextRoll: Record<string, boolean> = {};
+        for (const c of cats.slice(0, 10)) {
+          const v = Number(fd.get(`cat_${c}`) || 0);
+          if (v > 0) nextCats[c] = financeMoney(v);
+          if (fd.get(`roll_${c}`) === 'on') nextRoll[c] = true;
+        }
+        s.budgets.categories = nextCats;
+        s.budgets.rolloverCategories = nextRoll;
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast('已更新每月預算與結轉規則');
+      });
+
+      panel.querySelectorAll<HTMLElement>('[data-del-sf]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          s.budgets.sinkingFunds = s.budgets.sinkingFunds.filter((x) => x.id !== b.dataset.delSf);
+          await ctx.persist();
+          openBudgetAndSinkingSheet(ctx);
+          ctx.render();
+        });
+      });
+
+      panel.querySelector<HTMLFormElement>('#sheet-add-sf')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        s.budgets.sinkingFunds.push({
+          id: createUniqueId('sf'),
+          name: String(fd.get('name') || '').trim(),
+          targetHKD: financeMoney(Number(fd.get('target') || 0)),
+          savedHKD: financeMoney(Number(fd.get('saved') || 0)),
+          monthlyContributionHKD: financeMoney(Number(fd.get('monthly') || 0)),
+          targetDate: String(fd.get('targetDate') || '2027-01-31'),
+        });
+        await ctx.persist();
+        openBudgetAndSinkingSheet(ctx);
+        ctx.render();
+        ctx.showToast('已新增年度儲備基金目標');
+      });
+    }
+  );
+}
+
+export function openRecurringSheet(ctx: AppContext, editItem?: RecurringTransaction): void {
+  const s = ctx.getState();
+  const srcOpts = [
+    ...s.accounts
+      .filter((a) => a.type !== 'loan')
+      .map((a) => `<option value="acc:${escapeHtml(a.id)}" ${editItem?.accountRef === `acc:${a.id}` ? 'selected' : ''}>${escapeHtml(a.name)}</option>`),
+    ...s.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}" ${editItem?.accountRef === `card:${c.id}` ? 'selected' : ''}>💳 ${escapeHtml(c.name)}</option>`),
+  ].join('');
+
+  ctx.openSheet(
+    editItem ? `編輯定期交易 · ${editItem.title}` : '新增定期交易排程',
+    `
+      <form id="sheet-rec-form" class="stack-sm">
+        <label class="field"><span class="field-label">名稱</span><input class="input" name="title" required value="${escapeHtml(editItem?.title || '')}" placeholder="例如：屋租、Netflix、每日咖啡" /></label>
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">金額 (HKD)</span><input class="input tabular-nums" name="amount" type="number" step="0.01" required value="${editItem ? editItem.amountOriginal : ''}" /></label>
+          <label class="field">
+            <span class="field-label">重複頻率</span>
+            <select class="select" name="frequency">
+              ${(['每日', '每週', '每月', '每年'] as RecurringFrequency[])
+                .map((f) => `<option value="${f}" ${(editItem?.frequency || '每月') === f ? 'selected' : ''}>${f}</option>`)
+                .join('')}
+            </select>
+          </label>
+        </div>
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">下次入帳日期</span><input class="input" name="nextDate" type="date" value="${escapeHtml(editItem?.nextDate || getLocalDateStr())}" required /></label>
+          <label class="field">
+            <span class="field-label">結束方式</span>
+            <select class="select" name="endMode">
+              <option value="indefinite" ${(editItem?.endMode || 'indefinite') === 'indefinite' ? 'selected' : ''}>無限期</option>
+              <option value="count" ${editItem?.endMode === 'count' ? 'selected' : ''}>指定重覆次數</option>
+              <option value="date" ${editItem?.endMode === 'date' ? 'selected' : ''}>指定結束日期</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">重覆次數（選填）</span><input class="input tabular-nums" name="totalCount" type="number" min="1" value="${editItem?.totalCount || 12}" /></label>
+          <label class="field"><span class="field-label">結束日期（選填）</span><input class="input" name="endDate" type="date" value="${escapeHtml(editItem?.endDate || '')}" /></label>
+        </div>
+        <label class="field"><span class="field-label">付款／入帳來源</span><select class="select" name="accountRef">${srcOpts}</select></label>
+        ${editItem ? `<div class="muted">目前月底日期錨點：每月 ${editItem.dayOfMonth} 號（若不改日期會自動保留）</div>` : ''}
+        <button type="submit" class="btn btn-primary btn-block">${editItem ? '儲存修改' : '建立定期交易'}</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-rec-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const amt = financeMoney(Number(fd.get('amount') || 0));
+        const ref = String(fd.get('accountRef') || '');
+        const accName = ref.startsWith('card:')
+          ? s.creditCards.find((c) => c.id === ref.slice(5))?.name || ''
+          : s.accounts.find((a) => a.id === ref.slice(4))?.name || '';
+        const endMode = String(fd.get('endMode') || 'indefinite') as 'indefinite' | 'count' | 'date';
+        const res = saveRecurringSchedule(s, {
+          id: editItem?.id,
+          title: String(fd.get('title') || ''),
+          amount: amt,
+          amountOriginal: amt,
+          originalCurrency: editItem?.originalCurrency || 'HKD',
+          frequency: String(fd.get('frequency') || '每月') as RecurringFrequency,
+          nextDate: String(fd.get('nextDate') || getLocalDateStr()),
+          category: editItem?.category || '居住',
+          flowType: editItem?.flowType || 'expense',
+          type: editItem?.type || 'expense',
+          accountRef: ref,
+          accountName: accName,
+          endMode,
+          indefinite: endMode === 'indefinite',
+          totalCount: endMode === 'count' ? parseInt(String(fd.get('totalCount') || '12'), 10) : 0,
+          endDate: endMode === 'date' ? String(fd.get('endDate') || '') : '',
+          enabled: true,
+        });
+        if (!res.ok) {
+          ctx.showToast(res.error || '儲存失敗', { isError: true });
+          return;
+        }
+        processDueSchedules(s);
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(editItem ? '已更新定期交易排程' : '已建立定期交易排程');
+      });
+    }
+  );
+}
+
+export function openCategoriesManagerSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const renderSection = (flow: 'expense' | 'income', map: Record<string, string[]>) =>
+    Object.entries(map)
+      .map(
+        ([cat, subs]) => `
+        <div class="card" style="padding:10px 12px">
+          <div class="row-between">
+            <strong>${escapeHtml(cat)} <span class="badge">${flow === 'income' ? '收入' : '支出'}</span></strong>
+            <button type="button" class="btn btn-sm btn-danger-soft" data-del-cat="${flow}|${escapeHtml(cat)}">刪除主分類</button>
+          </div>
+          <div class="muted" style="margin-top:4px">${subs.length ? subs.map(escapeHtml).join(' · ') : '無子分類'}</div>
+        </div>`
+      )
+      .join('');
+
+  ctx.openSheet(
+    '自訂主分類與子分類管理',
+    `
+      <div class="stack-md">
+        <form id="sheet-add-cat" class="stack-sm">
+          <div class="form-grid-2">
+            <select class="select" name="flow">
+              <option value="expense">支出分類</option>
+              <option value="income">收入分類</option>
+            </select>
+            <input class="input" name="mainCat" required placeholder="主分類名稱（如：寵物）" />
+          </div>
+          <input class="input" name="subCats" placeholder="子分類（以逗號分隔，如：糧食, 醫療）" />
+          <button type="submit" class="btn btn-primary btn-block">+ 新增／追加分類</button>
+        </form>
+        <div class="stack-sm">
+          ${renderSection('expense', s.customCategories)}
+          ${renderSection('income', s.customIncomeCategories)}
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-add-cat')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const flow = fd.get('flow') === 'income' ? 'income' : 'expense';
+        const mainCat = String(fd.get('mainCat') || '').trim();
+        const subs = String(fd.get('subCats') || '')
+          .split(/[,，]/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+        const map = flow === 'income' ? s.customIncomeCategories : s.customCategories;
+        map[mainCat] = [...new Set([...(map[mainCat] || []), ...subs])];
+        await ctx.persist();
+        openCategoriesManagerSheet(ctx);
+        ctx.showToast(`已更新分類「${mainCat}」`);
+      });
+
+      panel.querySelectorAll<HTMLElement>('[data-del-cat]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const [flow, name] = (b.dataset.delCat || '').split('|');
+          const map = flow === 'income' ? s.customIncomeCategories : s.customCategories;
+          if (Object.keys(map).length <= 1) {
+            ctx.showToast('至少須保留一個主分類', { isError: true });
+            return;
+          }
+          delete map[name];
+          await ctx.persist();
+          openCategoriesManagerSheet(ctx);
+        });
+      });
+    }
+  );
+}
+
+export function openTemplatesManagerSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const srcOpts = [
+    ...s.accounts.filter((a) => a.type !== 'loan').map((a) => `<option value="acc:${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`),
+    ...s.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}">💳 ${escapeHtml(c.name)}</option>`),
+  ].join('');
+  ctx.openSheet(
+    '常用快速記帳範本管理',
+    `
+      <div class="stack-md">
+        <div class="stack-sm">
+          ${
+            s.quickTemplates.length === 0
+              ? `<div class="muted">暫無自訂範本。新增後會在總覽頁顯示一鍵記帳膠囊。</div>`
+              : s.quickTemplates
+                  .map(
+                    (t) => `
+                <div class="row-between card" style="padding:10px 12px">
+                  <div>
+                    <strong>${escapeHtml(t.name)}</strong>
+                    <div class="muted">${escapeHtml(t.title)} · ${escapeHtml(t.category)} · $${t.amountOriginal}</div>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-danger-soft" data-del-tpl="${escapeHtml(t.id)}">刪除</button>
+                </div>`
+                  )
+                  .join('')
+          }
+        </div>
+        <form id="sheet-add-tpl" class="stack-sm" style="padding-top:10px;border-top:1px solid var(--border-subtle)">
+          <strong style="font-size:13px">+ 新增常用範本</strong>
+          <div class="form-grid-2">
+            <input class="input" name="name" required placeholder="按鈕短名（如：早餐咖啡）" />
+            <input class="input tabular-nums" name="amount" type="number" step="0.01" required placeholder="預設金額 HKD" />
+          </div>
+          <div class="form-grid-2">
+            <input class="input" name="title" required placeholder="商戶／描述" />
+            <select class="select" name="category">${Object.keys(s.customCategories).map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}</select>
+          </div>
+          <select class="select" name="accountRef">${srcOpts}</select>
+          <button type="submit" class="btn btn-primary btn-block">新增範本</button>
+        </form>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelectorAll<HTMLElement>('[data-del-tpl]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          s.quickTemplates = s.quickTemplates.filter((t) => t.id !== b.dataset.delTpl);
+          await ctx.persist();
+          openTemplatesManagerSheet(ctx);
+          ctx.render();
+        });
+      });
+      panel.querySelector<HTMLFormElement>('#sheet-add-tpl')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        s.quickTemplates.push({
+          id: createUniqueId('tpl'),
+          name: String(fd.get('name') || '').trim(),
+          flowType: 'expense',
+          title: String(fd.get('title') || '').trim(),
+          category: String(fd.get('category') || '飲食'),
+          amountOriginal: financeMoney(Number(fd.get('amount') || 0)),
+          originalCurrency: 'HKD',
+          accountRef: String(fd.get('accountRef') || ''),
+        });
+        await ctx.persist();
+        openTemplatesManagerSheet(ctx);
+        ctx.render();
+        ctx.showToast('已新增常用記帳範本');
+      });
+    }
+  );
+}
+
+export function openBrokersFeeSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  ctx.openSheet(
+    '券商港股／美股專屬費率管理',
+    `
+      <form id="sheet-brokers-form" class="stack-md">
+        ${s.brokers
+          .map((b) => {
+            const u = b.usFeeProfile || {};
+            return `
+            <section class="card stack-sm" style="padding:12px">
+              <strong>${escapeHtml(b.name)}</strong>
+              <div class="form-grid-2">
+                <label class="field"><span class="field-label">港股平台費 (HKD)</span><input class="input tabular-nums" name="hk_plat_${escapeHtml(b.id)}" type="number" step="0.01" value="${b.platformFee}" /></label>
+                <label class="field"><span class="field-label">美股每股佣金 (USD)</span><input class="input tabular-nums" name="us_share_${escapeHtml(b.id)}" type="number" step="0.0001" value="${u.perShareFee ?? 0}" /></label>
+              </div>
+              <div class="form-grid-2">
+                <label class="field"><span class="field-label">美股最低佣金 (USD)</span><input class="input tabular-nums" name="us_min_${escapeHtml(b.id)}" type="number" step="0.01" value="${u.minCommission ?? 0}" /></label>
+                <label class="field"><span class="field-label">美股單筆上限 (%)</span><input class="input tabular-nums" name="us_cap_${escapeHtml(b.id)}" type="number" step="0.01" value="${u.maxPctOfNotional ? (u.maxPctOfNotional * 100).toFixed(2) : ''}" placeholder="如 0.5" /></label>
+              </div>
+            </section>`;
+          })
+          .join('')}
+        <button type="submit" class="btn btn-primary btn-block">儲存所有券商費率</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-brokers-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        for (const b of s.brokers) {
+          b.platformFee = Math.max(0, Number(fd.get(`hk_plat_${b.id}`) || 0));
+          const capPct = Number(fd.get(`us_cap_${b.id}`) || 0);
+          b.usFeeProfile = {
+            ...(b.usFeeProfile || {}),
+            configured: true,
+            perShareFee: Math.max(0, Number(fd.get(`us_share_${b.id}`) || 0)),
+            minCommission: Math.max(0, Number(fd.get(`us_min_${b.id}`) || 0)),
+            maxPctOfNotional: capPct > 0 ? capPct / 100 : 0,
+          };
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.showToast('已更新券商港股與美股費率設定');
+      });
+    }
+  );
+}
+
+export function openFxSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const codes = ['USD', 'CNY', 'JPY', 'EUR', 'GBP', 'CHF', 'AUD', 'CAD', 'SGD'];
+  ctx.openSheet(
+    '即時匯率同步與手動鎖定（1 外幣 → HKD）',
+    `
+      <div class="stack-md">
+        <div class="row-between">
+          <span class="muted">上次同步：${s.fxUpdatedAt ? s.fxUpdatedAt.replace('T', ' ').slice(0, 16) : '內建離線匯率'}</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-sync-live-fx>🌐 立即同步即時匯率</button>
+        </div>
+        <form id="sheet-fx-form" class="stack-sm">
+          <p class="muted" style="margin:0">填入數值即鎖定該幣種（同步即時匯率時不會覆蓋）；留空則跟隨自動匯率。</p>
+          ${codes
+            .map(
+              (c) => `
+            <div class="row-between" style="gap:10px">
+              <strong style="min-width:52px">${c}</strong>
+              <input class="input tabular-nums" name="fx_${c}" type="number" step="0.0001" value="${s.fxManualOverrides[c] || ''}" placeholder="參考：${(s.fxRates[c] || 0).toFixed(4)}" />
+            </div>`
+            )
+            .join('')}
+          <button type="submit" class="btn btn-primary btn-block">儲存手動匯率鎖定</button>
+        </form>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector('[data-sync-live-fx]')?.addEventListener('click', async () => {
+        const res = await fetchLiveFxRates(s);
+        if (!res.ok) {
+          ctx.showToast(res.error || '同步失敗', { isError: true });
+          return;
+        }
+        await ctx.persist();
+        openFxSheet(ctx);
+        ctx.render();
+        ctx.showToast(
+          `已更新 ${res.updatedCount} 種匯率${res.skippedLocked.length ? `（已保留鎖定：${res.skippedLocked.join(', ')}）` : ''}`
+        );
+      });
+
+      panel.querySelector<HTMLFormElement>('#sheet-fx-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        for (const c of codes) {
+          const val = Number(fd.get(`fx_${c}`) || 0);
+          if (val > 0) s.fxManualOverrides[c] = val;
+          else delete s.fxManualOverrides[c];
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast('已更新手動匯率鎖定設定');
+      });
+    }
+  );
+}
+
+export function openPinSetupSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  ctx.openSheet(
+    '安全密碼鎖與閒置自動上鎖',
+    `
+      <form id="sheet-pin-form" class="stack-md">
+        <label class="field"><span class="field-label">輸入 6 位數字密碼</span><input class="input mono" name="pin1" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" required placeholder="6 位數字" /></label>
+        <label class="field"><span class="field-label">再次確認 6 位數字密碼</span><input class="input mono" name="pin2" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" required placeholder="再次輸入" /></label>
+        <label class="field">
+          <span class="field-label">閒置／背景自動上鎖時間（分鐘，0 = 僅啟動時鎖）</span>
+          <input class="input tabular-nums" name="autoLock" type="number" min="0" max="60" value="${s.security.autoLockMinutes ?? 5}" />
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">啟用並儲存密碼鎖</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-pin-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const p1 = String(fd.get('pin1') || '');
+        const p2 = String(fd.get('pin2') || '');
+        if (!/^\d{6}$/.test(p1) || p1 !== p2) {
+          ctx.showToast('請輸入兩次相符的 6 位數字密碼', { isError: true });
+          return;
+        }
+        const { hash, salt } = await hashPin(p1);
+        s.security.pinEnabled = true;
+        s.security.pinHash = hash;
+        s.security.pinSalt = salt;
+        s.security.autoLockMinutes = Math.max(0, parseInt(String(fd.get('autoLock') || '5'), 10));
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已啟用 6 位密碼鎖（閒置 ${s.security.autoLockMinutes} 分鐘自動上鎖）`);
+      });
+    }
+  );
+}
+
+export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): void {
+  const s = ctx.getState();
+  const boundName = getBoundVaultFilename();
+  ctx.openSheet(
+    '個人雲端端對端加密同步（iCloud / Google Drive）',
+    `
+      <form id="sheet-vault-exp" class="stack-md">
+        <p class="muted" style="margin:0">
+          資料將在本機以 <strong>PBKDF2-SHA256 + AES-GCM-256</strong> 加密。支援 File System Access API 的瀏覽器可直接綁定 iCloud Drive／Google Drive 本機資料夾中的單一 <code>.t2s.enc</code> 檔案並一鍵直寫覆蓋更新。
+        </p>
+        ${hasBoundVaultHandle() && !rebind ? `<div class="badge positive">已綁定雲端檔案：${escapeHtml(boundName || '')}</div>` : ''}
+        <label class="field"><span class="field-label">加密密碼（至少 4 字元）</span><input class="input" name="pass" type="password" minlength="4" required /></label>
+        <button type="submit" class="btn btn-primary btn-block">🔐 ${hasBoundVaultHandle() && !rebind ? '一鍵加密覆寫同步' : '選擇位置並加密儲存 .t2s.enc'}</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-vault-exp')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const pass = String(new FormData(ev.target as HTMLFormElement).get('pass') || '');
+        try {
+          const out = await buildEncryptedCloudVault(s, pass);
+          const saved = await saveVaultToPersonalCloud(out.filename, out.jsonString, rebind);
+          s.lastBackupAt = new Date().toISOString();
+          s.cloudSync.lastSyncAt = s.lastBackupAt;
+          s.cloudSync.lastVaultHash = await computeStateFingerprint(s);
+          await ctx.persist('匯出加密 Vault 備份');
+          ctx.closeSheet();
+          ctx.render();
+          ctx.showToast(
+            saved.mode === 'fs-access'
+              ? `已直接加密同步至檔案：${saved.filename}`
+              : `已下載加密 Vault：${saved.filename}`
+          );
+        } catch (err) {
+          if ((err as Error)?.name === 'AbortError') return;
+          ctx.showToast((err as Error).message, { isError: true });
+        }
+      });
+    }
+  );
+}
+
+export async function handleVaultFileImport(ctx: AppContext, rawText: string): Promise<void> {
+  const confirmRestore = (preview: Awaited<ReturnType<typeof inspectAndImportVault>>) => {
+    const conflictNote = preview.isOlderThanLocal ? '⚠ 注意：此備份時間早於你上次本機同步時間！' : '';
+    ctx.openConfirmSheet({
+      title: `確認還原${preview.isEncrypted ? '加密 Vault' : 'JSON 備份'}？`,
+      message: `${conflictNote} 內容包含 ${preview.accountCount} 個戶口、${preview.cardCount} 張信用卡、${preview.txCount} 筆交易、${preview.holdingCount} 隻持倉。還原前會先為現有資料建立本機快照。`,
+      confirmLabel: '確認還原',
+      onConfirm: async () => {
+        await ctx.storage.createRollingSnapshot(ctx.getState(), '匯入備份前自動快照');
+        preview.state.cloudSync.lastSyncAt = new Date().toISOString();
+        ctx.setState(preview.state);
+        ctx.applyTheme(preview.state.generalSettings.theme);
+        await ctx.persist('完成 Vault 備份還原');
+        ctx.render();
+        ctx.showToast(`已成功還原 ${preview.txCount} 筆交易（兼容 v3/v4 格式）`);
+      },
+    });
+  };
+
+  try {
+    const preview = await inspectAndImportVault(rawText, null, ctx.getState());
+    confirmRestore(preview);
+  } catch (err) {
+    if ((err as Error).message === 'NEEDS_PASSPHRASE') {
+      ctx.openSheet(
+        '解密 .t2s.enc 加密 Vault',
+        `
+          <form id="sheet-vault-dec" class="stack-md">
+            <label class="field"><span class="field-label">請輸入此 Vault 的解密密碼</span><input class="input" name="pass" type="password" required /></label>
+            <button type="submit" class="btn btn-primary btn-block">解密並預覽內容</button>
+          </form>
+        `,
+        (panel) => {
+          panel.querySelector<HTMLFormElement>('#sheet-vault-dec')?.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const pass = String(new FormData(ev.target as HTMLFormElement).get('pass') || '');
+            try {
+              const preview = await inspectAndImportVault(rawText, pass, ctx.getState());
+              confirmRestore(preview);
+            } catch (decErr) {
+              ctx.showToast((decErr as Error).message, { isError: true });
+            }
+          });
+        }
+      );
+    } else {
+      ctx.showToast((err as Error).message, { isError: true });
+    }
+  }
+}
+
+export function openCsvImportOptionsSheet(ctx: AppContext, csvText: string): void {
+  const s = ctx.getState();
+  const srcOpts = [
+    `<option value="">僅匯入歷史紀錄（不變動結餘）</option>`,
+    ...s.accounts.filter((a) => a.type !== 'loan').map((a) => `<option value="acc:${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`),
+    ...s.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}">💳 ${escapeHtml(c.name)}</option>`),
+  ].join('');
+
+  ctx.openSheet(
+    '確認銀行 CSV 匯入設定',
+    `
+      <form id="sheet-csv-form" class="stack-md">
+        <label class="field"><span class="field-label">對應戶口／信用卡</span><select class="select" name="accountRef">${srcOpts}</select></label>
+        <label class="row-gap" style="font-size:13px"><input type="checkbox" name="adjustBalance" /> 同時將匯入紀錄計入所選戶口／信用卡結餘</label>
+        <p class="muted" style="margin:0">系統會自動偵測 ±2 日內相同金額的重複交易並略過。</p>
+        <button type="submit" class="btn btn-primary btn-block">開始智慧匯入</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-csv-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const ref = String(fd.get('accountRef') || '');
+        const accName = ref.startsWith('card:')
+          ? s.creditCards.find((c) => c.id === ref.slice(5))?.name
+          : ref.startsWith('acc:')
+          ? s.accounts.find((a) => a.id === ref.slice(4))?.name
+          : 'CSV 歷史匯入';
+        const res = importStatementCsv(s, csvText, {
+          accountRef: ref || undefined,
+          accountName: accName,
+          adjustBalance: fd.get('adjustBalance') === 'on' && !!ref,
+        });
+        await ctx.persist('CSV 帳單匯入');
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`CSV 匯入完成：新增 ${res.imported} 筆、去重略過 ${res.duplicates} 筆、無效 ${res.skipped} 筆`);
+      });
+    }
+  );
+}
+
+export function openPrivacyAndLegalSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  ctx.openSheet(
+    '私隱承諾、資料歸屬與診斷支援',
+    `
+      <div class="stack-md" style="font-size:13px;line-height:1.65">
+        <div class="card" style="background:var(--bg-surface-muted);padding:14px">
+          <strong>🛡 Local-First 零追蹤私隱承諾（App Store / Play Store 聲明）</strong>
+          <ul style="margin:8px 0 0;padding-left:18px">
+            <li><strong>本機優先儲存</strong>：你的所有戶口、信用卡、股票與交易流水只儲存在本機 IndexedDB，不會上傳至任何開發者伺服器。</li>
+            <li><strong>零廣告、零行為追蹤</strong>：不包含第三方分析 SDK、廣告追蹤器或用戶帳號系統。</li>
+            <li><strong>個人雲端端對端加密</strong>：匯出之 <code>.t2s.enc</code> 檔案於本機以 AES-GCM-256 加密，密鑰由你自行掌控。</li>
+            <li><strong>非金融中介聲明</strong>：睇數純屬個人記帳與資產整理工具，不涉及證券交易執行、投資建議或資金託管。</li>
+          </ul>
+        </div>
+        <div class="row-gap">
+          <button type="button" class="btn btn-secondary btn-block" data-export-diag>🩺 匯出去識別化診斷檔（不含金額與私隱）</button>
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector('[data-export-diag]')?.addEventListener('click', () => {
+        const diag = buildDeidentifiedDiagnostics(s);
+        ctx.downloadTextFile(`tai2sou3_diagnostics_${getLocalDateStr()}.json`, JSON.stringify(diag, null, 2), 'application/json');
+        ctx.showToast('已匯出去識別化診斷檔（零金額、零個人資料）');
+      });
+    }
+  );
+}

@@ -1,0 +1,425 @@
+import type { LedgerState, SummaryPeriod, Transaction } from '../types/ledger.ts';
+import { escapeHtml, financeMoney, getLocalDateStr } from './money.ts';
+
+export const ANALYTICS_PALETTE = [
+  '#0f766e', '#2563eb', '#d97706', '#e11d48', '#0284c7',
+  '#059669', '#ea580c', '#4f46e5', '#db2777', '#64748b',
+];
+
+export function isTxCountedInSummary(state: LedgerState, tx: Transaction): boolean {
+  const includeCsv = state.generalSettings.includeCsvInSummary !== false;
+  const isCsv = tx.importSource === 'CSV';
+  if (!((!tx._nonFinancial && !tx.importSource) || (isCsv && includeCsv))) return false;
+  // Optionally exclude pending/reimbursable expenses from personal spend & budget
+  if (state.generalSettings.hideReimbursableFromBudget && tx.type === 'expense' && tx.reimbursable) {
+    return false;
+  }
+  return true;
+}
+
+export function getPeriodRange(state: LedgerState, period: SummaryPeriod, refDate = new Date()): { start: string; end: string } {
+  const startDay = Math.min(31, Math.max(1, Number(state.generalSettings.monthStartDay || 1)));
+  const makeDate = (y: number, mZero: number, day: number) =>
+    new Date(y, mZero, Math.min(day, new Date(y, mZero + 1, 0).getDate()));
+
+  let curYear = refDate.getFullYear();
+  let curMonth = refDate.getMonth();
+  if (refDate.getDate() < startDay) curMonth -= 1;
+
+  if (period === 'all') return { start: '', end: '' };
+  if (period === 'year') {
+    const s = new Date(refDate.getFullYear(), 0, 1);
+    const e = new Date(refDate.getFullYear(), 11, 31);
+    return { start: getLocalDateStr(s), end: getLocalDateStr(e) };
+  }
+  if (period === 'quarter') {
+    const s = makeDate(curYear, curMonth - 2, startDay);
+    const n = makeDate(curYear, curMonth + 1, startDay);
+    const e = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
+    return { start: getLocalDateStr(s), end: getLocalDateStr(e) };
+  }
+  const s = makeDate(curYear, curMonth, startDay);
+  const n = makeDate(curYear, curMonth + 1, startDay);
+  const e = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
+  return { start: getLocalDateStr(s), end: getLocalDateStr(e) };
+}
+
+export interface BudgetItemSummary {
+  category: string;
+  baseLimit: number;
+  rolloverAdded: number;
+  effectiveLimit: number;
+  spent: number;
+  remaining: number;
+  pct: number;
+  status: 'ok' | 'warn' | 'over';
+}
+
+export interface BudgetSummary {
+  range: { start: string; end: string };
+  totalBudget: number;
+  totalSpent: number;
+  totalRemaining: number;
+  totalPct: number;
+  totalStatus: 'none' | 'ok' | 'warn' | 'over';
+  overBudgetCount: number;
+  nearLimitCount: number;
+  items: BudgetItemSummary[];
+}
+
+export function computeBudgetSummary(state: LedgerState, refDate = new Date()): BudgetSummary {
+  const range = getPeriodRange(state, 'month', refDate);
+  // Previous month range for rollover categories
+  const prevRef = new Date(refDate.getFullYear(), refDate.getMonth() - 1, refDate.getDate());
+  const prevRange = getPeriodRange(state, 'month', prevRef);
+
+  const catGross: Record<string, number> = {};
+  const catRefunds: Record<string, number> = {};
+  const prevCatGross: Record<string, number> = {};
+  const prevCatRefunds: Record<string, number> = {};
+  let grossTotal = 0;
+  let totalRefunds = 0;
+
+  for (const tx of state.transactions) {
+    if (!isTxCountedInSummary(state, tx)) continue;
+    const d = String(tx.date || '').slice(0, 10);
+    const mainCat = String(tx.category || '其他').split('·')[0].trim() || '其他';
+    const amt = Number(tx.amountHKD || 0);
+    const isCardRefund = tx.type === 'income' && String(tx.accountRef || '').startsWith('card:');
+
+    if ((!range.start || d >= range.start) && (!range.end || d <= range.end)) {
+      if (tx.type === 'expense') {
+        grossTotal += amt;
+        catGross[mainCat] = financeMoney((catGross[mainCat] || 0) + amt);
+      } else if (isCardRefund) {
+        totalRefunds += amt;
+        catRefunds[mainCat] = financeMoney((catRefunds[mainCat] || 0) + amt);
+      }
+    } else if ((!prevRange.start || d >= prevRange.start) && (!prevRange.end || d <= prevRange.end)) {
+      if (tx.type === 'expense') {
+        prevCatGross[mainCat] = financeMoney((prevCatGross[mainCat] || 0) + amt);
+      } else if (isCardRefund) {
+        prevCatRefunds[mainCat] = financeMoney((prevCatRefunds[mainCat] || 0) + amt);
+      }
+    }
+  }
+
+  const totalSpent = Math.max(0, financeMoney(grossTotal - totalRefunds));
+  const totalBudget = Math.max(0, Number(state.budgets.monthlyTotal || 0));
+  const totalRatio = totalBudget > 0 ? totalSpent / totalBudget : 0;
+  const totalPct = totalBudget > 0 ? Number((totalRatio * 100).toFixed(1)) : 0;
+
+  const items: BudgetItemSummary[] = Object.entries(state.budgets.categories || {})
+    .filter(([, lim]) => Number(lim) > 0)
+    .map(([category, limit]) => {
+      const baseLimit = financeMoney(limit);
+      let rolloverAdded = 0;
+      if (state.budgets.rolloverCategories?.[category]) {
+        const prevSpent = Math.max(0, financeMoney((prevCatGross[category] || 0) - (prevCatRefunds[category] || 0)));
+        rolloverAdded = Math.max(0, financeMoney(baseLimit - prevSpent));
+      }
+      const effectiveLimit = financeMoney(baseLimit + rolloverAdded);
+      const spent = Math.max(0, financeMoney((catGross[category] || 0) - (catRefunds[category] || 0)));
+      const ratio = effectiveLimit > 0 ? spent / effectiveLimit : 0;
+      const pct = effectiveLimit > 0 ? Number((ratio * 100).toFixed(1)) : 0;
+      const status: BudgetItemSummary['status'] = ratio >= 1 ? 'over' : ratio >= 0.8 ? 'warn' : 'ok';
+      return {
+        category,
+        baseLimit,
+        rolloverAdded,
+        effectiveLimit,
+        spent,
+        remaining: financeMoney(effectiveLimit - spent),
+        pct,
+        status,
+      };
+    })
+    .sort((a, b) => b.pct - a.pct);
+
+  return {
+    range,
+    totalBudget,
+    totalSpent,
+    totalRemaining: financeMoney(totalBudget - totalSpent),
+    totalPct,
+    totalStatus: totalBudget > 0 ? (totalRatio >= 1 ? 'over' : totalRatio >= 0.8 ? 'warn' : 'ok') : 'none',
+    overBudgetCount: items.filter((x) => x.status === 'over').length,
+    nearLimitCount: items.filter((x) => x.status === 'warn').length,
+    items,
+  };
+}
+
+export interface CategorySlice {
+  category: string;
+  amount: number;
+  pct: number;
+  color: string;
+}
+
+export function computeCategoryBreakdown(state: LedgerState, period: SummaryPeriod = state.summaryPeriod): {
+  range: { start: string; end: string };
+  total: number;
+  items: CategorySlice[];
+} {
+  const range = getPeriodRange(state, period);
+  const grossMap: Record<string, number> = {};
+  const refundMap: Record<string, number> = {};
+
+  for (const tx of state.transactions) {
+    if (!isTxCountedInSummary(state, tx)) continue;
+    const d = String(tx.date || '').slice(0, 10);
+    if (range.start && d < range.start) continue;
+    if (range.end && d > range.end) continue;
+    const cat = String(tx.category || '其他').split('·')[0].trim() || '其他';
+    const amt = Number(tx.amountHKD || 0);
+    if (tx.type === 'expense') {
+      grossMap[cat] = financeMoney((grossMap[cat] || 0) + amt);
+    } else if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
+      refundMap[cat] = financeMoney((refundMap[cat] || 0) + amt);
+    }
+  }
+
+  let total = 0;
+  const entries: Array<[string, number]> = [];
+  for (const cat of Object.keys(grossMap)) {
+    const net = Math.max(0, financeMoney((grossMap[cat] || 0) - (refundMap[cat] || 0)));
+    if (net > 0) {
+      entries.push([cat, net]);
+      total += net;
+    }
+  }
+  total = financeMoney(total);
+  const items = entries
+    .sort((a, b) => b[1] - a[1])
+    .map(([category, amount], idx) => ({
+      category,
+      amount,
+      pct: total > 0 ? Number(((amount / total) * 100).toFixed(1)) : 0,
+      color: ANALYTICS_PALETTE[idx % ANALYTICS_PALETTE.length],
+    }));
+  return { range, total, items };
+}
+
+export interface MonthlyTrendBucket {
+  label: string;
+  start: string;
+  end: string;
+  income: number;
+  expense: number;
+  net: number;
+  savingsRate: number;
+}
+
+export function computeMonthlyCashflowTrend(state: LedgerState, months = 6, now = new Date()): MonthlyTrendBucket[] {
+  const startDay = Math.min(31, Math.max(1, Number(state.generalSettings.monthStartDay || 1)));
+  const makeDate = (y: number, mZero: number, day: number) =>
+    new Date(y, mZero, Math.min(day, new Date(y, mZero + 1, 0).getDate()));
+  let curYear = now.getFullYear();
+  let curMonth = now.getMonth();
+  if (now.getDate() < startDay) curMonth -= 1;
+
+  const buckets: MonthlyTrendBucket[] = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const sDate = makeDate(curYear, curMonth - i, startDay);
+    const nDate = makeDate(curYear, curMonth - i + 1, startDay);
+    const eDate = new Date(nDate.getFullYear(), nDate.getMonth(), nDate.getDate() - 1);
+    const start = getLocalDateStr(sDate);
+    const end = getLocalDateStr(eDate);
+    const label = `${sDate.getMonth() + 1}月`;
+
+    let income = 0;
+    let expense = 0;
+    let cardRefunds = 0;
+    for (const tx of state.transactions) {
+      if (!isTxCountedInSummary(state, tx)) continue;
+      const d = String(tx.date || '').slice(0, 10);
+      if (d < start || d > end) continue;
+      if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
+        cardRefunds += Number(tx.amountHKD || 0);
+      } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
+        income += Number(tx.amountHKD || 0);
+      } else if (tx.type === 'expense') {
+        expense += Number(tx.amountHKD || 0);
+      }
+    }
+    expense = Math.max(0, financeMoney(expense - cardRefunds));
+    income = financeMoney(income);
+    const net = financeMoney(income - expense);
+    const savingsRate = income > 0 ? Math.round((net / income) * 100) : 0;
+    buckets.push({ label, start, end, income, expense, net, savingsRate });
+  }
+  return buckets;
+}
+
+export interface TagSummaryItem {
+  tag: string;
+  expense: number;
+  income: number;
+  net: number;
+  count: number;
+  pendingReimburseHKD: number;
+}
+
+export function computeTagProjectSummary(state: LedgerState, period: SummaryPeriod = state.summaryPeriod): TagSummaryItem[] {
+  const range = getPeriodRange(state, period);
+  const map: Record<string, { grossExpense: number; cardRefunds: number; income: number; count: number; pendingReimburseHKD: number }> = {};
+
+  for (const tx of state.transactions) {
+    // Include reimbursable items in tag summary even if hidden from personal budget, but still enforce nonFinancial/CSV rules
+    const includeCsv = state.generalSettings.includeCsvInSummary !== false;
+    const isCsv = tx.importSource === 'CSV';
+    if (!((!tx._nonFinancial && !tx.importSource) || (isCsv && includeCsv))) continue;
+    if (!Array.isArray(tx.tags) || tx.tags.length === 0) continue;
+    const d = String(tx.date || '').slice(0, 10);
+    if (range.start && d < range.start) continue;
+    if (range.end && d > range.end) continue;
+    const amt = Number(tx.amountHKD || 0);
+    const isCardRefund = tx.type === 'income' && String(tx.accountRef || '').startsWith('card:');
+
+    for (const raw of tx.tags) {
+      const tag = String(raw || '').trim();
+      if (!tag) continue;
+      if (!map[tag]) map[tag] = { grossExpense: 0, cardRefunds: 0, income: 0, count: 0, pendingReimburseHKD: 0 };
+      map[tag].count += 1;
+      if (tx.type === 'expense') {
+        map[tag].grossExpense = financeMoney(map[tag].grossExpense + amt);
+        if (tx.reimbursable && !tx.reimbursed) {
+          map[tag].pendingReimburseHKD = financeMoney(map[tag].pendingReimburseHKD + amt);
+        }
+      } else if (isCardRefund) {
+        map[tag].cardRefunds = financeMoney(map[tag].cardRefunds + amt);
+      } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
+        map[tag].income = financeMoney(map[tag].income + amt);
+      }
+    }
+  }
+
+  return Object.entries(map)
+    .map(([tag, v]) => {
+      const expense = Math.max(0, financeMoney(v.grossExpense - v.cardRefunds));
+      return {
+        tag,
+        expense,
+        income: v.income,
+        net: financeMoney(v.income - expense),
+        count: v.count,
+        pendingReimburseHKD: v.pendingReimburseHKD,
+      };
+    })
+    .sort((a, b) => b.expense + b.income - (a.expense + a.income));
+}
+
+export function buildInteractiveDonutSvg(items: CategorySlice[], total: number, hideBalance: boolean): string {
+  if (!items.length || total <= 0) {
+    return `<div class="empty-inline">所選週期暫無支出紀錄</div>`;
+  }
+  const r = 52;
+  const cx = 70;
+  const cy = 70;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+  const slices = items
+    .slice(0, 8)
+    .map((it) => {
+      const dash = (it.amount / total) * circ;
+      const tip = `${it.category}：${hideBalance ? '••••••' : `$${it.amount.toLocaleString('en-HK', { minimumFractionDigits: 2 })}`} (${it.pct}%)`;
+      const seg = `<circle class="svg-interactive" cx="${cx}" cy="${cy}" r="${r}" fill="transparent" stroke="${it.color}" stroke-width="18" stroke-dasharray="${dash.toFixed(2)} ${(circ - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" data-tooltip="${escapeHtml(tip)}" tabindex="0" role="img" aria-label="${escapeHtml(tip)}"><title>${escapeHtml(tip)}</title></circle>`;
+      offset += dash;
+      return seg;
+    })
+    .join('');
+
+  const centerText = hideBalance ? '••••' : `$${total.toLocaleString('en-HK', { maximumFractionDigits: 0 })}`;
+  return `
+    <div class="chart-donut-wrap">
+      <svg viewBox="0 0 140 140" class="chart-donut-svg" role="img" aria-label="支出分類圓餅圖">
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="transparent" stroke="var(--border-subtle)" stroke-width="18" />
+        ${slices}
+        <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="var(--text-muted)" font-size="9" font-weight="600">總支出</text>
+        <text x="${cx}" y="${cy + 12}" text-anchor="middle" fill="var(--text-primary)" font-size="13" font-weight="800" class="tabular-nums">${escapeHtml(centerText)}</text>
+      </svg>
+      <div class="chart-legend">
+        ${items
+          .slice(0, 6)
+          .map(
+            (it) => `
+          <div class="chart-legend-row">
+            <span class="chart-dot" style="background:${it.color}"></span>
+            <span class="chart-legend-name">${escapeHtml(it.category)}</span>
+            <span class="chart-legend-val tabular-nums">${hideBalance ? '••••' : `$${it.amount.toLocaleString('en-HK', { maximumFractionDigits: 0 })}`} <small>(${it.pct}%)</small></span>
+          </div>`
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+export function buildInteractiveTrendSvg(buckets: MonthlyTrendBucket[], hideBalance: boolean): string {
+  const maxVal = Math.max(100, ...buckets.map((b) => Math.max(b.income, b.expense)));
+  const w = 320;
+  const h = 150;
+  const padB = 24;
+  const padT = 14;
+  const chartH = h - padB - padT;
+  const groupW = w / Math.max(1, buckets.length);
+
+  const bars = buckets
+    .map((b, i) => {
+      const gx = i * groupW + groupW * 0.18;
+      const bw = groupW * 0.28;
+      const incH = (b.income / maxVal) * chartH;
+      const expH = (b.expense / maxVal) * chartH;
+      const tip = `${b.label}｜收入 ${hideBalance ? '••••' : '$' + b.income.toFixed(0)} · 支出 ${hideBalance ? '••••' : '$' + b.expense.toFixed(0)} · 儲蓄率 ${b.savingsRate}%`;
+      return `
+        <g class="svg-interactive" data-tooltip="${escapeHtml(tip)}" tabindex="0" role="img" aria-label="${escapeHtml(tip)}">
+          <title>${escapeHtml(tip)}</title>
+          <rect x="${gx.toFixed(1)}" y="${(padT + chartH - incH).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, incH).toFixed(1)}" rx="4" fill="var(--accent-primary)" />
+          <rect x="${(gx + bw + 3).toFixed(1)}" y="${(padT + chartH - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, expH).toFixed(1)}" rx="4" fill="var(--danger)" />
+          <text x="${(gx + bw).toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-weight="600">${escapeHtml(b.label)}</text>
+        </g>
+      `;
+    })
+    .join('');
+
+  return `<svg viewBox="0 0 ${w} ${h}" class="chart-wide-svg" role="img" aria-label="近六個月收支趨勢柱狀圖">${bars}</svg>`;
+}
+
+export function buildNetWorthCurveSvg(points: LedgerState['netWorthHistory'], hideBalance: boolean): string {
+  if (points.length < 2) {
+    return `<div class="empty-inline">持續記帳 2 日或以上後，此處將自動繪製淨資產歷史走勢曲線</div>`;
+  }
+  const recent = points.slice(-30);
+  const vals = recent.map((p) => p.netWorthHKD);
+  const minV = Math.min(...vals);
+  const maxV = Math.max(...vals);
+  const span = Math.max(1, maxV - minV);
+  const w = 320;
+  const h = 130;
+  const padX = 14;
+  const padY = 16;
+
+  const coords = recent.map((p, idx) => {
+    const x = padX + (idx / (recent.length - 1)) * (w - padX * 2);
+    const y = padY + (1 - (p.netWorthHKD - minV) / span) * (h - padY * 2);
+    return { x, y, p };
+  });
+
+  const pathD = coords.map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+  const areaD = `${pathD} L ${coords[coords.length - 1].x.toFixed(1)} ${(h - padY).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(h - padY).toFixed(1)} Z`;
+
+  const dots = coords
+    .map(({ x, y, p }) => {
+      const tip = `${p.date}｜總淨值 ${hideBalance ? '••••••' : `$${p.netWorthHKD.toLocaleString('en-HK', { minimumFractionDigits: 2 })}`}`;
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="var(--accent-primary)" class="svg-interactive" data-tooltip="${escapeHtml(tip)}"><title>${escapeHtml(tip)}</title></circle>`;
+    })
+    .join('');
+
+  return `
+    <svg viewBox="0 0 ${w} ${h}" class="chart-wide-svg" role="img" aria-label="淨資產歷史走勢曲線">
+      <path d="${areaD}" fill="var(--accent-soft)" opacity="0.55" />
+      <path d="${pathD}" fill="none" stroke="var(--accent-primary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+      ${dots}
+    </svg>
+  `;
+}

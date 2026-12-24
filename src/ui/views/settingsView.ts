@@ -1,0 +1,244 @@
+import type { LedgerState, ThemeMode } from '../../types/ledger.ts';
+import type { LocalSnapshotRecord, StorageHealthReport } from '../../core/storage.ts';
+import { getBoundVaultFilename, getPlatformCapabilities, hasBoundVaultHandle } from '../../platform/bridge.ts';
+import { escapeHtml, formatMoney } from '../../core/money.ts';
+
+export function renderSettingsView(
+  state: LedgerState,
+  opts: { health: StorageHealthReport | null; snapshots: LocalSnapshotRecord[]; canInstallPwa: boolean }
+): string {
+  const health = opts.health;
+  const kb = health ? (health.bytes / 1024).toFixed(1) : '0.0';
+  const caps = getPlatformCapabilities();
+  const boundName = getBoundVaultFilename();
+
+  return `
+    <div class="stack-md">
+      <div class="row-between" style="flex-wrap:wrap">
+        <h1 style="margin:0;font-size:20px;font-weight:800">設定、安全與個人雲端同步</h1>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="open-privacy-sheet">🛡 私隱承諾與診斷</button>
+      </div>
+
+      ${
+        opts.canInstallPwa
+          ? `<div class="alert-banner info">
+              <div><strong>📲 安裝睇數到主畫面（離線 PWA）</strong><div class="muted">安裝後可全屏開啟並支援完全離線使用。</div></div>
+              <button type="button" class="btn btn-primary btn-sm" data-action="install-pwa">立即安裝</button>
+            </div>`
+          : caps.isIOS && !caps.isStandalonePwa
+          ? `<div class="alert-banner info">
+              <div><strong>🍎 iPhone / iPad 安裝提示</strong><div class="muted">點擊 Safari 底部「分享」圖示 → 選擇「加入主畫面」，即可獲得獨立 App 體驗與離線快取。</div></div>
+            </div>`
+          : ''
+      }
+
+      <div class="grid-2">
+        <!-- Appearance & General Finance Preferences -->
+        <section class="card stack-sm">
+          <h2 class="section-title">介面外觀與一般財務偏好</h2>
+          <div class="row-between">
+            <span class="muted">支援深淺色模式與系統跟隨</span>
+            <div class="seg-tabs">
+              ${(['system', 'light', 'dark'] as ThemeMode[])
+                .map(
+                  (m) =>
+                    `<button type="button" class="seg-tab ${state.generalSettings.theme === m ? 'active' : ''}" data-set-theme="${m}">${m === 'system' ? '跟隨系統' : m === 'light' ? '淺色' : '深色'}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+          <div class="form-grid-2" style="padding-top:8px;border-top:1px solid var(--border-subtle)">
+            <label class="field">
+              <span class="field-label">每月糧期起始日（預算週期）</span>
+              <select class="select" data-setting-select="monthStartDay">
+                ${Array.from({ length: 31 }, (_, i) => i + 1)
+                  .map(
+                    (d) =>
+                      `<option value="${d}" ${Number(state.generalSettings.monthStartDay || 1) === d ? 'selected' : ''}>每月 ${d} 號${d === 1 ? '（預設）' : d === 25 ? '（常見出糧日）' : ''}</option>`
+                  )
+                  .join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">日期顯示格式</span>
+              <select class="select" data-setting-select="dateFormat">
+                <option value="YYYY-MM-DD" ${state.generalSettings.dateFormat === 'YYYY-MM-DD' ? 'selected' : ''}>YYYY-MM-DD</option>
+                <option value="DD/MM/YYYY" ${state.generalSettings.dateFormat === 'DD/MM/YYYY' ? 'selected' : ''}>DD/MM/YYYY（香港常用）</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">股票持倉成本計法</span>
+            <select class="select" data-setting-select="stockCostMethod">
+              <option value="diluted" ${state.generalSettings.stockCostMethod === 'diluted' ? 'selected' : ''}>攤薄成本法（已計股息／賣出回本）</option>
+              <option value="average" ${state.generalSettings.stockCostMethod === 'average' ? 'selected' : ''}>移動加權平均成本法</option>
+            </select>
+          </label>
+          <label class="row-between" style="cursor:pointer">
+            <span style="font-size:13px;font-weight:600">代墊待報銷支出不計入個人預算</span>
+            <input type="checkbox" data-toggle-setting="hideReimbursableFromBudget" ${state.generalSettings.hideReimbursableFromBudget ? 'checked' : ''} />
+          </label>
+          <label class="row-between" style="cursor:pointer">
+            <span style="font-size:13px;font-weight:600">將銀行 CSV 匯入紀錄計入收支摘要</span>
+            <input type="checkbox" data-toggle-setting="includeCsvInSummary" ${state.generalSettings.includeCsvInSummary ? 'checked' : ''} />
+          </label>
+          <label class="row-between" style="cursor:pointer">
+            <span style="font-size:13px;font-weight:600">切出背景時自動模糊畫面保護私隱</span>
+            <input type="checkbox" data-toggle-security="blurOnBackground" ${state.security.blurOnBackground ? 'checked' : ''} />
+          </label>
+        </section>
+
+        <!-- Security Lock -->
+        <section class="card stack-sm">
+          <div class="row-between">
+            <h2 class="section-title">App 安全密碼鎖（SHA-256）</h2>
+            <span class="badge ${state.security.pinEnabled ? 'positive' : 'warning'}">${state.security.pinEnabled ? `已啟用（閒置 ${state.security.autoLockMinutes} 分鐘鎖）` : '未啟用'}</span>
+          </div>
+          <p class="muted" style="margin:0">為本機帳本加上 6 位數字密碼鎖、5 次錯誤防暴力冷卻與閒置自動上鎖（封裝 Capacitor 後無縫對接 Face ID／Touch ID）。</p>
+          <div class="row-gap">
+            <button type="button" class="btn btn-primary btn-sm" data-action="open-pin-setup">${state.security.pinEnabled ? '更改密碼／閒置時間' : '設定 6 位密碼鎖'}</button>
+            ${state.security.pinEnabled ? `<button type="button" class="btn btn-danger-soft btn-sm" data-action="disable-pin">停用密碼鎖</button>` : ''}
+            ${state.security.pinEnabled ? `<button type="button" class="btn btn-secondary btn-sm" data-action="lock-now">立即上鎖</button>` : ''}
+          </div>
+        </section>
+
+        <!-- E2E Encrypted Personal Cloud Sync Vault -->
+        <section class="card stack-sm">
+          <div class="row-between">
+            <h2 class="section-title">個人雲端端對端加密同步（iCloud / Drive）</h2>
+            <span class="badge accent">AES-GCM 256</span>
+          </div>
+          <p class="muted" style="margin:0">
+            零後端伺服器、零月費。把帳本加密成 <code>.t2s.enc</code> Vault 存至 iCloud Drive 或 Google Drive；支援 File System Access API 持久綁定同一檔案並兼容 v3.0 舊備份。
+          </p>
+          <div class="muted">
+            主儲存：IndexedDB v2（${kb} KB · ${health?.persisted ? '持久儲存已獲准' : '標準本機儲存'}） · 上次備份：${state.lastBackupAt ? state.lastBackupAt.slice(0, 10) : '未有紀錄'}
+            ${hasBoundVaultHandle() ? `<br/>已持久綁定同步檔：<strong>${escapeHtml(boundName || '')}</strong>` : ''}
+          </div>
+          <div class="row-gap" style="margin-top:4px">
+            <button type="button" class="btn btn-primary btn-sm" data-action="export-encrypted-vault">🔐 ${hasBoundVaultHandle() ? '一鍵加密同步' : '匯出加密 Vault'}</button>
+            ${hasBoundVaultHandle() ? `<button type="button" class="btn btn-secondary btn-sm" data-action="rebind-encrypted-vault">更改同步檔</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-action="export-plain-json">明文 JSON</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-import-vault">📥 匯入／還原</button>
+            <input id="vault-file-input" type="file" accept=".enc,.json" class="hidden" />
+          </div>
+        </section>
+
+        <!-- Personalization: Categories, Templates, Brokers, CSV -->
+        <section class="card stack-sm">
+          <h2 class="section-title">個人化設定、CSV 匯出與銀行帳單匯入</h2>
+          <p class="muted" style="margin:0">管理自訂分類、常用範本、券商港美股收費、銀行 CSV 模糊去重匯入，以及 Excel / Numbers 報稅專用 UTF-8 BOM CSV 匯出。</p>
+          <div class="row-gap" style="margin-top:4px">
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-categories-sheet">🏷 自訂分類</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-templates-sheet">⚡ 常用範本 (${state.quickTemplates.length})</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-brokers-sheet">📈 券商費率</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-csv-import">📄 CSV 匯入</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="export-all-csv">📊 匯出全部流水 CSV</button>
+            <input id="csv-file-input" type="file" accept=".csv,text/csv" class="hidden" />
+          </div>
+        </section>
+
+        <!-- Recurring Schedules -->
+        <section class="card stack-sm">
+          <div class="row-between">
+            <h2 class="section-title">定期交易排程（${state.recurringTransactions.length}）</h2>
+            <button type="button" class="btn btn-primary btn-sm" data-action="open-add-recurring">+ 新增定期</button>
+          </div>
+          ${
+            state.recurringTransactions.length === 0
+              ? `<div class="muted">尚未設定定期交易（支援每日／每週／每月／每年及指定重覆次數）。</div>`
+              : state.recurringTransactions
+                  .map(
+                    (r) => `
+                  <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:13px;flex-wrap:wrap">
+                    <div>
+                      <strong>${escapeHtml(r.title)}</strong>${r.paused ? ` <span class="badge warning">已暫停</span>` : ''}
+                      <div class="muted">${r.frequency} · 下次 ${r.nextDate || '已完成'}${r.endMode === 'count' ? ` · ${r.postedCount}/${r.totalCount} 次` : ''}</div>
+                    </div>
+                    <div class="row-gap">
+                      <span class="tabular-nums" style="font-weight:700">${formatMoney(r.amount, { respectPrivacy: false })}</span>
+                      <button type="button" class="btn btn-sm btn-secondary" data-edit-recurring="${escapeHtml(r.id)}">編輯</button>
+                      <button type="button" class="btn btn-sm btn-secondary" data-toggle-recurring="${escapeHtml(r.id)}">${r.paused ? '恢復' : '暫停'}</button>
+                      <button type="button" class="btn btn-sm btn-danger-soft" data-delete-recurring="${escapeHtml(r.id)}">刪除</button>
+                    </div>
+                  </div>`
+                  )
+                  .join('')
+          }
+        </section>
+
+        <!-- FX Manual Locks & Live Sync -->
+        <section class="card stack-sm">
+          <div class="row-between">
+            <h2 class="section-title">即時匯率與手動鎖定</h2>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-fx-sheet">同步／鎖定匯率</button>
+          </div>
+          <div class="row-gap">
+            ${(['USD', 'CNY', 'JPY', 'EUR', 'GBP', 'CHF'] as const)
+              .map((ccy) => {
+                const locked = Number(state.fxManualOverrides[ccy] || 0) > 0;
+                const val = locked ? state.fxManualOverrides[ccy] : state.fxRates[ccy];
+                return `<span class="badge ${locked ? 'warning' : ''}">${locked ? '🔒 ' : ''}${ccy} ${Number(val || 0).toFixed(4)}</span>`;
+              })
+              .join('')}
+          </div>
+        </section>
+      </div>
+
+      <!-- 30-day Recycle Bin & 7 Rolling Local Snapshots -->
+      <div class="grid-2">
+        <section class="card stack-sm">
+          <h2 class="section-title">🗑 30 日交易回收筒（${state.deletedTransactions.length}）</h2>
+          ${
+            state.deletedTransactions.length === 0
+              ? `<div class="muted">回收筒為空。誤刪任何交易均可在此一鍵還原。</div>`
+              : state.deletedTransactions
+                  .slice(0, 8)
+                  .map(
+                    (d) => `
+                  <div class="row-between" style="padding:7px 0;border-bottom:1px solid var(--border-subtle);font-size:13px">
+                    <div>
+                      <strong>${escapeHtml(d.title)}</strong>
+                      <div class="muted">${escapeHtml(d.date)} · ${formatMoney(d.amountHKD, { respectPrivacy: false })}</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary" data-restore-tx="${escapeHtml(d.id)}">還原</button>
+                  </div>`
+                  )
+                  .join('')
+          }
+        </section>
+
+        <section class="card stack-sm">
+          <h2 class="section-title">🕒 本機自動還原點（近 ${opts.snapshots.length} 個快照）</h2>
+          ${
+            opts.snapshots.length === 0
+              ? `<div class="muted">每次重大變動（匯入、清空前、加密備份）會自動保留本機快照。</div>`
+              : opts.snapshots
+                  .map(
+                    (s) => `
+                  <div class="row-between" style="padding:7px 0;border-bottom:1px solid var(--border-subtle);font-size:12px">
+                    <div>
+                      <strong>${escapeHtml(s.reason)}</strong>
+                      <div class="muted">${escapeHtml(s.savedAt.replace('T', ' ').slice(0, 16))} · ${s.txCount} 筆交易</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-secondary" data-restore-snapshot="${escapeHtml(s.id)}">回復此點</button>
+                  </div>`
+                  )
+                  .join('')
+          }
+        </section>
+      </div>
+
+      <section class="card row-between" style="flex-wrap:wrap">
+        <div>
+          <strong style="color:var(--danger)">危險區域：清空或重置示範數據</strong>
+          <div class="muted">所有危險操作均會先建立本機快照並使用 App 內二次確認。</div>
+        </div>
+        <div class="row-gap">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="load-demo">載入示範帳本</button>
+          <button type="button" class="btn btn-danger-soft btn-sm" data-action="clear-all-data">清空全部資料</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
