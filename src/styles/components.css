@@ -146,10 +146,26 @@
   border-radius: 12px;
   background: var(--bg-surface-muted);
   border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
   display: grid;
   place-items: center;
-  font-size: 18px;
   flex-shrink: 0;
+}
+
+.ui-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.ui-icon-xs { width: 12px; height: 12px; }
+.ui-icon-sm { width: 15px; height: 15px; }
+.ui-icon-md { width: 18px; height: 18px; }
+.ui-icon-lg { width: 20px; height: 20px; }
+
+.inline-icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .section-title {

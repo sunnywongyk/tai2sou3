@@ -4,6 +4,7 @@ import { computeNetWorthSummary } from '../../core/ledger.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
 import { computeBudgetSummary, computePeriodCashflowSummary, getPeriodRange } from '../../core/analytics.ts';
 import { escapeHtml, financeMoney, formatDateDisplay, formatMoney } from '../../core/money.ts';
+import { svgIcon } from '../icons.ts';
 
 export function filterDashboardTransactions(
   state: LedgerState,
@@ -112,7 +113,7 @@ export function renderDashboardTxFeed(
 
                 return `
                   <div class="tx-row" data-edit-tx="${escapeHtml(tx.id)}" role="button" tabindex="0" aria-label="編輯交易 ${escapeHtml(tx.title)}">
-                    <button type="button" class="tx-reconcile-btn ${tx.reconciled ? 'checked' : ''}" data-toggle-reconcile="${escapeHtml(tx.id)}" title="${tx.reconciled ? '已對帳核對' : '點擊標記為已核對'}" aria-label="切換對帳狀態 ${escapeHtml(tx.title)}">✓</button>
+                    <button type="button" class="tx-reconcile-btn ${tx.reconciled ? 'checked' : ''}" data-toggle-reconcile="${escapeHtml(tx.id)}" title="${tx.reconciled ? '已對帳核對' : '點擊標記為已核對'}" aria-label="切換對帳狀態 ${escapeHtml(tx.title)}">${svgIcon('check', 'xs')}</button>
                     <div class="tx-main">
                       <div class="tx-title">${escapeHtml(tx.title || tx.category)}</div>
                       <div class="tx-meta">
@@ -187,7 +188,7 @@ export function renderDashboardView(
     alerts.push(`
       <div class="alert-banner danger" role="alert">
         <div>
-          <strong>⚠ 未來 30 日現金流預警</strong>
+          <strong class="inline-icon-label">${svgIcon('alert', 'sm')}<span>未來 30 日現金流預警</span></strong>
           <div style="margin-top:2px">預計於 <b>${escapeHtml(first.date)}</b>（${escapeHtml(first.label)}）後流動資金降至 <b class="tabular-nums">${formatMoney(first.projectedLiquidHKD, { hideBalance: hide })}</b>，請提前調撥資金。</div>
         </div>
         <button type="button" class="btn btn-sm btn-danger-soft" data-goto-tab="analytics">查看預測</button>
@@ -198,7 +199,7 @@ export function renderDashboardView(
     alerts.push(`
       <div class="alert-banner info">
         <div>
-          <strong>📅 未來 30 日現金流平穩</strong>
+          <strong class="inline-icon-label">${svgIcon('calendar', 'sm')}<span>未來 30 日現金流平穩</span></strong>
           <div style="margin-top:2px">下一筆排程：${escapeHtml(nextEv.date)} ${escapeHtml(nextEv.label)}（${formatMoney(nextEv.deltaHKD, { showSign: true, hideBalance: hide })}）；預計月底流動資金 ${formatMoney(forecast.endingLiquidHKD, { hideBalance: hide })}。</div>
         </div>
       </div>
@@ -210,7 +211,7 @@ export function renderDashboardView(
     alerts.push(`
       <div class="alert-banner warning">
         <div>
-          <strong>🛡 資料備份提醒</strong>
+          <strong class="inline-icon-label">${svgIcon('shield', 'sm')}<span>資料備份提醒</span></strong>
           <div style="margin-top:2px">${daysTxt}，建議匯出 AES-256 加密 Vault 存至 iCloud Drive 或 Google Drive。</div>
         </div>
         <button type="button" class="btn btn-sm btn-secondary" data-goto-tab="settings">前往備份</button>
@@ -310,7 +311,7 @@ export function renderDashboardView(
           ? `
         <section class="stack-sm" aria-label="常用快速記帳範本">
           <div class="row-between">
-            <span class="muted" style="font-weight:700">⚡ 常用範本（一鍵記帳）</span>
+            <span class="muted inline-icon-label" style="font-weight:700">${svgIcon('bolt', 'xs')}<span>常用範本（一鍵記帳）</span></span>
             <button type="button" class="btn btn-sm btn-secondary" data-action="open-add-tx">自訂記帳</button>
           </div>
           <div class="template-strip">
@@ -334,7 +335,7 @@ export function renderDashboardView(
             </button>
           </div>
           <div class="row-gap">
-            ${state.transactions.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">📥 匯出 CSV</button>` : ''}
+            ${state.transactions.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">${svgIcon('download', 'xs')}<span>匯出 CSV</span></button>` : ''}
             <div class="seg-tabs" role="tablist" aria-label="對帳狀態篩選">
               ${(['all', 'unreconciled', 'reconciled'] as const)
                 .map(
@@ -348,14 +349,14 @@ export function renderDashboardView(
 
         <div class="row-gap">
           <input id="dash-search" class="input" type="search" placeholder="搜尋商戶、分類、標籤、代號或備註..." value="${escapeHtml(opts.searchQuery)}" aria-label="搜尋交易紀錄" style="flex:1;min-width:200px" />
-          ${state.txTagFilter ? `<button type="button" class="btn btn-sm btn-secondary" data-clear-tag>標籤：#${escapeHtml(state.txTagFilter)} ✕</button>` : ''}
+          ${state.txTagFilter ? `<button type="button" class="btn btn-sm btn-secondary" data-clear-tag><span>標籤：#${escapeHtml(state.txTagFilter)}</span>${svgIcon('close', 'xs')}</button>` : ''}
           ${
             state.txAccountFilter
-              ? `<button type="button" class="btn btn-sm btn-secondary" data-clear-account-filter>篩選來源：${escapeHtml(
+              ? `<button type="button" class="btn btn-sm btn-secondary" data-clear-account-filter><span>篩選來源：${escapeHtml(
                   state.txAccountFilter.startsWith('card:')
                     ? state.creditCards.find((c) => c.id === state.txAccountFilter.slice(5))?.name || '信用卡'
                     : state.accounts.find((a) => a.id === state.txAccountFilter.slice(4))?.name || '戶口'
-                )} ✕</button>`
+                )}</span>${svgIcon('close', 'xs')}</button>`
               : ''
           }
         </div>

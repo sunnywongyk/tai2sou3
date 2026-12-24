@@ -4,6 +4,7 @@ import { getCardAvailableLimitHKD, getCardInstallmentReservedHKD } from '../../c
 import { evaluateHoldingPnL, getTickerInfo, isHKStampExemptETF, mergeHoldingsByTicker } from '../../core/stocks.ts';
 import { computeReconcileSummary } from '../../core/reconcile.ts';
 import { escapeHtml, formatMoney, getCurrencyRate } from '../../core/money.ts';
+import { accountTypeIcon, svgIcon } from '../icons.ts';
 
 export function renderAssetsView(state: LedgerState): string {
   const hide = state.hideBalance;
@@ -25,7 +26,7 @@ export function renderAssetsView(state: LedgerState): string {
                   <div class="card stack-sm">
                     <div class="row-between">
                       <div class="row-gap">
-                        <span class="acc-icon-badge" aria-hidden="true">${escapeHtml(a.icon || '🏦')}</span>
+                        <span class="acc-icon-badge" aria-hidden="true">${accountTypeIcon(a.type, 'md')}</span>
                         <div>
                           <div style="font-weight:800;font-size:14.5px">${escapeHtml(a.name)}</div>
                           <div class="muted">${a.type === 'loan' ? '貸款負債' : a.type === 'broker' ? '證券戶口' : a.type === 'wallet' ? '電子錢包' : '銀行戶口'} · ${escapeHtml(ccy)}</div>
@@ -98,7 +99,7 @@ export function renderAssetsView(state: LedgerState): string {
                       </div>
                     </div>
                     <div class="card row-between" style="padding:10px 14px;flex-wrap:wrap">
-                      <span class="muted">${c.lockedStatementDate ? `🔒 結單鎖至 ${c.lockedStatementDate}` : `未對帳 ${rec.unreconciledCount} 筆`}</span>
+                      <span class="muted inline-icon-label">${c.lockedStatementDate ? `${svgIcon('lock', 'xs')}<span>結單鎖至 ${c.lockedStatementDate}</span>` : `未對帳 ${rec.unreconciledCount} 筆`}</span>
                       <div class="row-gap">
                         <button type="button" class="btn btn-sm btn-secondary" data-filter-account="card:${escapeHtml(c.id)}">流水</button>
                         <button type="button" class="btn btn-sm btn-secondary" data-open-reconcile="card:${escapeHtml(c.id)}">對帳</button>

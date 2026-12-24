@@ -2,6 +2,7 @@ import type { LedgerState, ThemeMode } from '../../types/ledger.ts';
 import type { LedgerStorage } from '../../core/storage.ts';
 import type { PopupCalculator } from '../calculator.ts';
 import { escapeHtml } from '../../core/money.ts';
+import { svgIcon } from '../icons.ts';
 
 export interface ConfirmSheetOpts {
   title: string;
@@ -59,7 +60,7 @@ export class SheetManager {
       <div class="sheet-panel">
         <div class="sheet-header">
           <h2 class="sheet-title">${escapeHtml(title)}</h2>
-          <button type="button" class="icon-btn" data-sheet-close aria-label="關閉視窗">✕</button>
+          <button type="button" class="icon-btn" data-sheet-close aria-label="關閉視窗">${svgIcon('close', 'sm')}</button>
         </div>
         <div class="sheet-body">${bodyHtml}</div>
       </div>

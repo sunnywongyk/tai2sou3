@@ -57,7 +57,7 @@ export function openAddAccountSheet(ctx: AppContext): void {
           type,
           currency: String(fd.get('currency') || 'HKD'),
           balance: financeMoney(Number(fd.get('balance') || 0)),
-          icon: type === 'loan' ? '📄' : type === 'broker' ? '📈' : type === 'wallet' ? '📱' : '🏦',
+          icon: type,
         };
         const s = ctx.getState();
         s.accounts.push(acc);
@@ -79,9 +79,8 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
     `管理戶口 · ${acc.name}`,
     `
       <form id="sheet-edit-acc" class="stack-sm">
-        <label class="field"><span class="field-label">戶口名稱</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
         <div class="form-grid-2">
-          <label class="field"><span class="field-label">圖示</span><input class="input" name="icon" value="${escapeHtml(acc.icon || '🏦')}" maxlength="4" /></label>
+          <label class="field"><span class="field-label">戶口名稱</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
           <label class="field"><span class="field-label">幣種</span><input class="input" value="${escapeHtml(acc.currency)}" readonly /></label>
         </div>
         <button type="submit" class="btn btn-primary btn-block">儲存變更</button>
@@ -93,7 +92,6 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
         acc.name = String(fd.get('name') || acc.name).trim();
-        acc.icon = String(fd.get('icon') || acc.icon || '🏦').trim();
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();

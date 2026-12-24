@@ -15,18 +15,19 @@ import { computeCardRebate } from '../../core/cards.ts';
 import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, normalizeTicker } from '../../core/stocks.ts';
 import { addRecurringDate, saveRecurringSchedule } from '../../core/recurring.ts';
 import { triggerHapticLight } from '../../platform/bridge.ts';
+import { accountTypeTag, svgIcon } from '../icons.ts';
 
 export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTemplates'][number]): void {
   const state = ctx.getState();
   const accOpts = state.accounts
     .filter((a) => a.type !== 'loan')
-    .map((a) => `<option value="acc:${escapeHtml(a.id)}">${escapeHtml(a.icon || '🏦')} ${escapeHtml(a.name)} (${a.currency})</option>`)
+    .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${escapeHtml(a.name)} (${a.currency})</option>`)
     .join('');
   const cardOpts = state.creditCards
-    .map((c) => `<option value="card:${escapeHtml(c.id)}">💳 ${escapeHtml(c.name)}</option>`)
+    .map((c) => `<option value="card:${escapeHtml(c.id)}">[信用卡] ${escapeHtml(c.name)}</option>`)
     .join('');
   const allAccOpts = state.accounts
-    .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.icon || '🏦')} ${escapeHtml(a.name)} (${a.currency}${a.type === 'loan' ? ' · 貸款' : ''})</option>`)
+    .map((a) => `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${escapeHtml(a.name)} (${a.currency}${a.type === 'loan' ? ' · 貸款' : ''})</option>`)
     .join('');
   const cashCards = state.creditCards.filter((c) => c.rewardUnit !== '飛行里數' && c.rebateBalance > 0);
   const rebateOffsetOpts =
@@ -579,7 +580,7 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
             id: createUniqueId('tx'),
             date,
             type: 'transfer',
-            title: `${toAcc.type === 'loan' ? '貸款還款' : '戶口轉帳'}：${fromAcc.name} ➔ ${toAcc.name}`,
+            title: `${toAcc.type === 'loan' ? '貸款還款' : '戶口轉帳'}：${fromAcc.name} → ${toAcc.name}`,
             category: toAcc.type === 'loan' ? '貸款還款' : '戶口轉帳',
             amountHKD,
             accountRef: `acc:${fromAcc.id}`,
@@ -753,9 +754,9 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
   const accSelectOpts = [
     ...state.accounts
       .filter((a) => a.type !== 'loan')
-      .map((a) => `<option value="acc:${escapeHtml(a.id)}" ${tx.accountRef === `acc:${a.id}` ? 'selected' : ''}>${escapeHtml(a.icon || '🏦')} ${escapeHtml(a.name)} (${a.currency})</option>`),
+      .map((a) => `<option value="acc:${escapeHtml(a.id)}" ${tx.accountRef === `acc:${a.id}` ? 'selected' : ''}>[${accountTypeTag(a.type)}] ${escapeHtml(a.name)} (${a.currency})</option>`),
     ...(tx.type === 'expense'
-      ? state.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}" ${tx.accountRef === `card:${c.id}` ? 'selected' : ''}>💳 ${escapeHtml(c.name)}</option>`)
+      ? state.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}" ${tx.accountRef === `card:${c.id}` ? 'selected' : ''}>[信用卡] ${escapeHtml(c.name)}</option>`)
       : []),
   ].join('');
 
@@ -844,7 +845,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           ${tx.reimbursable ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursed" ${tx.reimbursed ? 'checked' : ''} /> 已收回報銷</label>` : ''}
         </div>
         <button type="submit" class="btn btn-primary btn-block">儲存修改</button>
-        ${canDuplicate ? `<button type="button" class="btn btn-secondary btn-block" data-duplicate-this-tx>📋 複製為今日新交易</button>` : ''}
+        ${canDuplicate ? `<button type="button" class="btn btn-secondary btn-block" data-duplicate-this-tx>${svgIcon('copy', 'xs')}<span>複製為今日新交易</span></button>` : ''}
         <button type="button" class="btn btn-danger-soft btn-block" data-delete-this-tx>刪除此交易（移至 30 日回收筒）</button>
       </form>
     `,
@@ -924,7 +925,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
       panel.querySelector('[data-delete-this-tx]')?.addEventListener('click', () => {
         const warnMsg =
           linkedRefunds.length > 0
-            ? `⚠ 注意：此原消費已連結 ${linkedRefunds.length} 筆退款，直接刪除會令退款變成信用卡預付餘額！確定刪除嗎？`
+            ? `注意：此原消費已連結 ${linkedRefunds.length} 筆退款，直接刪除會令退款變成信用卡預付餘額！確定刪除嗎？`
             : tx._financeEngineVersion !== 1
             ? '此為舊版遷移前紀錄，刪除只移除流水顯示、不會變動現有結餘。'
             : '交易將移至 30 日回收筒，你可隨時按「撤銷」或到設定頁還原。';

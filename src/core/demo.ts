@@ -24,7 +24,7 @@ export function buildHongKongDemoState(): LedgerState {
     type: 'bank' as const,
     balance: 128000,
     currency: 'HKD',
-    icon: '🏦',
+    icon: 'bank',
     groupId: 'grp_bank',
   };
   const octopus = {
@@ -33,7 +33,7 @@ export function buildHongKongDemoState(): LedgerState {
     type: 'wallet' as const,
     balance: 680,
     currency: 'HKD',
-    icon: '🚇',
+    icon: 'wallet',
     groupId: 'grp_wallet',
   };
   const futuUsd = {
@@ -42,7 +42,7 @@ export function buildHongKongDemoState(): LedgerState {
     type: 'broker' as const,
     balance: 4200,
     currency: 'USD',
-    icon: '📈',
+    icon: 'broker',
     groupId: 'grp_broker',
     brokerId: 'futu',
   };
@@ -52,7 +52,7 @@ export function buildHongKongDemoState(): LedgerState {
     type: 'broker' as const,
     balance: 2500,
     currency: 'USD',
-    icon: '🌐',
+    icon: 'broker',
     groupId: 'grp_broker',
     brokerId: 'ibkr',
   };
@@ -62,7 +62,7 @@ export function buildHongKongDemoState(): LedgerState {
     type: 'loan' as const,
     balance: 60000,
     currency: 'HKD',
-    icon: '📄',
+    icon: 'loan',
     groupId: 'grp_loan',
     interestRateApr: 3.2,
   };

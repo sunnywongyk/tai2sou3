@@ -8,6 +8,7 @@ import { buildDeidentifiedDiagnostics } from '../../core/ledger.ts';
 import { fetchLiveFxRates } from '../../core/liveFx.ts';
 import { importStatementCsv } from '../../core/reconcile.ts';
 import { getBoundVaultFilename, hasBoundVaultHandle, saveVaultToPersonalCloud } from '../../platform/bridge.ts';
+import { svgIcon } from '../icons.ts';
 
 export function openBudgetAndSinkingSheet(ctx: AppContext): void {
   const s = ctx.getState();
@@ -121,7 +122,7 @@ export function openRecurringSheet(ctx: AppContext, editItem?: RecurringTransact
     ...s.accounts
       .filter((a) => a.type !== 'loan')
       .map((a) => `<option value="acc:${escapeHtml(a.id)}" ${editItem?.accountRef === `acc:${a.id}` ? 'selected' : ''}>${escapeHtml(a.name)}</option>`),
-    ...s.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}" ${editItem?.accountRef === `card:${c.id}` ? 'selected' : ''}>💳 ${escapeHtml(c.name)}</option>`),
+    ...s.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}" ${editItem?.accountRef === `card:${c.id}` ? 'selected' : ''}>[信用卡] ${escapeHtml(c.name)}</option>`),
   ].join('');
 
   ctx.openSheet(
@@ -278,7 +279,7 @@ export function openTemplatesManagerSheet(ctx: AppContext): void {
   const s = ctx.getState();
   const srcOpts = [
     ...s.accounts.filter((a) => a.type !== 'loan').map((a) => `<option value="acc:${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`),
-    ...s.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}">💳 ${escapeHtml(c.name)}</option>`),
+    ...s.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}">[信用卡] ${escapeHtml(c.name)}</option>`),
   ].join('');
   ctx.openSheet(
     '常用快速記帳範本管理',
@@ -406,7 +407,7 @@ export function openFxSheet(ctx: AppContext): void {
       <div class="stack-md">
         <div class="row-between">
           <span class="muted">上次同步：${s.fxUpdatedAt ? s.fxUpdatedAt.replace('T', ' ').slice(0, 16) : '內建離線匯率'}</span>
-          <button type="button" class="btn btn-secondary btn-sm" data-sync-live-fx>🌐 立即同步即時匯率</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-sync-live-fx>${svgIcon('globe', 'xs')}<span>立即同步即時匯率</span></button>
         </div>
         <form id="sheet-fx-form" class="stack-sm">
           <p class="muted" style="margin:0">填入數值即鎖定該幣種（同步即時匯率時不會覆蓋）；留空則跟隨自動匯率。</p>
@@ -506,7 +507,7 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
         </p>
         ${hasBoundVaultHandle() && !rebind ? `<div class="badge positive">已綁定雲端檔案：${escapeHtml(boundName || '')}</div>` : ''}
         <label class="field"><span class="field-label">加密密碼（至少 4 字元）</span><input class="input" name="pass" type="password" minlength="4" required /></label>
-        <button type="submit" class="btn btn-primary btn-block">🔐 ${hasBoundVaultHandle() && !rebind ? '一鍵加密覆寫同步' : '選擇位置並加密儲存 .t2s.enc'}</button>
+        <button type="submit" class="btn btn-primary btn-block">${svgIcon('keyLock', 'xs')}<span>${hasBoundVaultHandle() && !rebind ? '一鍵加密覆寫同步' : '選擇位置並加密儲存 .t2s.enc'}</span></button>
       </form>
     `,
     (panel) => {
@@ -538,7 +539,7 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
 
 export async function handleVaultFileImport(ctx: AppContext, rawText: string): Promise<void> {
   const confirmRestore = (preview: Awaited<ReturnType<typeof inspectAndImportVault>>) => {
-    const conflictNote = preview.isOlderThanLocal ? '⚠ 注意：此備份時間早於你上次本機同步時間！' : '';
+    const conflictNote = preview.isOlderThanLocal ? '注意：此備份時間早於你上次本機同步時間！' : '';
     ctx.openConfirmSheet({
       title: `確認還原${preview.isEncrypted ? '加密 Vault' : 'JSON 備份'}？`,
       message: `${conflictNote} 內容包含 ${preview.accountCount} 個戶口、${preview.cardCount} 張信用卡、${preview.txCount} 筆交易、${preview.holdingCount} 隻持倉。還原前會先為現有資料建立本機快照。`,
@@ -592,7 +593,7 @@ export function openCsvImportOptionsSheet(ctx: AppContext, csvText: string): voi
   const srcOpts = [
     `<option value="">僅匯入歷史紀錄（不變動結餘）</option>`,
     ...s.accounts.filter((a) => a.type !== 'loan').map((a) => `<option value="acc:${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`),
-    ...s.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}">💳 ${escapeHtml(c.name)}</option>`),
+    ...s.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}">[信用卡] ${escapeHtml(c.name)}</option>`),
   ].join('');
 
   ctx.openSheet(
@@ -636,7 +637,7 @@ export function openPrivacyAndLegalSheet(ctx: AppContext): void {
     `
       <div class="stack-md" style="font-size:13px;line-height:1.65">
         <div class="card" style="background:var(--bg-surface-muted);padding:14px">
-          <strong>🛡 Local-First 零追蹤私隱承諾（App Store / Play Store 聲明）</strong>
+          <strong class="inline-icon-label">${svgIcon('shield', 'sm')}<span>Local-First 零追蹤私隱承諾（App Store / Play Store 聲明）</span></strong>
           <ul style="margin:8px 0 0;padding-left:18px">
             <li><strong>本機優先儲存</strong>：你的所有戶口、信用卡、股票與交易流水只儲存在本機 IndexedDB，不會上傳至任何開發者伺服器。</li>
             <li><strong>零廣告、零行為追蹤</strong>：不包含第三方分析 SDK、廣告追蹤器或用戶帳號系統。</li>
@@ -645,7 +646,7 @@ export function openPrivacyAndLegalSheet(ctx: AppContext): void {
           </ul>
         </div>
         <div class="row-gap">
-          <button type="button" class="btn btn-secondary btn-block" data-export-diag>🩺 匯出去識別化診斷檔（不含金額與私隱）</button>
+          <button type="button" class="btn btn-secondary btn-block" data-export-diag>${svgIcon('activity', 'xs')}<span>匯出去識別化診斷檔（不含金額與私隱）</span></button>
         </div>
       </div>
     `,

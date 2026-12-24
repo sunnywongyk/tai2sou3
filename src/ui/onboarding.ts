@@ -71,7 +71,7 @@ export function applyOnboardingForm(state: LedgerState, form: HTMLFormElement): 
     type: 'bank' as const,
     balance: bankBalance,
     currency: 'HKD',
-    icon: '🏦',
+    icon: 'bank',
     groupId: 'grp_bank',
   };
   state.accounts.push(bankAcc);
@@ -85,7 +85,7 @@ export function applyOnboardingForm(state: LedgerState, form: HTMLFormElement): 
       type: 'wallet' as const,
       balance: financeMoney(octVal),
       currency: 'HKD',
-      icon: '🚇',
+      icon: 'wallet',
       groupId: 'grp_wallet',
     };
     state.accounts.push(oct);

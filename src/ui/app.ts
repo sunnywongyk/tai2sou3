@@ -20,6 +20,7 @@ import { buildHongKongDemoState } from '../core/demo.ts';
 import { createUniqueId, escapeHtml, financeMoney, getLocalDateStr } from '../core/money.ts';
 import { initBoundVaultHandle, openVaultFromPersonalCloud, triggerHapticLight } from '../platform/bridge.ts';
 import { PopupCalculator } from './calculator.ts';
+import { svgIcon } from './icons.ts';
 import { mountLockScreen } from './lockScreen.ts';
 import { applyOnboardingForm, renderOnboardingView } from './onboarding.ts';
 import { filterDashboardTransactions, renderDashboardTxFeed, renderDashboardView } from './views/dashboardView.ts';
@@ -920,23 +921,18 @@ export class Tai2Sou3App {
 
     const swUpdateBanner = this.pendingSwWorker
       ? `<div class="alert-banner info" style="margin-bottom:14px">
-          <div><strong>✨ 睇數已下載新版本</strong><div class="muted">點擊立即更新套用最新離線快取。</div></div>
+          <div><strong class="inline-icon-label">${svgIcon('sparkles', 'sm')}<span>睇數已下載新版本</span></strong><div class="muted">點擊立即更新套用最新離線快取。</div></div>
           <button type="button" class="btn btn-primary btn-sm" data-action="apply-sw-update">立即更新</button>
         </div>`
       : '';
 
-    const iconHome = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/></svg>`;
-    const iconAnalytics = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16V9m5 7V5m5 11v-4"/></svg>`;
-    const iconAssets = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path stroke-linecap="round" d="M2 10h20"/></svg>`;
-    const iconSettings = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>`;
-    const iconEye = this.state.hideBalance
-      ? `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.58 10.58a3 3 0 004.24 4.24M9.88 5.09A9.9 9.9 0 0112 5c6 0 9.5 7 9.5 7a17.2 17.2 0 01-3.17 4.28M6.61 6.61A17.3 17.3 0 002.5 12s3.5 7 9.5 7c1.6 0 3.04-.4 4.3-1.08"/></svg>`
-      : `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="3"/></svg>`;
-    const iconTheme =
-      this.state.generalSettings.theme === 'dark'
-        ? `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>`
-        : `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>`;
-    const iconLock = `<svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path stroke-linecap="round" d="M8 11V7a4 4 0 018 0v4"/></svg>`;
+    const iconHome = svgIcon('home', 'lg');
+    const iconAnalytics = svgIcon('analytics', 'lg');
+    const iconAssets = svgIcon('card', 'lg');
+    const iconSettings = svgIcon('settings', 'lg');
+    const iconEye = svgIcon(this.state.hideBalance ? 'eyeOff' : 'eye', 'sm');
+    const iconTheme = svgIcon(this.state.generalSettings.theme === 'dark' ? 'sun' : 'moon', 'sm');
+    const iconLock = svgIcon('lock', 'sm');
 
     const navItems: Array<[PrimaryTab, string, string]> = [
       ['dashboard', '總覽', iconHome],

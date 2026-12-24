@@ -2,6 +2,7 @@ import type { LedgerState, ThemeMode } from '../../types/ledger.ts';
 import type { LocalSnapshotRecord, StorageHealthReport } from '../../core/storage.ts';
 import { getBoundVaultFilename, getPlatformCapabilities, hasBoundVaultHandle } from '../../platform/bridge.ts';
 import { escapeHtml, formatMoney } from '../../core/money.ts';
+import { svgIcon } from '../icons.ts';
 
 export function renderSettingsView(
   state: LedgerState,
@@ -16,18 +17,18 @@ export function renderSettingsView(
     <div class="stack-md">
       <div class="row-between" style="flex-wrap:wrap">
         <h1 style="margin:0;font-size:20px;font-weight:800">設定、安全與個人雲端同步</h1>
-        <button type="button" class="btn btn-sm btn-secondary" data-action="open-privacy-sheet">🛡 私隱承諾與診斷</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="open-privacy-sheet">${svgIcon('shield', 'xs')}<span>私隱承諾與診斷</span></button>
       </div>
 
       ${
         opts.canInstallPwa
           ? `<div class="alert-banner info">
-              <div><strong>📲 安裝睇數到主畫面（離線 PWA）</strong><div class="muted">安裝後可全屏開啟並支援完全離線使用。</div></div>
+              <div><strong class="inline-icon-label">${svgIcon('smartphone', 'sm')}<span>安裝睇數到主畫面（離線 PWA）</span></strong><div class="muted">安裝後可全屏開啟並支援完全離線使用。</div></div>
               <button type="button" class="btn btn-primary btn-sm" data-action="install-pwa">立即安裝</button>
             </div>`
           : caps.isIOS && !caps.isStandalonePwa
           ? `<div class="alert-banner info">
-              <div><strong>🍎 iPhone / iPad 安裝提示</strong><div class="muted">點擊 Safari 底部「分享」圖示 → 選擇「加入主畫面」，即可獲得獨立 App 體驗與離線快取。</div></div>
+              <div><strong class="inline-icon-label">${svgIcon('smartphone', 'sm')}<span>iPhone / iPad 安裝提示</span></strong><div class="muted">點擊 Safari 底部「分享」圖示 → 選擇「加入主畫面」，即可獲得獨立 App 體驗與離線快取。</div></div>
             </div>`
           : ''
       }
@@ -98,7 +99,7 @@ export function renderSettingsView(
           <div class="row-gap">
             <button type="button" class="btn btn-primary btn-sm" data-action="open-pin-setup">${state.security.pinEnabled ? '更改密碼／閒置時間' : '設定 6 位密碼鎖'}</button>
             ${state.security.pinEnabled ? `<button type="button" class="btn btn-danger-soft btn-sm" data-action="disable-pin">停用密碼鎖</button>` : ''}
-            ${state.security.pinEnabled ? `<button type="button" class="btn btn-secondary btn-sm" data-action="lock-now">立即上鎖</button>` : ''}
+            ${state.security.pinEnabled ? `<button type="button" class="btn btn-secondary btn-sm" data-action="lock-now">${svgIcon('lock', 'xs')}<span>立即上鎖</span></button>` : ''}
           </div>
         </section>
 
@@ -116,10 +117,10 @@ export function renderSettingsView(
             ${hasBoundVaultHandle() ? `<br/>已持久綁定同步檔：<strong>${escapeHtml(boundName || '')}</strong>` : ''}
           </div>
           <div class="row-gap" style="margin-top:4px">
-            <button type="button" class="btn btn-primary btn-sm" data-action="export-encrypted-vault">🔐 ${hasBoundVaultHandle() ? '一鍵加密同步' : '匯出加密 Vault'}</button>
+            <button type="button" class="btn btn-primary btn-sm" data-action="export-encrypted-vault">${svgIcon('keyLock', 'xs')}<span>${hasBoundVaultHandle() ? '一鍵加密同步' : '匯出加密 Vault'}</span></button>
             ${hasBoundVaultHandle() ? `<button type="button" class="btn btn-secondary btn-sm" data-action="rebind-encrypted-vault">更改同步檔</button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-action="export-plain-json">明文 JSON</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-import-vault">📥 匯入／還原</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-import-vault">${svgIcon('upload', 'xs')}<span>匯入／還原</span></button>
             <input id="vault-file-input" type="file" accept=".enc,.json" class="hidden" />
           </div>
         </section>
@@ -129,11 +130,11 @@ export function renderSettingsView(
           <h2 class="section-title">個人化設定、CSV 匯出與銀行帳單匯入</h2>
           <p class="muted" style="margin:0">管理自訂分類、常用範本、券商港美股收費、銀行 CSV 模糊去重匯入，以及 Excel / Numbers 報稅專用 UTF-8 BOM CSV 匯出。</p>
           <div class="row-gap" style="margin-top:4px">
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-categories-sheet">🏷 自訂分類</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-templates-sheet">⚡ 常用範本 (${state.quickTemplates.length})</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-brokers-sheet">📈 券商費率</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-csv-import">📄 CSV 匯入</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="export-all-csv">📊 匯出全部流水 CSV</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-categories-sheet">${svgIcon('tag', 'xs')}<span>自訂分類</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-templates-sheet">${svgIcon('bolt', 'xs')}<span>常用範本 (${state.quickTemplates.length})</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-brokers-sheet">${svgIcon('broker', 'xs')}<span>券商費率</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-csv-import">${svgIcon('file', 'xs')}<span>CSV 匯入</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="export-all-csv">${svgIcon('table', 'xs')}<span>匯出全部流水 CSV</span></button>
             <input id="csv-file-input" type="file" accept=".csv,text/csv" class="hidden" />
           </div>
         </section>
@@ -171,14 +172,14 @@ export function renderSettingsView(
         <section class="card stack-sm">
           <div class="row-between">
             <h2 class="section-title">即時匯率與手動鎖定</h2>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-fx-sheet">同步／鎖定匯率</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-fx-sheet">${svgIcon('globe', 'xs')}<span>同步／鎖定匯率</span></button>
           </div>
           <div class="row-gap">
             ${(['USD', 'CNY', 'JPY', 'EUR', 'GBP', 'CHF'] as const)
               .map((ccy) => {
                 const locked = Number(state.fxManualOverrides[ccy] || 0) > 0;
                 const val = locked ? state.fxManualOverrides[ccy] : state.fxRates[ccy];
-                return `<span class="badge ${locked ? 'warning' : ''}">${locked ? '🔒 ' : ''}${ccy} ${Number(val || 0).toFixed(4)}</span>`;
+                return `<span class="badge ${locked ? 'warning' : ''}">${locked ? svgIcon('lock', 'xs') : ''}<span>${ccy} ${Number(val || 0).toFixed(4)}</span></span>`;
               })
               .join('')}
           </div>
@@ -188,7 +189,7 @@ export function renderSettingsView(
       <!-- 30-day Recycle Bin & 7 Rolling Local Snapshots -->
       <div class="grid-2">
         <section class="card stack-sm">
-          <h2 class="section-title">🗑 30 日交易回收筒（${state.deletedTransactions.length}）</h2>
+          <h2 class="section-title inline-icon-label">${svgIcon('trash', 'sm')}<span>30 日交易回收筒（${state.deletedTransactions.length}）</span></h2>
           ${
             state.deletedTransactions.length === 0
               ? `<div class="muted">回收筒為空。誤刪任何交易均可在此一鍵還原。</div>`
@@ -209,7 +210,7 @@ export function renderSettingsView(
         </section>
 
         <section class="card stack-sm">
-          <h2 class="section-title">🕒 本機自動還原點（近 ${opts.snapshots.length} 個快照）</h2>
+          <h2 class="section-title inline-icon-label">${svgIcon('clock', 'sm')}<span>本機自動還原點（近 ${opts.snapshots.length} 個快照）</span></h2>
           ${
             opts.snapshots.length === 0
               ? `<div class="muted">每次重大變動（匯入、清空前、加密備份）會自動保留本機快照。</div>`
