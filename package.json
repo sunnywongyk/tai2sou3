@@ -1,9 +1,9 @@
 {
   "name": "tai2sou3-pwa",
   "private": true,
-  "version": "4.3.0",
+  "version": "4.4.0",
   "type": "module",
-  "description": "睇數（Tai2Sou3）v4.3 Gold Master — 香港全能離線理財記帳 PWA（Capacitor iOS / Android 上架就緒）",
+  "description": "睇數（Tai2Sou3）v4.4 — 香港全能離線理財記帳 PWA（Capacitor iOS / Android 上架就緒）",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

@@ -32,6 +32,7 @@ const FOCUSABLE_SELECTOR =
 export class SheetManager {
   private activeSheet: HTMLElement | null = null;
   private previousFocused: HTMLElement | null = null;
+  private previousBodyOverflow = '';
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
   private onBeforeClose: () => void;
 
@@ -46,6 +47,8 @@ export class SheetManager {
   open(title: string, bodyHtml: string, onMount?: (panel: HTMLElement) => void): void {
     this.close();
     this.previousFocused = document.activeElement as HTMLElement | null;
+    this.previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
 
     const backdrop = document.createElement('div');
     backdrop.className = 'sheet-backdrop';
@@ -138,6 +141,9 @@ export class SheetManager {
     if (this.keyHandler) {
       window.removeEventListener('keydown', this.keyHandler);
       this.keyHandler = null;
+    }
+    if (this.activeSheet) {
+      document.body.style.overflow = this.previousBodyOverflow;
     }
     this.activeSheet?.remove();
     this.activeSheet = null;

@@ -4,7 +4,7 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 export type PrimaryTab = 'dashboard' | 'analytics' | 'assets' | 'settings';
 export type AssetsSubTab = 'accounts' | 'cards' | 'stocks';
 export type AnalyticsSubTab = 'budget' | 'breakdown' | 'trend' | 'tags';
-export type SummaryPeriod = 'month' | 'quarter' | 'year' | 'all';
+export type SummaryPeriod = 'month' | 'lastMonth' | 'quarter' | 'year' | 'all';
 export type RecurringFrequency = '每日' | '每週' | '每月' | '每年';
 export type RecurringEndMode = 'indefinite' | 'count' | 'date';
 

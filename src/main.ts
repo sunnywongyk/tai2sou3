@@ -17,7 +17,7 @@ function installGlobalCrashGuard(): void {
         <strong style="font-size:15px">⚠ 睇數偵測到未預期錯誤（你的本機資料完全安全）</strong>
         <p style="font-size:12px;color:#cbd5e1;margin:8px 0 14px;word-break:break-word">${String(errMsg || 'Unknown error').slice(0, 180)}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button id="crash-export-btn" type="button" style="flex:1;padding:10px;border:none;border-radius:10px;background:#0f766e;color:#fff;font-weight:700;cursor:pointer">立即匯出緊急備份</button>
+          <button id="crash-export-btn" type="button" style="flex:1;padding:10px;border:none;border-radius:10px;background:#10b981;color:#020617;font-weight:800;cursor:pointer">立即匯出緊急備份</button>
           <button id="crash-reload-btn" type="button" style="padding:10px 14px;border:none;border-radius:10px;background:#334155;color:#fff;font-weight:700;cursor:pointer">重新載入</button>
         </div>
       </div>

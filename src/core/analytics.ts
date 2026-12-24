@@ -2,8 +2,8 @@ import type { LedgerState, SummaryPeriod, Transaction } from '../types/ledger.ts
 import { escapeHtml, financeMoney, getLocalDateStr } from './money.ts';
 
 export const ANALYTICS_PALETTE = [
-  '#0f766e', '#2563eb', '#d97706', '#e11d48', '#0284c7',
-  '#059669', '#ea580c', '#4f46e5', '#db2777', '#64748b',
+  '#10b981', '#4f46e5', '#f59e0b', '#e11d48', '#0284c7',
+  '#059669', '#ea580c', '#8b5cf6', '#db2777', '#64748b',
 ];
 
 export function isTxCountedInSummary(state: LedgerState, tx: Transaction): boolean {
@@ -15,6 +15,21 @@ export function isTxCountedInSummary(state: LedgerState, tx: Transaction): boole
     return false;
   }
   return true;
+}
+
+export function getPeriodLabel(period: SummaryPeriod): string {
+  switch (period) {
+    case 'lastMonth':
+      return '上月';
+    case 'quarter':
+      return '近季';
+    case 'year':
+      return '本年';
+    case 'all':
+      return '全部';
+    default:
+      return '本月';
+  }
 }
 
 export function getPeriodRange(state: LedgerState, period: SummaryPeriod, refDate = new Date()): { start: string; end: string } {
@@ -32,6 +47,12 @@ export function getPeriodRange(state: LedgerState, period: SummaryPeriod, refDat
     const e = new Date(refDate.getFullYear(), 11, 31);
     return { start: getLocalDateStr(s), end: getLocalDateStr(e) };
   }
+  if (period === 'lastMonth') {
+    const s = makeDate(curYear, curMonth - 1, startDay);
+    const n = makeDate(curYear, curMonth, startDay);
+    const e = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
+    return { start: getLocalDateStr(s), end: getLocalDateStr(e) };
+  }
   if (period === 'quarter') {
     const s = makeDate(curYear, curMonth - 2, startDay);
     const n = makeDate(curYear, curMonth + 1, startDay);
@@ -42,6 +63,44 @@ export function getPeriodRange(state: LedgerState, period: SummaryPeriod, refDat
   const n = makeDate(curYear, curMonth + 1, startDay);
   const e = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
   return { start: getLocalDateStr(s), end: getLocalDateStr(e) };
+}
+
+/**
+ * Computes period income/expense/net consistently with budget & trend rules:
+ * credit-card refunds (income on card:*) offset expenses rather than inflating income.
+ */
+export function computePeriodCashflowSummary(
+  state: LedgerState,
+  period: SummaryPeriod = state.summaryPeriod,
+  refDate = new Date()
+): { range: { start: string; end: string }; periodLabel: string; income: number; expense: number; net: number } {
+  const range = getPeriodRange(state, period, refDate);
+  let income = 0;
+  let expense = 0;
+  let cardRefunds = 0;
+  for (const tx of state.transactions) {
+    if (!isTxCountedInSummary(state, tx)) continue;
+    const d = String(tx.date || '').slice(0, 10);
+    if (range.start && d < range.start) continue;
+    if (range.end && d > range.end) continue;
+    const amt = Number(tx.amountHKD || 0);
+    if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
+      cardRefunds += amt;
+    } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
+      income += amt;
+    } else if (tx.type === 'expense') {
+      expense += amt;
+    }
+  }
+  const netExp = Math.max(0, financeMoney(expense - cardRefunds));
+  const netInc = financeMoney(income);
+  return {
+    range,
+    periodLabel: getPeriodLabel(period),
+    income: netInc,
+    expense: netExp,
+    net: financeMoney(netInc - netExp),
+  };
 }
 
 export interface BudgetItemSummary {

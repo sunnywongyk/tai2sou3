@@ -8,6 +8,7 @@ export class PopupCalculator {
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
   open(input: HTMLInputElement, onApply?: (val: number) => void): void {
+    if (this.root && this.targetInput === input) return;
     this.targetInput = input;
     this.onApply = onApply || null;
     this.expr = String(input.value || '').trim();
@@ -30,6 +31,10 @@ export class PopupCalculator {
     this.targetInput = null;
   }
 
+  getExpression(): string {
+    return this.expr;
+  }
+
   press(key: string): void {
     if (key === 'C') {
       this.expr = '';
@@ -44,9 +49,19 @@ export class PopupCalculator {
     } else {
       const display = key === '*' ? '×' : key === '/' ? '÷' : key;
       const isOp = ['+', '-', '×', '÷'].includes(display);
+      const currentSegment = this.expr.split(/[+\-×÷]/).pop() || '';
       if (isOp && !this.expr) return;
       if (isOp && ['+', '-', '×', '÷'].includes(this.expr.slice(-1))) {
         this.expr = this.expr.slice(0, -1) + display;
+      } else if (display === '.') {
+        if (currentSegment.includes('.')) return;
+        this.expr += currentSegment === '' ? '0.' : '.';
+      } else if (display === '00') {
+        if (currentSegment === '' || currentSegment === '0') {
+          if (currentSegment === '') this.expr += '0';
+          return;
+        }
+        this.expr += '00';
       } else {
         this.expr += display;
       }

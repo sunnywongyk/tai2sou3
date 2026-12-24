@@ -247,6 +247,7 @@ export function getBrokerFeeQuote(
 export interface HoldingValuation {
   marketValueHKD: number;
   costBasisHKD: number;
+  unitCostOrig: number;
   totalPnLHKD: number;
   pricePnLHKD: number;
   fxPnLHKD: number;
@@ -256,24 +257,27 @@ export interface HoldingValuation {
 
 /**
  * Decompose unrealized stock P&L into Price P&L (at historical cost FX) and FX P&L (currency movement on market value).
+ * Supports both accounting weighted average ('average') and diluted breakeven ('diluted') cost basis methods.
  * Identity: pricePnLHKD + fxPnLHKD === totalPnLHKD (within 1 cent rounding).
  */
 export function evaluateHoldingPnL(
   h: Holding,
   fxRates: Record<string, number>,
-  manualOverrides?: Record<string, number>
+  manualOverrides?: Record<string, number>,
+  costMethod: 'average' | 'diluted' = 'average'
 ): HoldingValuation {
   const ccy = String(h.currency || getTickerInfo(h.ticker).currency || 'HKD').toUpperCase();
   const currentFx = getCurrencyRate(ccy, fxRates, manualOverrides);
   const shares = Number(h.shares || 0);
   const currentPrice = Number(h.currentPrice || 0);
   const weightedCost = Number(h.weightedAvgCost ?? h.avgCost ?? 0);
-  const costBasisHKD = h.costBasisHKD != null && Number.isFinite(h.costBasisHKD) ? h.costBasisHKD : null;
+  const accountingCostHKD = h.costBasisHKD != null && Number.isFinite(h.costBasisHKD) ? h.costBasisHKD : null;
 
-  if (!(currentFx > 0) || costBasisHKD == null || h.legacyCostNeedsReview) {
+  if (!(currentFx > 0) || accountingCostHKD == null || h.legacyCostNeedsReview) {
     return {
       marketValueHKD: 0,
       costBasisHKD: 0,
+      unitCostOrig: weightedCost,
       totalPnLHKD: 0,
       pricePnLHKD: 0,
       fxPnLHKD: 0,
@@ -283,19 +287,38 @@ export function evaluateHoldingPnL(
   }
 
   const marketValueOrig = shares * currentPrice;
-  const costBasisOrig = shares * weightedCost;
+  const accountingCostOrig = shares * weightedCost;
+  const costFx =
+    h.costBasisFxRate > 0 ? h.costBasisFxRate : accountingCostOrig > 0 ? accountingCostHKD / accountingCostOrig : currentFx;
+
+  const useDiluted = costMethod === 'diluted';
+  const costBasisOrig = useDiluted ? Number(h.dilutedCostBasisOrig ?? accountingCostOrig) : accountingCostOrig;
+  const costBasisHKD = useDiluted
+    ? h.dilutedCostBasisHKD != null && Number.isFinite(h.dilutedCostBasisHKD)
+      ? h.dilutedCostBasisHKD
+      : financeMoney(costBasisOrig * costFx)
+    : accountingCostHKD;
+  const unitCostOrig = useDiluted
+    ? Number((h.dilutedBreakevenPrice ?? (shares > 0 ? costBasisOrig / shares : 0)).toFixed(6))
+    : weightedCost;
+
   const marketValueHKD = financeMoney(marketValueOrig * currentFx);
   const totalPnLHKD = financeMoney(marketValueHKD - costBasisHKD);
-  const costFx = h.costBasisFxRate > 0 ? h.costBasisFxRate : costBasisOrig > 0 ? costBasisHKD / costBasisOrig : currentFx;
 
   // Price P&L measured at historical cost FX; FX P&L is exact remainder so they always reconcile cleanly
   const pricePnLHKD = financeMoney((marketValueOrig - costBasisOrig) * costFx);
   const fxPnLHKD = ccy === 'HKD' ? 0 : financeMoney(totalPnLHKD - pricePnLHKD);
-  const pnlPct = costBasisHKD > 0 ? Number(((totalPnLHKD / costBasisHKD) * 100).toFixed(2)) : 0;
+  const pnlPct =
+    costBasisHKD > 0
+      ? Number(((totalPnLHKD / costBasisHKD) * 100).toFixed(2))
+      : accountingCostHKD > 0
+      ? Number(((totalPnLHKD / accountingCostHKD) * 100).toFixed(2))
+      : 0;
 
   return {
     marketValueHKD,
     costBasisHKD,
+    unitCostOrig,
     totalPnLHKD,
     pricePnLHKD: ccy === 'HKD' ? totalPnLHKD : pricePnLHKD,
     fxPnLHKD,
@@ -340,6 +363,11 @@ export function mergeHoldingsByTicker(holdings: Holding[]): MergedHolding[] {
       const d2 = Number(h.dilutedCostBasisOrig ?? s2 * w2);
       existing.dilutedCostBasisOrig = Number((d1 + d2).toFixed(6));
       existing.dilutedBreakevenPrice = tot > 0 ? Number((existing.dilutedCostBasisOrig / tot).toFixed(6)) : 0;
+      if (existing.dilutedCostBasisHKD != null && h.dilutedCostBasisHKD != null) {
+        existing.dilutedCostBasisHKD = financeMoney(existing.dilutedCostBasisHKD + h.dilutedCostBasisHKD);
+      } else {
+        existing.dilutedCostBasisHKD = null;
+      }
       existing.dividendTotalHKD = financeMoney((existing.dividendTotalHKD || 0) + (h.dividendTotalHKD || 0));
       existing.legacyCostNeedsReview = !!(existing.legacyCostNeedsReview || h.legacyCostNeedsReview);
       if (h.accountId && !existing._accIds.includes(h.accountId)) existing._accIds.push(h.accountId);

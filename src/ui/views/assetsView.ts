@@ -25,9 +25,9 @@ export function renderAssetsView(state: LedgerState): string {
                   <div class="card stack-sm">
                     <div class="row-between">
                       <div class="row-gap">
-                        <span style="font-size:20px">${escapeHtml(a.icon || '🏦')}</span>
+                        <span class="acc-icon-badge" aria-hidden="true">${escapeHtml(a.icon || '🏦')}</span>
                         <div>
-                          <div style="font-weight:800;font-size:15px">${escapeHtml(a.name)}</div>
+                          <div style="font-weight:800;font-size:14.5px">${escapeHtml(a.name)}</div>
                           <div class="muted">${a.type === 'loan' ? '貸款負債' : a.type === 'broker' ? '證券戶口' : a.type === 'wallet' ? '電子錢包' : '銀行戶口'} · ${escapeHtml(ccy)}</div>
                         </div>
                       </div>
@@ -158,6 +158,9 @@ export function renderAssetsView(state: LedgerState): string {
         ? mergeHoldingsByTicker(state.holdings)
         : state.holdings.map((h) => ({ ...h, _accIds: h.accountId ? [h.accountId] : [], _lotCount: 1 }));
 
+    const costMethod = state.generalSettings.stockCostMethod === 'average' ? 'average' : 'diluted';
+    const costLabel = costMethod === 'diluted' ? '攤薄回本價' : '會計均價';
+
     const cardsHtml =
       list.length === 0
         ? `<div class="card empty-inline">尚未有任何證券持倉；點擊「+」選擇「股票」新增買入或股息。</div>`
@@ -165,7 +168,7 @@ export function renderAssetsView(state: LedgerState): string {
             ${list
               .map((h) => {
                 const info = getTickerInfo(h.ticker);
-                const ev = evaluateHoldingPnL(h, state.fxRates, state.fxManualOverrides);
+                const ev = evaluateHoldingPnL(h, state.fxRates, state.fxManualOverrides, costMethod);
                 const isMultiMerged = viewMode === 'merged' && h._lotCount > 1;
                 const etfBadge =
                   info.market === 'HK' && isHKStampExemptETF(h.ticker, h.name)
@@ -206,7 +209,7 @@ export function renderAssetsView(state: LedgerState): string {
                     }
                     <div class="row-between muted tabular-nums" style="font-size:12px">
                       <span>現價 ${hide ? '••••' : `${h.currency} ${h.currentPrice.toFixed(2)}`}</span>
-                      <span>會計均價 ${hide ? '••••' : `${h.currency} ${h.weightedAvgCost.toFixed(2)}`}</span>
+                      <span>${costLabel} ${hide ? '••••' : `${h.currency} ${ev.unitCostOrig.toFixed(2)}`}</span>
                     </div>
                     <div class="row-between" style="padding-top:8px;border-top:1px solid var(--border-subtle);flex-wrap:wrap">
                       ${
@@ -228,7 +231,7 @@ export function renderAssetsView(state: LedgerState): string {
 
     content = `
       <div class="row-between" style="flex-wrap:wrap">
-        <h2 class="section-title">多券商證券持倉（股價／匯兌損益拆解）</h2>
+        <h2 class="section-title">多券商證券持倉（${costMethod === 'diluted' ? '攤薄成本法' : '移動平均法'}）</h2>
         <div class="seg-tabs">
           <button type="button" class="seg-tab ${viewMode === 'merged' ? 'active' : ''}" data-stock-view="merged">合併檢視</button>
           <button type="button" class="seg-tab ${viewMode === 'byAccount' ? 'active' : ''}" data-stock-view="byAccount">按券商分倉</button>

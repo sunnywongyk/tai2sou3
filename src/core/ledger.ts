@@ -51,7 +51,7 @@ export function createEmptyState(): LedgerState {
   const nowIso = new Date().toISOString();
   return {
     schemaVersion: 6,
-    appVersion: '4.3.0 PWA',
+    appVersion: '4.4.0 PWA',
     activeTab: 'dashboard',
     assetsSubTab: 'accounts',
     analyticsSubTab: 'budget',
@@ -275,7 +275,7 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
     ...base,
     ...payload,
     schemaVersion: 6,
-    appVersion: '4.3.0 PWA',
+    appVersion: '4.4.0 PWA',
     activeTab: ['dashboard', 'analytics', 'assets', 'settings'].includes(payload?.activeTab)
       ? payload.activeTab
       : 'dashboard',
@@ -597,7 +597,9 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         h.costBasisHKD = newCostHKD;
         h.costBasisFxRate = newCostOrig > 0 ? Number((newCostHKD / newCostOrig).toFixed(6)) : fx;
         const oldDiluted = Number(h.dilutedCostBasisOrig ?? oldCostOrig);
+        const oldDilutedHKD = h.dilutedCostBasisHKD != null ? h.dilutedCostBasisHKD : oldCostHKD;
         h.dilutedCostBasisOrig = Number((oldDiluted + totalOrig).toFixed(6));
+        h.dilutedCostBasisHKD = financeMoney(oldDilutedHKD + totalHKD);
         h.dilutedBreakevenPrice = Number((h.dilutedCostBasisOrig / newShares).toFixed(6));
         h.currentPrice = price;
         if (tx.stockName) h.name = tx.stockName;
@@ -633,9 +635,11 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         state.holdings = state.holdings.filter((x) => x !== h);
       } else {
         const oldDiluted = Number(h.dilutedCostBasisOrig ?? h.shares * h.weightedAvgCost);
+        const oldDilutedHKD = h.dilutedCostBasisHKD != null ? h.dilutedCostBasisHKD : oldCostHKD;
         h.shares = remShares;
         h.costBasisHKD = financeMoney(oldCostHKD - soldCostHKD);
         h.dilutedCostBasisOrig = Number((oldDiluted - netProceedsOrig).toFixed(6));
+        h.dilutedCostBasisHKD = financeMoney(oldDilutedHKD - netProceedsHKD);
         h.dilutedBreakevenPrice = Number((h.dilutedCostBasisOrig / remShares).toFixed(6));
         h.currentPrice = price;
       }
@@ -662,8 +666,15 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
     const h = findHoldingSlot(state.holdings, ticker, accId);
     if (h && h.shares > 0) {
       const oldDiluted = Number(h.dilutedCostBasisOrig ?? h.shares * h.weightedAvgCost);
+      const oldDilutedHKD =
+        h.dilutedCostBasisHKD != null
+          ? h.dilutedCostBasisHKD
+          : h.costBasisHKD != null
+          ? h.costBasisHKD
+          : financeMoney(oldDiluted * (h.costBasisFxRate || fx));
       const netDivOrig = netOrig > 0 ? netOrig : netHKD / fx;
       h.dilutedCostBasisOrig = Number((oldDiluted - netDivOrig).toFixed(6));
+      h.dilutedCostBasisHKD = financeMoney(oldDilutedHKD - netHKD);
       h.dilutedBreakevenPrice = Number((h.dilutedCostBasisOrig / h.shares).toFixed(6));
       h.dividendTotalHKD = financeMoney((h.dividendTotalHKD || 0) + netHKD);
     }
@@ -1221,8 +1232,9 @@ export function computeNetWorthSummary(state: LedgerState): NetWorthSummary {
   let stockHKD = 0;
   let stockPricePnLHKD = 0;
   let stockFxPnLHKD = 0;
+  const costMethod = state.generalSettings.stockCostMethod === 'average' ? 'average' : 'diluted';
   for (const h of state.holdings) {
-    const ev = evaluateHoldingPnL(h, state.fxRates, state.fxManualOverrides);
+    const ev = evaluateHoldingPnL(h, state.fxRates, state.fxManualOverrides, costMethod);
     if (!ev.valuationMissing) {
       stockHKD += ev.marketValueHKD;
       stockPricePnLHKD += ev.pricePnLHKD;

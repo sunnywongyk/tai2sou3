@@ -50,6 +50,11 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
         </div>
         <input type="hidden" name="mode" value="${preset?.flowType || 'expense'}" />
 
+        <label class="field">
+          <span class="field-label">交易日期（所有記帳模式共用，可補記過去紀錄）</span>
+          <input class="input" name="date" type="date" value="${getLocalDateStr()}" required />
+        </label>
+
         <div data-pane="standard" class="stack-sm">
           <div class="form-grid-2">
             <label class="field">
@@ -89,16 +94,10 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
               <input class="input tabular-nums" name="rebateOffsetAmt" type="number" step="0.01" min="0" value="0" />
             </label>
           </div>
-          <div class="form-grid-2">
-            <label class="field">
-              <span class="field-label">商戶／描述</span>
-              <input class="input" name="title" placeholder="例如：Starbucks、港鐵" value="${escapeHtml(preset?.title || '')}" />
-            </label>
-            <label class="field">
-              <span class="field-label">日期</span>
-              <input class="input" name="date" type="date" value="${getLocalDateStr()}" required />
-            </label>
-          </div>
+          <label class="field">
+            <span class="field-label">商戶／描述</span>
+            <input class="input" name="title" placeholder="例如：Starbucks、港鐵、百佳" value="${escapeHtml(preset?.title || '')}" />
+          </label>
           <div class="form-grid-2">
             <label class="field">
               <span class="field-label">標籤（逗號分隔）</span>
@@ -115,7 +114,10 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
               <input type="checkbox" name="reimbursable" /> <span>代墊待報銷</span>
             </label>
             <label class="row-gap" style="font-size:13px;cursor:pointer">
-              <input type="checkbox" name="makeRecurring" /> <span>同時設為定期交易</span>
+              <input type="checkbox" name="makeRecurring" /> <span>設為定期交易</span>
+            </label>
+            <label class="row-gap" style="font-size:13px;cursor:pointer">
+              <input type="checkbox" name="saveAsTemplate" /> <span>存為常用範本</span>
             </label>
           </div>
           <div data-inline-rec-wrap class="form-grid-2 hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
@@ -537,6 +539,26 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
               enabled: totalCount !== 1,
             });
             if (recSave.item) recSave.item.postedCount = 1;
+          }
+
+          if (fd.get('saveAsTemplate') === 'on') {
+            const exists = s.quickTemplates.some(
+              (tpl) => tpl.title === title && tpl.amountOriginal === rawVal && tpl.accountRef === accRef
+            );
+            if (!exists) {
+              s.quickTemplates.push({
+                id: createUniqueId('tpl'),
+                name: title.slice(0, 14),
+                flowType: mode,
+                title,
+                category: tx.category,
+                subcategory: tx.subcategory || '',
+                amountOriginal: rawVal,
+                originalCurrency: ccy,
+                accountRef: accRef,
+                tags,
+              });
+            }
           }
         } else if (mode === 'transfer') {
           const fromId = String(fd.get('fromAcc') || '');

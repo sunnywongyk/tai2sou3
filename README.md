@@ -1,4 +1,4 @@
-# 睇數 Tai2Sou3 v4.3.0 — 香港全能離線理財記帳 PWA
+# 睇數 Tai2Sou3 v4.4.0 — 香港全能離線理財記帳 PWA
 
 **睇數（Tai2Sou3）** 是一款為香港人設計的 **Local-First（本機優先）** 全能理財記帳 PWA，原生支援離線操作、個人雲端端對端加密同步，並已完成 Capacitor iOS / Android 上架架構。
 

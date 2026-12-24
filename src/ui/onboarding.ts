@@ -7,7 +7,7 @@ export function renderOnboardingView(state: LedgerState): string {
   return `
     <div class="stack-lg" style="max-width:640px;margin:12px auto">
       <div class="hero-card">
-        <div class="hero-label">歡迎使用睇數 Tai2Sou3 v4.3 · Local-First PWA</div>
+        <div class="hero-label">歡迎使用睇數 Tai2Sou3 v4.4 · Local-First PWA</div>
         <h1 style="margin:6px 0 8px;font-size:24px;font-weight:800">60 秒建立你的香港個人帳本</h1>
         <p style="margin:0;font-size:13px;color:var(--text-on-hero-muted)">所有資料只儲存於本機 IndexedDB，支援離線操作、個人雲端端對端加密備份及零追蹤私隱保護。</p>
       </div>

@@ -22,7 +22,7 @@ import { initBoundVaultHandle, openVaultFromPersonalCloud, triggerHapticLight } 
 import { PopupCalculator } from './calculator.ts';
 import { mountLockScreen } from './lockScreen.ts';
 import { applyOnboardingForm, renderOnboardingView } from './onboarding.ts';
-import { filterDashboardTransactions, renderDashboardView } from './views/dashboardView.ts';
+import { filterDashboardTransactions, renderDashboardTxFeed, renderDashboardView } from './views/dashboardView.ts';
 import { renderAnalyticsView } from './views/analyticsView.ts';
 import { renderAssetsView } from './views/assetsView.ts';
 import { renderSettingsView } from './views/settingsView.ts';
@@ -66,6 +66,8 @@ export class Tai2Sou3App {
   private sheets: SheetManager;
   private searchQuery = '';
   private pageSize = 60;
+  private txPeriodSync = false;
+  private isComposingSearch = false;
   private forecastDays: 30 | 90 = 30;
   private health: StorageHealthReport | null = null;
   private snapshots: LocalSnapshotRecord[] = [];
@@ -116,7 +118,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '4.3.0 PWA';
+        this.state.appVersion = '4.4.0 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -137,7 +139,7 @@ export class Tai2Sou3App {
         try {
           const activeTab = this.state.activeTab;
           this.state = hydrateAndMigrateState(fresh.raw);
-          this.state.appVersion = '4.3.0 PWA';
+          this.state.appVersion = '4.4.0 PWA';
           this.state.activeTab = activeTab;
           rebuildFinanceState(this.state);
           this.applyTheme(this.state.generalSettings.theme);
@@ -266,6 +268,17 @@ export class Tai2Sou3App {
         roleBtn.click();
       }
     });
+    this.root.addEventListener('compositionstart', (e) => {
+      if ((e.target as HTMLElement)?.id === 'dash-search') this.isComposingSearch = true;
+    });
+    this.root.addEventListener('compositionend', (e) => {
+      const target = e.target as HTMLInputElement;
+      if (target?.id === 'dash-search') {
+        this.isComposingSearch = false;
+        this.searchQuery = target.value;
+        this.updateDashboardTxFeedOnly();
+      }
+    });
     this.root.addEventListener('input', (e) => this.handleRootInput(e));
     this.root.addEventListener('change', (e) => void this.handleRootChange(e));
     this.root.addEventListener('submit', (e) => void this.handleRootSubmit(e));
@@ -279,17 +292,28 @@ export class Tai2Sou3App {
     if (bar) bar.textContent = el.dataset.tooltip || '';
   }
 
+  private updateDashboardTxFeedOnly(): void {
+    const container = this.root.querySelector<HTMLElement>('[data-tx-feed-container]');
+    if (!container) {
+      this.render();
+      return;
+    }
+    const feed = renderDashboardTxFeed(this.state, {
+      searchQuery: this.searchQuery,
+      pageSize: this.pageSize,
+      periodSync: this.txPeriodSync,
+    });
+    container.innerHTML = feed.html;
+    const countEl = this.root.querySelector<HTMLElement>('[data-tx-count]');
+    if (countEl) countEl.textContent = String(feed.count);
+  }
+
   private handleRootInput(e: Event): void {
     const target = e.target as HTMLInputElement;
     if (target.id === 'dash-search') {
-      const caret = target.selectionStart ?? target.value.length;
+      if (this.isComposingSearch || (e as InputEvent).isComposing) return;
       this.searchQuery = target.value;
-      this.render();
-      const restored = document.getElementById('dash-search') as HTMLInputElement | null;
-      if (restored) {
-        restored.focus();
-        restored.setSelectionRange(caret, caret);
-      }
+      this.updateDashboardTxFeedOnly();
     }
   }
 
@@ -346,7 +370,7 @@ export class Tai2Sou3App {
       applyOnboardingForm(this.state, form);
       await this.persist('完成初次開帳設定');
       this.render();
-      this.showToast('帳本已準備就緒，歡迎使用睇數 v4.3！');
+      this.showToast('帳本已準備就緒，歡迎使用睇數 v4.4！');
     }
   }
 
@@ -659,9 +683,23 @@ export class Tai2Sou3App {
     if (!action) return;
 
     switch (action) {
-      case 'apply-sw-update':
+      case 'apply-sw-update': {
+        let reloaded = false;
+        const doReload = () => {
+          if (reloaded) return;
+          reloaded = true;
+          window.location.reload();
+        };
+        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+          navigator.serviceWorker.addEventListener('controllerchange', doReload, { once: true });
+        }
         this.pendingSwWorker?.postMessage({ type: 'SKIP_WAITING' });
-        window.location.reload();
+        window.setTimeout(doReload, 1500);
+        break;
+      }
+      case 'toggle-tx-period-sync':
+        this.txPeriodSync = !this.txPeriodSync;
+        this.render();
         break;
       case 'install-pwa':
         if (this.deferredInstallPrompt) {
@@ -684,7 +722,7 @@ export class Tai2Sou3App {
         this.render();
         break;
       case 'export-filtered-csv': {
-        const rows = filterDashboardTransactions(this.state, this.searchQuery);
+        const rows = filterDashboardTransactions(this.state, this.searchQuery, this.txPeriodSync);
         if (rows.length === 0) {
           this.showToast('目前篩選條件沒有可匯出的交易紀錄', { isError: true });
           break;
@@ -706,7 +744,7 @@ export class Tai2Sou3App {
       }
       case 'load-demo':
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '4.3.0 PWA';
+        this.state.appVersion = '4.4.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本');
@@ -864,7 +902,12 @@ export class Tai2Sou3App {
     const mainHtml = showOnboarding
       ? renderOnboardingView(this.state)
       : tab === 'dashboard'
-      ? renderDashboardView(this.state, { searchQuery: this.searchQuery, pageSize: this.pageSize, health: this.health })
+      ? renderDashboardView(this.state, {
+          searchQuery: this.searchQuery,
+          pageSize: this.pageSize,
+          periodSync: this.txPeriodSync,
+          health: this.health,
+        })
       : tab === 'analytics'
       ? renderAnalyticsView(this.state, this.forecastDays)
       : tab === 'assets'
@@ -909,7 +952,7 @@ export class Tai2Sou3App {
             <div class="brand-mark">睇數</div>
             <div>
               <div class="brand-title">睇數</div>
-              <div class="brand-sub">香港個人理財引擎 · v4.3</div>
+              <div class="brand-sub">香港個人理財引擎 · v4.4</div>
             </div>
           </div>
 

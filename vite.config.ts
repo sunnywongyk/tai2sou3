@@ -35,7 +35,7 @@ function tai2sou3SwPrecachePlugin(): Plugin {
         .update(precache.join('|'))
         .digest('hex')
         .slice(0, 10);
-      const version = `tai2sou3-pwa-v4.3-${hash}`;
+      const version = `tai2sou3-pwa-v4.4-${hash}`;
 
       const raw = fs.readFileSync(swPath, 'utf8');
       const updated = raw

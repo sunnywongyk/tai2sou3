@@ -1,13 +1,23 @@
-import type { LedgerState, Transaction } from '../../types/ledger.ts';
+import type { LedgerState, SummaryPeriod, Transaction } from '../../types/ledger.ts';
 import type { StorageHealthReport } from '../../core/storage.ts';
 import { computeNetWorthSummary } from '../../core/ledger.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
-import { computeBudgetSummary, computeMonthlyCashflowTrend } from '../../core/analytics.ts';
+import { computeBudgetSummary, computePeriodCashflowSummary, getPeriodRange } from '../../core/analytics.ts';
 import { escapeHtml, financeMoney, formatDateDisplay, formatMoney } from '../../core/money.ts';
 
-export function filterDashboardTransactions(state: LedgerState, searchQuery: string): Transaction[] {
+export function filterDashboardTransactions(
+  state: LedgerState,
+  searchQuery: string,
+  periodSync = false
+): Transaction[] {
   const q = searchQuery.trim().toLowerCase();
+  const range = periodSync ? getPeriodRange(state, state.summaryPeriod) : null;
   return state.transactions.filter((tx) => {
+    if (range) {
+      const d = String(tx.date || '').slice(0, 10);
+      if (range.start && d < range.start) return false;
+      if (range.end && d > range.end) return false;
+    }
     if (state.txTagFilter && !(tx.tags || []).includes(state.txTagFilter)) return false;
     if (state.txAccountFilter && tx.accountRef !== state.txAccountFilter && tx.cardId !== state.txAccountFilter.replace(/^card:/, '')) return false;
     if (state.txReconcileFilter === 'reconciled' && !tx.reconciled) return false;
@@ -20,36 +30,45 @@ export function filterDashboardTransactions(state: LedgerState, searchQuery: str
   });
 }
 
-export function renderDashboardView(
-  state: LedgerState,
-  opts: { searchQuery: string; pageSize: number; health: StorageHealthReport | null }
-): string {
-  const nw = computeNetWorthSummary(state);
-  const forecast = computeCashflowForecast(state, 30);
-  const budget = computeBudgetSummary(state);
-  const thisMonthTrend = computeMonthlyCashflowTrend(state, 1)[0];
-  const monthInc = thisMonthTrend?.income ?? 0;
-  const monthExp = thisMonthTrend?.expense ?? 0;
-  const stockUnrealizedPnL = financeMoney(nw.stockPricePnLHKD + nw.stockFxPnLHKD);
-  const hide = state.hideBalance;
-
-  // Filter transactions (asset-only privacy: transactions ALWAYS stay visible!)
-  const filtered = filterDashboardTransactions(state, opts.searchQuery);
-  const hasActiveFilter = Boolean(
-    opts.searchQuery.trim() || state.txTagFilter || state.txAccountFilter || state.txReconcileFilter !== 'all'
-  );
-  let filteredInc = 0;
-  let filteredExp = 0;
-  for (const tx of filtered) {
-    if (tx.type === 'expense') filteredExp += tx.amountHKD;
-    else if (tx.type === 'income' || tx.type === 'stock_dividend') filteredInc += tx.amountHKD;
+/**
+ * Computes consistent cashflow totals for a filtered transaction slice:
+ * credit-card refunds (income on card:*) offset expenses instead of inflating income.
+ */
+export function summarizeTransactionsSlice(txs: Transaction[]): { income: number; expense: number; net: number } {
+  let inc = 0;
+  let exp = 0;
+  let cardRefunds = 0;
+  for (const tx of txs) {
+    const amt = Number(tx.amountHKD || 0);
+    if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
+      cardRefunds += amt;
+    } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
+      inc += amt;
+    } else if (tx.type === 'expense') {
+      exp += amt;
+    }
   }
-  const filteredNet = financeMoney(filteredInc - filteredExp);
+  const netInc = financeMoney(inc);
+  const netExp = Math.max(0, financeMoney(exp - cardRefunds));
+  return { income: netInc, expense: netExp, net: financeMoney(netInc - netExp) };
+}
 
+/**
+ * Renders ONLY the transaction feed (summary bar + grouped date lists + load-more button),
+ * allowing partial DOM updates during Chinese IME search without resetting focus or composition!
+ */
+export function renderDashboardTxFeed(
+  state: LedgerState,
+  opts: { searchQuery: string; pageSize: number; periodSync: boolean }
+): { html: string; count: number } {
+  const filtered = filterDashboardTransactions(state, opts.searchQuery, opts.periodSync);
+  const hasActiveFilter = Boolean(
+    opts.searchQuery.trim() || opts.periodSync || state.txTagFilter || state.txAccountFilter || state.txReconcileFilter !== 'all'
+  );
+  const sliceStats = summarizeTransactionsSlice(filtered);
   const visibleTxs = filtered.slice(0, opts.pageSize);
   const remainingCount = Math.max(0, filtered.length - visibleTxs.length);
 
-  // Group visible transactions by date
   const byDate = new Map<string, Transaction[]>();
   for (const tx of visibleTxs) {
     const key = String(tx.date || '').slice(0, 10) || '未註明日期';
@@ -60,15 +79,10 @@ export function renderDashboardView(
 
   const txGroupsHtml =
     visibleTxs.length === 0
-      ? `<div class="card empty-inline">暫無符合條件的交易紀錄；點擊「+」開始記帳</div>`
+      ? `<div class="card empty-inline">暫無符合條件的交易紀錄；點擊「+」開始記帳或調整上方篩選條件</div>`
       : [...byDate.entries()]
           .map(([dateStr, items]) => {
-            let dayExp = 0;
-            let dayInc = 0;
-            for (const it of items) {
-              if (it.type === 'expense') dayExp += it.amountHKD;
-              else if (it.type === 'income' || it.type === 'stock_dividend') dayInc += it.amountHKD;
-            }
+            const dayStats = summarizeTransactionsSlice(items);
             const rows = items
               .map((tx) => {
                 const isExp = tx.type === 'expense';
@@ -120,8 +134,8 @@ export function renderDashboardView(
                 <div class="tx-day-header">
                   <span>${escapeHtml(formatDateDisplay(dateStr, state.generalSettings.dateFormat))}</span>
                   <span class="tabular-nums" style="display:flex;gap:8px">
-                    ${dayInc > 0 ? `<span style="color:var(--positive)">+${formatMoney(financeMoney(dayInc), { respectPrivacy: false })}</span>` : ''}
-                    ${dayExp > 0 ? `<span style="color:var(--danger)">-${formatMoney(financeMoney(dayExp), { respectPrivacy: false })}</span>` : ''}
+                    ${dayStats.income > 0 ? `<span style="color:var(--positive)">+${formatMoney(dayStats.income, { respectPrivacy: false })}</span>` : ''}
+                    ${dayStats.expense > 0 ? `<span style="color:var(--danger)">-${formatMoney(dayStats.expense, { respectPrivacy: false })}</span>` : ''}
                   </span>
                 </div>
                 <div class="tx-list">${rows}</div>
@@ -129,6 +143,42 @@ export function renderDashboardView(
             `;
           })
           .join('');
+
+  const summaryHtml =
+    hasActiveFilter && filtered.length > 0
+      ? `<div class="chart-tooltip-bar row-between tabular-nums" style="margin-top:0;flex-wrap:wrap;gap:6px">
+          <span><strong>篩選統計（${filtered.length} 筆 · 已扣卡退款）</strong></span>
+          <span>收 <b style="color:var(--positive)">${formatMoney(sliceStats.income, { showSign: true, respectPrivacy: false })}</b> · 支 <b style="color:var(--danger)">${formatMoney(-sliceStats.expense, { showSign: true, respectPrivacy: false })}</b> · 淨額 <b>${formatMoney(sliceStats.net, { showSign: true, respectPrivacy: false })}</b></span>
+        </div>`
+      : '';
+
+  const loadMoreHtml =
+    remainingCount > 0
+      ? `<button type="button" class="btn btn-secondary btn-block" data-action="load-more-tx">載入更多（尚餘 ${remainingCount} 筆）</button>`
+      : '';
+
+  return {
+    count: filtered.length,
+    html: `${summaryHtml}${txGroupsHtml}${loadMoreHtml}`,
+  };
+}
+
+export function renderDashboardView(
+  state: LedgerState,
+  opts: { searchQuery: string; pageSize: number; periodSync: boolean; health: StorageHealthReport | null }
+): string {
+  const nw = computeNetWorthSummary(state);
+  const forecast = computeCashflowForecast(state, 30);
+  const budget = computeBudgetSummary(state);
+  const periodSummary = computePeriodCashflowSummary(state, state.summaryPeriod);
+  const stockUnrealizedPnL = financeMoney(nw.stockPricePnLHKD + nw.stockFxPnLHKD);
+  const hide = state.hideBalance;
+
+  const feed = renderDashboardTxFeed(state, {
+    searchQuery: opts.searchQuery,
+    pageSize: opts.pageSize,
+    periodSync: opts.periodSync,
+  });
 
   // Alerts: Backup health + 30-day Cashflow shortfall
   const alerts: string[] = [];
@@ -168,6 +218,14 @@ export function renderDashboardView(
     `);
   }
 
+  const periodBtns: Array<[SummaryPeriod, string]> = [
+    ['month', '本月'],
+    ['lastMonth', '上月'],
+    ['quarter', '近季'],
+    ['year', '本年'],
+    ['all', '全部'],
+  ];
+
   return `
     <div class="stack-md">
       <section class="hero-card" aria-label="資產淨值總覽">
@@ -198,21 +256,30 @@ export function renderDashboardView(
           </div>
         </div>
 
+        <div class="hero-period-strip" role="tablist" aria-label="收支統計期間">
+          ${periodBtns
+            .map(
+              ([id, label]) =>
+                `<button type="button" class="hero-period-pill ${state.summaryPeriod === id ? 'active' : ''}" data-summary-period="${id}">${label}</button>`
+            )
+            .join('')}
+        </div>
+
         <div class="hero-flow-grid">
           <div class="hero-flow-box">
-            <div class="hero-flow-label">本月收入</div>
-            <div class="hero-flow-val income tabular-nums">${formatMoney(monthInc, { hideBalance: hide })}</div>
+            <div class="hero-flow-label">${escapeHtml(periodSummary.periodLabel)}收入</div>
+            <div class="hero-flow-val income tabular-nums">${formatMoney(periodSummary.income, { hideBalance: hide })}</div>
           </div>
           <div class="hero-flow-box">
-            <div class="hero-flow-label">本月支出</div>
-            <div class="hero-flow-val expense tabular-nums">${formatMoney(monthExp, { hideBalance: hide })}</div>
+            <div class="hero-flow-label">${escapeHtml(periodSummary.periodLabel)}支出（已扣卡退款）</div>
+            <div class="hero-flow-val expense tabular-nums">${formatMoney(periodSummary.expense, { hideBalance: hide })}</div>
           </div>
         </div>
 
         ${
           state.holdings.length > 0
             ? `<div class="hero-pnl-strip">
-                <span>股票浮動盈虧（含匯率損益）</span>
+                <span>股票浮動盈虧（${state.generalSettings.stockCostMethod === 'average' ? '移動平均' : '攤薄成本'}）</span>
                 <strong class="tabular-nums" style="color:${stockUnrealizedPnL >= 0 ? '#34d399' : '#fb7185'}">${formatMoney(stockUnrealizedPnL, { showSign: true, hideBalance: hide })}</strong>
               </div>`
             : ''
@@ -259,10 +326,15 @@ export function renderDashboardView(
       }
 
       <section class="stack-sm" aria-label="交易流水帳">
-        <div class="row-between">
-          <h2 class="section-title">交易流水（共 ${filtered.length} 筆）</h2>
+        <div class="row-between" style="flex-wrap:wrap">
           <div class="row-gap">
-            ${filtered.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">📥 匯出 CSV</button>` : ''}
+            <h2 class="section-title">交易流水（共 <span data-tx-count>${feed.count}</span> 筆）</h2>
+            <button type="button" class="btn btn-sm ${opts.periodSync ? 'btn-primary' : 'btn-secondary'}" data-action="toggle-tx-period-sync" title="切換流水帳是否跟隨上方期間篩選">
+              ${opts.periodSync ? `僅看${escapeHtml(periodSummary.periodLabel)}` : '顯示全期'}
+            </button>
+          </div>
+          <div class="row-gap">
+            ${state.transactions.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">📥 匯出 CSV</button>` : ''}
             <div class="seg-tabs" role="tablist" aria-label="對帳狀態篩選">
               ${(['all', 'unreconciled', 'reconciled'] as const)
                 .map(
@@ -288,22 +360,7 @@ export function renderDashboardView(
           }
         </div>
 
-        ${
-          hasActiveFilter && filtered.length > 0
-            ? `<div class="chart-tooltip-bar row-between tabular-nums" style="margin-top:0;flex-wrap:wrap;gap:6px">
-                <span><strong>篩選統計（${filtered.length} 筆）</strong></span>
-                <span>收 <b style="color:var(--positive)">${formatMoney(financeMoney(filteredInc), { showSign: true, respectPrivacy: false })}</b> · 支 <b style="color:var(--danger)">${formatMoney(-financeMoney(filteredExp), { showSign: true, respectPrivacy: false })}</b> · 淨額 <b>${formatMoney(filteredNet, { showSign: true, respectPrivacy: false })}</b></span>
-              </div>`
-            : ''
-        }
-
-        ${txGroupsHtml}
-
-        ${
-          remainingCount > 0
-            ? `<button type="button" class="btn btn-secondary btn-block" data-action="load-more-tx">載入更多（尚餘 ${remainingCount} 筆）</button>`
-            : ''
-        }
+        <div data-tx-feed-container class="stack-sm">${feed.html}</div>
       </section>
     </div>
   `;

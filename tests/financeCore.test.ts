@@ -59,6 +59,7 @@ import {
   computeBudgetSummary,
   computeCategoryBreakdown,
   computeMonthlyCashflowTrend,
+  computePeriodCashflowSummary,
   computeTagProjectSummary,
 } from '../src/core/analytics.ts';
 import {
@@ -69,6 +70,8 @@ import {
 } from '../src/core/reconcile.ts';
 import { buildEncryptedCloudVault, inspectAndImportVault } from '../src/core/cloudSync.ts';
 import { buildHongKongDemoState } from '../src/core/demo.ts';
+import { summarizeTransactionsSlice } from '../src/ui/views/dashboardView.ts';
+import { PopupCalculator } from '../src/ui/calculator.ts';
 
 describe('Tai2Sou3 v4.0 Core Engine — Money, Crypto & Storage Resilience', () => {
   it('avoids IEEE-754 cent drift and safely evaluates expressions', () => {
@@ -629,5 +632,90 @@ describe('Tai2Sou3 v4.0 — Forecast, Budgets, Reconciliation, Recurring & 5,000
     await storage.clearAllLocalData();
     expect(await storage.loadBoundVaultHandle()).toBeNull();
     storage.closeChannel();
+  });
+
+  it('switches stock unrealized P&L and unit cost accurately between diluted and average stockCostMethod', () => {
+    const s = createEmptyState();
+    s.accounts.push({ id: 'bk1', name: 'Futu', type: 'broker', balance: 50000, currency: 'HKD' });
+    registerBaseAccount(s, s.accounts[0]);
+
+    // Buy 1000 shares of 2800.HK at $20.00 (cost = $20,000, 0 fee)
+    commitTransaction(s, {
+      id: 'st_buy', date: '2026-01-10', type: 'stock', stockAction: 'buy',
+      ticker: '2800.HK', stockName: '盈富基金', accountId: 'bk1',
+      shares: 1000, price: 20, feeOrig: 0, originalCurrency: 'HKD', txFxRate: 1,
+      amountHKD: 20000, title: '買入 2800.HK', category: '投資',
+    });
+    // Receive $1,000 HKD dividend -> diluted cost basis drops to $19,000 ($19.00/sh), accounting avg stays $20.00/sh!
+    commitTransaction(s, {
+      id: 'st_div', date: '2026-05-15', type: 'stock_dividend', stockAction: 'dividend',
+      ticker: '2800.HK', stockName: '盈富基金', accountId: 'bk1',
+      originalCurrency: 'HKD', originalAmount: 1000, taxOrig: 0, txFxRate: 1,
+      amountHKD: 1000, title: '股息 2800.HK', category: '投資',
+    });
+    // Current price = $21.00 (market value = $21,000)
+    updateHoldingPrice(s, '2800.HK', 'bk1', 21);
+
+    const h = s.holdings[0];
+    const avgEval = evaluateHoldingPnL(h, s.fxRates, s.fxManualOverrides, 'average');
+    const dilEval = evaluateHoldingPnL(h, s.fxRates, s.fxManualOverrides, 'diluted');
+    expect(avgEval.unitCostOrig).toBe(20);
+    expect(avgEval.totalPnLHKD).toBe(1000);
+    expect(dilEval.unitCostOrig).toBe(19);
+    expect(dilEval.totalPnLHKD).toBe(2000);
+
+    s.generalSettings.stockCostMethod = 'average';
+    expect(computeNetWorthSummary(s).stockPricePnLHKD).toBe(1000);
+    s.generalSettings.stockCostMethod = 'diluted';
+    expect(computeNetWorthSummary(s).stockPricePnLHKD).toBe(2000);
+  });
+
+  it('computes lastMonth salary period range and deducts card refunds consistently in both period summary and tx slice', () => {
+    const s = createEmptyState();
+    s.generalSettings.monthStartDay = 25;
+    s.accounts.push({ id: 'a1', name: 'Bank', type: 'bank', balance: 30000, currency: 'HKD' });
+    s.creditCards.push({
+      id: 'c1', bank: 'HSBC', name: 'Red', last4: '1111', limit: 50000, statementDay: 18, dueDay: 12,
+      billedAmount: 0, unbilledAmount: 0, prepaidBalance: 0, rebateBalance: 0, milesBalance: 0,
+      rewardUnit: '現金回贈', baseRate: 0.01, hkdPerMile: 0, rules: [],
+    });
+    registerBaseAccount(s, s.accounts[0]);
+    registerBaseCard(s, s.creditCards[0]);
+
+    // Ref date = 2026-06-10 with monthStartDay=25:
+    // - Current period ('month'): 2026-05-25 .. 2026-06-24
+    // - Previous period ('lastMonth'): 2026-04-25 .. 2026-05-24
+    commitTransaction(s, { id: 'sal_prev', date: '2026-04-26', type: 'income', title: 'Salary Apr', category: '薪金', amountHKD: 30000, accountRef: 'acc:a1' });
+    commitTransaction(s, { id: 'exp_prev', date: '2026-05-10', type: 'expense', title: 'Shoes', category: '服飾', amountHKD: 1000, accountRef: 'card:c1', isCard: true });
+    commitTransaction(s, { id: 'ref_prev', date: '2026-05-12', type: 'income', title: 'Shoes Refund', category: '服飾', amountHKD: 300, accountRef: 'card:c1', isCard: true, refundOfTxId: 'exp_prev' });
+
+    const prevSummary = computePeriodCashflowSummary(s, 'lastMonth', new Date(2026, 5, 10));
+    expect(prevSummary.range).toEqual({ start: '2026-04-25', end: '2026-05-24' });
+    expect(prevSummary.income).toBe(30000); // Refund MUST NOT inflate income!
+    expect(prevSummary.expense).toBe(700); // 1000 - 300 card refund = 700
+
+    const slice = summarizeTransactionsSlice(s.transactions);
+    expect(slice.income).toBe(30000);
+    expect(slice.expense).toBe(700);
+    expect(slice.net).toBe(29300);
+  });
+
+  it('guards PopupCalculator against duplicate decimal points per operand and leading double-zero', () => {
+    const calc = new PopupCalculator();
+    calc.press('.');
+    expect(calc.getExpression()).toBe('0.');
+    calc.press('5');
+    calc.press('.');
+    calc.press('3');
+    expect(calc.getExpression()).toBe('0.53');
+    calc.press('+');
+    calc.press('00');
+    expect(calc.getExpression()).toBe('0.53+0');
+    calc.press('.');
+    calc.press('4');
+    calc.press('7');
+    expect(calc.getExpression()).toBe('0.53+0.47');
+    calc.press('=');
+    expect(calc.getExpression()).toBe('1');
   });
 });

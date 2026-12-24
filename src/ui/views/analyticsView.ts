@@ -151,10 +151,10 @@ export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 
         <div class="row-between">
           <h2 class="section-title">支出分類分佈（點擊扇區查看精確數值）</h2>
           <div class="seg-tabs">
-            ${(['month', 'quarter', 'year', 'all'] as SummaryPeriod[])
+            ${(['month', 'lastMonth', 'quarter', 'year', 'all'] as SummaryPeriod[])
               .map(
                 (p) =>
-                  `<button type="button" class="seg-tab ${period === p ? 'active' : ''}" data-summary-period="${p}">${p === 'month' ? '本月' : p === 'quarter' ? '近季' : p === 'year' ? '今年' : '全部'}</button>`
+                  `<button type="button" class="seg-tab ${period === p ? 'active' : ''}" data-summary-period="${p}">${p === 'month' ? '本月' : p === 'lastMonth' ? '上月' : p === 'quarter' ? '近季' : p === 'year' ? '本年' : '全部'}</button>`
               )
               .join('')}
           </div>
