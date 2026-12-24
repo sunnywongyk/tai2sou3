@@ -1,9 +1,10 @@
 import type { LedgerState, Transaction } from '../types/ledger.ts';
-import { createUniqueId, financeMoney, getLocalDateStr, safeDateISO } from './money.ts';
-import { commitTransaction } from './ledger.ts';
+import { createUniqueId, financeMoney, getCurrencyRate, getLocalDateStr, safeDateISO } from './money.ts';
+import { accountCurrency, commitTransaction } from './ledger.ts';
 
 export interface ReconcileSummary {
   ref: string;
+  currency: string;
   bookBalanceHKD: number;
   reconciledCount: number;
   unreconciledCount: number;
@@ -19,12 +20,16 @@ export function computeReconcileSummary(
   const isCard = accountRef.startsWith('card:');
   const id = accountRef.slice(isCard ? 5 : 4);
   let bookBalanceHKD = 0;
+  let currency = 'HKD';
   if (isCard) {
     const c = state.creditCards.find((x) => x.id === id);
     if (c) bookBalanceHKD = financeMoney(c.billedAmount + c.unbilledAmount - c.prepaidBalance);
   } else {
     const a = state.accounts.find((x) => x.id === id);
-    if (a) bookBalanceHKD = financeMoney(a.balance);
+    if (a) {
+      bookBalanceHKD = financeMoney(a.balance);
+      currency = accountCurrency(a);
+    }
   }
 
   let reconciledCount = 0;
@@ -52,6 +57,7 @@ export function computeReconcileSummary(
 
   return {
     ref: accountRef,
+    currency,
     bookBalanceHKD,
     reconciledCount,
     unreconciledCount,
@@ -65,11 +71,12 @@ export function createCalibrationTransaction(
   accountRef: string,
   statementBalance: number,
   dateISO = getLocalDateStr()
-): { ok: boolean; error?: string; diff?: number } {
+): { ok: boolean; error?: string; diff?: number; currency?: string } {
   const summary = computeReconcileSummary(state, accountRef, statementBalance);
   const diff = summary.statementDiffHKD || 0;
+  const ccy = summary.currency || 'HKD';
   if (Math.abs(diff) < 0.005) {
-    return { ok: true, diff: 0 };
+    return { ok: true, diff: 0, currency: ccy };
   }
   const isCard = accountRef.startsWith('card:');
   const id = accountRef.slice(isCard ? 5 : 4);
@@ -77,10 +84,12 @@ export function createCalibrationTransaction(
     ? state.creditCards.find((c) => c.id === id)?.name || '信用卡'
     : state.accounts.find((a) => a.id === id)?.name || '戶口';
 
-  // For bank/wallet: positive diff = income adjustment, negative = expense adjustment
+  // For bank/wallet/broker: positive diff = income adjustment, negative = expense adjustment
   // For card debt: positive diff (statement debt > book debt) = expense adjustment, negative = income/refund adjustment
   const txType: 'expense' | 'income' = isCard ? (diff > 0 ? 'expense' : 'income') : diff > 0 ? 'income' : 'expense';
-  const absDiff = financeMoney(Math.abs(diff));
+  const absOrigDiff = financeMoney(Math.abs(diff));
+  const fx = ccy === 'HKD' ? 1 : getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides) || 1;
+  const absHKDDiff = financeMoney(absOrigDiff * fx);
 
   const tx: Transaction = {
     id: createUniqueId('txcal'),
@@ -88,19 +97,20 @@ export function createCalibrationTransaction(
     type: txType,
     title: `對帳餘額校準 · ${entityName}`,
     category: '其他',
-    amountHKD: absDiff,
-    grossAmountHKD: absDiff,
-    originalCurrency: 'HKD',
-    originalAmount: absDiff,
-    txFxRate: 1,
+    amountHKD: absHKDDiff,
+    grossAmountHKD: absHKDDiff,
+    originalCurrency: ccy,
+    originalAmount: absOrigDiff,
+    txFxRate: fx,
     accountRef,
     accountName: entityName,
     isCard,
     reconciled: true,
-    note: `按月結單餘額 $${statementBalance.toFixed(2)} 自動校準`,
+    excludeFromStats: true,
+    note: `按月結單餘額 ${ccy} ${statementBalance.toFixed(2)} 自動校準（不計入收支預算）`,
   };
   const res = commitTransaction(state, tx);
-  return { ...res, diff };
+  return { ...res, diff, currency: ccy };
 }
 
 export type CsvBankPreset = 'generic' | 'hsbc' | 'za' | 'mox';
@@ -169,6 +179,8 @@ export function importStatementCsv(
   let imported = 0;
   let duplicates = 0;
   let skipped = 0;
+  const existingSnapshot = state.transactions.slice();
+  const matchedExistingIds = new Set<string>();
 
   for (let r = 1; r < lines.length; r++) {
     const cols = parseCsvLine(lines[r]);
@@ -199,15 +211,18 @@ export function importStatementCsv(
     const txType: 'expense' | 'income' = signedAmt < 0 ? 'expense' : 'income';
     const category = (iCat >= 0 && cols[iCat]) || (txType === 'income' ? '其他' : '日常');
 
-    // Fuzzy deduplication: within ±2 days, same type & exact amount (and same accountRef if given)
-    const isDup = state.transactions.some(
+    // 1-to-1 fuzzy deduplication against pre-existing ledger entries (±2 days, exact amount, same type & account)
+    // Prevents falsely dropping two identical legitimate expenses on the same day inside the same statement CSV.
+    const matchedExisting = existingSnapshot.find(
       (ex) =>
+        !matchedExistingIds.has(ex.id) &&
         ex.type === txType &&
         Math.abs(ex.amountHKD - absAmt) < 0.005 &&
         daysBetween(ex.date, isoDate) <= 2 &&
         (!options.accountRef || !ex.accountRef || ex.accountRef === options.accountRef)
     );
-    if (isDup) {
+    if (matchedExisting) {
+      matchedExistingIds.add(matchedExisting.id);
       duplicates++;
       continue;
     }

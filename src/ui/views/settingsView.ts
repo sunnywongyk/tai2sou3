@@ -92,7 +92,7 @@ export function renderSettingsView(
         <!-- Security Lock -->
         <section class="card stack-sm">
           <div class="row-between">
-            <h2 class="section-title">App 安全密碼鎖（SHA-256）</h2>
+            <h2 class="section-title">App 安全密碼鎖（PBKDF2-SHA256）</h2>
             <span class="badge ${state.security.pinEnabled ? 'positive' : 'warning'}">${state.security.pinEnabled ? `已啟用（閒置 ${state.security.autoLockMinutes} 分鐘鎖）` : '未啟用'}</span>
           </div>
           <p class="muted" style="margin:0">為本機帳本加上 6 位數字密碼鎖、5 次錯誤防暴力冷卻與閒置自動上鎖（封裝 Capacitor 後無縫對接 Face ID／Touch ID）。</p>

@@ -7,6 +7,7 @@ export const ANALYTICS_PALETTE = [
 ];
 
 export function isTxCountedInSummary(state: LedgerState, tx: Transaction): boolean {
+  if (tx.excludeFromStats) return false;
   const includeCsv = state.generalSettings.includeCsvInSummary !== false;
   const isCsv = tx.importSource === 'CSV';
   if (!((!tx._nonFinancial && !tx.importSource) || (isCsv && includeCsv))) return false;
@@ -128,9 +129,8 @@ export interface BudgetSummary {
 
 export function computeBudgetSummary(state: LedgerState, refDate = new Date()): BudgetSummary {
   const range = getPeriodRange(state, 'month', refDate);
-  // Previous month range for rollover categories
-  const prevRef = new Date(refDate.getFullYear(), refDate.getMonth() - 1, refDate.getDate());
-  const prevRange = getPeriodRange(state, 'month', prevRef);
+  // Safe previous billing month range (avoids Mar 31 -> Mar 3 JS Date rollover bug)
+  const prevRange = getPeriodRange(state, 'lastMonth', refDate);
 
   const catGross: Record<string, number> = {};
   const catRefunds: Record<string, number> = {};

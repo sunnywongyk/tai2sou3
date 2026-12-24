@@ -227,6 +227,10 @@ export interface Transaction {
   reconciled?: boolean;
   reimbursable?: boolean;
   reimbursed?: boolean;
+  excludeFromStats?: boolean;
+  splitTotalHKD?: number;
+  splitPeerShareHKD?: number;
+  splitSettled?: boolean;
   _nonFinancial?: boolean;
   importSource?: string;
   importNotice?: string;
@@ -234,6 +238,7 @@ export interface Transaction {
   _financeSeq?: number;
   _financeError?: string;
   createdAt?: string;
+  updatedAt?: string;
   deletedAt?: string;
 }
 
@@ -335,6 +340,7 @@ export interface SecuritySettings {
   pinEnabled: boolean;
   pinHash?: string;
   pinSalt?: string;
+  pinKdf?: 'sha256-v4' | 'pbkdf2-v5';
   biometricEnabled: boolean;
   blurOnBackground: boolean;
   autoLockMinutes: number;
@@ -364,6 +370,7 @@ export interface LedgerState {
   holdings: Holding[];
   transactions: Transaction[];
   deletedTransactions: Transaction[];
+  tombstoneTxIds?: Record<string, string>;
   recurringTransactions: RecurringTransaction[];
   quickTemplates: QuickTemplate[];
   brokers: BrokerProfile[];
@@ -384,6 +391,7 @@ export interface LedgerState {
   lastBackupAt?: string;
   generalSettings: {
     theme: ThemeMode;
+    language?: 'zh-HK' | 'en';
     dateFormat: 'YYYY-MM-DD' | 'DD/MM/YYYY';
     monthStartDay: number;
     showTxTime: boolean;

@@ -248,6 +248,7 @@ export class LedgerStorage {
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(LEGACY_V3_STORAGE_KEY);
+        localStorage.removeItem('tai2sou3_pin_guard');
       }
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.removeItem('tai2sou3_pin_guard');

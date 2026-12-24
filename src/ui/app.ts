@@ -46,6 +46,7 @@ import {
   openBudgetAndSinkingSheet,
   openCategoriesManagerSheet,
   openCsvImportOptionsSheet,
+  openDisablePinSheet,
   openExportEncryptedVaultSheet,
   openFxSheet,
   openPinSetupSheet,
@@ -216,13 +217,28 @@ export class Tai2Sou3App {
     this.snapshots = await this.storage.listSnapshots();
   }
 
-  private applyTheme(mode: ThemeMode): void {
+  private getResolvedTheme(mode: ThemeMode = this.state.generalSettings.theme): 'light' | 'dark' {
     const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-    const resolved = mode === 'system' ? (prefersDark ? 'dark' : 'light') : mode;
+    return mode === 'system' ? (prefersDark ? 'dark' : 'light') : mode;
+  }
+
+  private applyTheme(mode: ThemeMode): void {
+    const resolved = this.getResolvedTheme(mode);
     document.documentElement.setAttribute('data-theme', resolved);
+    const themeColor = resolved === 'dark' ? '#0f172a' : '#f8fafc';
+    document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => {
+      meta.setAttribute('content', themeColor);
+    });
   }
 
   private bindGlobalEvents(): void {
+    window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
+      if (this.state.generalSettings.theme === 'system') {
+        this.applyTheme('system');
+        this.render();
+      }
+    });
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       this.deferredInstallPrompt = e as BeforeInstallPromptEventLike;
@@ -789,20 +805,7 @@ export class Tai2Sou3App {
         openPrivacyAndLegalSheet(this.ctx);
         break;
       case 'disable-pin':
-        this.sheets.openConfirm({
-          title: '停用 App 安全密碼鎖？',
-          message: '停用後打開睇數將不再要求輸入 6 位密碼。',
-          confirmLabel: '確認停用',
-          danger: true,
-          onConfirm: async () => {
-            this.state.security.pinEnabled = false;
-            delete this.state.security.pinHash;
-            delete this.state.security.pinSalt;
-            await this.persist();
-            this.render();
-            this.showToast('已停用安全密碼鎖');
-          },
-        });
+        openDisablePinSheet(this.ctx);
         break;
       case 'lock-now':
         this.lockApp();
@@ -926,12 +929,13 @@ export class Tai2Sou3App {
         </div>`
       : '';
 
+    const isDark = this.getResolvedTheme() === 'dark';
     const iconHome = svgIcon('home', 'lg');
     const iconAnalytics = svgIcon('analytics', 'lg');
     const iconAssets = svgIcon('card', 'lg');
     const iconSettings = svgIcon('settings', 'lg');
     const iconEye = svgIcon(this.state.hideBalance ? 'eyeOff' : 'eye', 'sm');
-    const iconTheme = svgIcon(this.state.generalSettings.theme === 'dark' ? 'sun' : 'moon', 'sm');
+    const iconTheme = svgIcon(isDark ? 'sun' : 'moon', 'sm');
     const iconLock = svgIcon('lock', 'sm');
 
     const navItems: Array<[PrimaryTab, string, string]> = [
@@ -981,7 +985,7 @@ export class Tai2Sou3App {
             <div class="header-actions">
               <button type="button" class="icon-btn emerald-pill" data-goto-tab="analytics" title="報表與預算" aria-label="前往報表與預算">${iconAnalytics}</button>
               <button type="button" class="icon-btn ${this.state.hideBalance ? 'active' : ''}" data-action="toggle-privacy" title="隱藏或顯示資產金額" aria-label="切換資產隱私模式">${iconEye}</button>
-              <button type="button" class="icon-btn" data-set-theme="${this.state.generalSettings.theme === 'dark' ? 'light' : 'dark'}" title="切換深淺色模式" aria-label="切換深淺色主題">${iconTheme}</button>
+              <button type="button" class="icon-btn" data-set-theme="${isDark ? 'light' : 'dark'}" title="切換深淺色模式" aria-label="切換深淺色主題">${iconTheme}</button>
               ${
                 this.state.security.pinEnabled
                   ? `<button type="button" class="icon-btn" data-action="lock-now" title="立即上鎖" aria-label="立即鎖定帳本">${iconLock}</button>`

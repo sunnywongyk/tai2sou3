@@ -647,19 +647,20 @@ export function openStockSplitSheet(ctx: AppContext, ticker: string, accountId: 
 
 export function openReconcileSheet(ctx: AppContext, accountRef: string): void {
   const rec = computeReconcileSummary(ctx.getState(), accountRef);
+  const ccy = rec.currency || 'HKD';
   ctx.openSheet(
     '月結單對帳與餘額校準',
     `
       <form id="sheet-reconcile-form" class="stack-md">
         <div class="card" style="background:var(--bg-surface-muted);padding:12px">
-          <div class="row-between"><span>帳面結餘</span><strong class="tabular-nums">$${rec.bookBalanceHKD.toFixed(2)}</strong></div>
+          <div class="row-between"><span>帳面結餘 (${escapeHtml(ccy)})</span><strong class="tabular-nums">${escapeHtml(ccy)} ${rec.bookBalanceHKD.toFixed(2)}</strong></div>
           <div class="row-between muted" style="margin-top:4px"><span>已核對 ${rec.reconciledCount} 筆</span><span>未對帳 ${rec.unreconciledCount} 筆</span></div>
         </div>
         <label class="field">
-          <span class="field-label">銀行／信用卡月結單實際餘額</span>
+          <span class="field-label">銀行／信用卡月結單實際餘額 (${escapeHtml(ccy)})</span>
           <input class="input tabular-nums" name="stmtBalance" type="number" step="0.01" required placeholder="${rec.bookBalanceHKD.toFixed(2)}" />
         </label>
-        <p class="muted" style="margin:0">儲存後會自動建立一筆「對帳餘額校準」紀錄並標記已核對，令帳面與銀行結單完全吻合。</p>
+        <p class="muted" style="margin:0">儲存後會按原幣 (${escapeHtml(ccy)}) 自動建立「對帳餘額校準」紀錄並標記已核對，令帳面與結單完全吻合，且不會污染本月支出與預算統計。</p>
         <button type="submit" class="btn btn-primary btn-block">確認校準餘額</button>
       </form>
     `,
@@ -676,7 +677,9 @@ export function openReconcileSheet(ctx: AppContext, accountRef: string): void {
         ctx.closeSheet();
         ctx.render();
         ctx.showToast(
-          Math.abs(res.diff || 0) < 0.005 ? '帳面與月結單已完全相符！' : `已完成對帳校準（差額 $${Number(res.diff).toFixed(2)}）`
+          Math.abs(res.diff || 0) < 0.005
+            ? '帳面與月結單已完全相符！'
+            : `已完成對帳校準（差額 ${res.currency || ccy} ${Number(res.diff).toFixed(2)}）`
         );
       });
     }

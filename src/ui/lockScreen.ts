@@ -11,7 +11,9 @@ interface PinGuardState {
 
 function loadPinGuard(): PinGuardState {
   try {
-    const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(PIN_GUARD_KEY) : null;
+    const raw =
+      (typeof localStorage !== 'undefined' ? localStorage.getItem(PIN_GUARD_KEY) : null) ||
+      (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(PIN_GUARD_KEY) : null);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PinGuardState>;
       return {
@@ -27,8 +29,11 @@ function loadPinGuard(): PinGuardState {
 
 function savePinGuard(guard: PinGuardState): void {
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(PIN_GUARD_KEY, JSON.stringify(guard));
+    const val = JSON.stringify(guard);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PIN_GUARD_KEY, val);
+    } else if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(PIN_GUARD_KEY, val);
     }
   } catch {
     // Ignore
@@ -144,7 +149,7 @@ export function mountLockScreen(
     }
     renderInner();
     if (entered.length === 6) {
-      const ok = await verifyPin(entered, security.pinHash, security.pinSalt);
+      const ok = await verifyPin(entered, security.pinHash, security.pinSalt, security.pinKdf);
       if (ok) {
         cleanupAndUnlock();
       } else {

@@ -13,9 +13,13 @@ export interface EncryptedVaultEnvelope {
 const PBKDF2_ITERATIONS = 150_000;
 
 function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
+  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    parts.push(String.fromCharCode(...slice));
+  }
+  return btoa(parts.join(''));
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -52,6 +56,36 @@ async function deriveAesKey(passphrase: string, salt: Uint8Array, iterations = P
     false,
     ['encrypt', 'decrypt']
   );
+}
+
+async function derivePinPbkdf2Hex(pin: string, saltHex: string, iterations = PBKDF2_ITERATIONS): Promise<string> {
+  const rawKey = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(`tai2sou3:pin:v5:${pin}`),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: new TextEncoder().encode(saltHex),
+      iterations,
+      hash: 'SHA-256',
+    },
+    rawKey,
+    256
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 export async function encryptVaultPayload(plaintextJson: string, passphrase: string): Promise<EncryptedVaultEnvelope> {
@@ -108,19 +142,28 @@ export async function decryptVaultPayload(envelope: EncryptedVaultEnvelope, pass
   return plaintext;
 }
 
-export async function hashPin(pin: string, existingSalt?: string): Promise<{ hash: string; salt: string }> {
+export async function hashPin(
+  pin: string,
+  existingSalt?: string
+): Promise<{ hash: string; salt: string; kdf: 'pbkdf2-v5' }> {
   const salt = existingSalt || bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-  const hash = await sha256Hex(`tai2sou3:pin:v4:${salt}:${pin}`);
-  return { hash, salt };
+  const derived = await derivePinPbkdf2Hex(pin, salt, PBKDF2_ITERATIONS);
+  return { hash: `pbkdf2-v5:${derived}`, salt, kdf: 'pbkdf2-v5' };
 }
 
-export async function verifyPin(pin: string, storedHash?: string, storedSalt?: string): Promise<boolean> {
+export async function verifyPin(
+  pin: string,
+  storedHash?: string,
+  storedSalt?: string,
+  storedKdf?: 'sha256-v4' | 'pbkdf2-v5'
+): Promise<boolean> {
   if (!storedHash || !storedSalt) return false;
-  const { hash } = await hashPin(pin, storedSalt);
-  if (hash.length !== storedHash.length) return false;
-  let diff = 0;
-  for (let i = 0; i < hash.length; i++) {
-    diff |= hash.charCodeAt(i) ^ storedHash.charCodeAt(i);
+  if (storedHash.startsWith('pbkdf2-v5:') || storedKdf === 'pbkdf2-v5') {
+    const expectedHex = storedHash.startsWith('pbkdf2-v5:') ? storedHash.slice('pbkdf2-v5:'.length) : storedHash;
+    const derived = await derivePinPbkdf2Hex(pin, storedSalt, PBKDF2_ITERATIONS);
+    return constantTimeEquals(derived, expectedHex);
   }
-  return diff === 0;
+  // Backward compatibility for legacy v4 single-round SHA-256 PINs
+  const legacyHash = await sha256Hex(`tai2sou3:pin:v4:${storedSalt}:${pin}`);
+  return constantTimeEquals(legacyHash, storedHash);
 }

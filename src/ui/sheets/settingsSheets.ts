@@ -2,7 +2,7 @@ import type { RecurringFrequency, RecurringTransaction } from '../../types/ledge
 import type { AppContext } from './sheetManager.ts';
 import { createUniqueId, escapeHtml, financeMoney, getLocalDateStr } from '../../core/money.ts';
 import { processDueSchedules, saveRecurringSchedule } from '../../core/recurring.ts';
-import { hashPin } from '../../core/crypto.ts';
+import { hashPin, verifyPin } from '../../core/crypto.ts';
 import { buildEncryptedCloudVault, computeStateFingerprint, inspectAndImportVault } from '../../core/cloudSync.ts';
 import { buildDeidentifiedDiagnostics } from '../../core/ledger.ts';
 import { fetchLiveFxRates } from '../../core/liveFx.ts';
@@ -458,38 +458,90 @@ export function openFxSheet(ctx: AppContext): void {
 
 export function openPinSetupSheet(ctx: AppContext): void {
   const s = ctx.getState();
+  const hasExisting = Boolean(s.security.pinEnabled && s.security.pinHash);
   ctx.openSheet(
-    '安全密碼鎖與閒置自動上鎖',
+    hasExisting ? '更改安全密碼鎖與閒置時間' : '設定安全密碼鎖與閒置自動上鎖',
     `
       <form id="sheet-pin-form" class="stack-md">
-        <label class="field"><span class="field-label">輸入 6 位數字密碼</span><input class="input mono" name="pin1" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" required placeholder="6 位數字" /></label>
+        ${
+          hasExisting
+            ? `<label class="field"><span class="field-label">請先輸入目前 6 位數字密碼</span><input class="input mono" name="currentPin" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" required placeholder="目前 6 位數字" /></label>`
+            : ''
+        }
+        <label class="field"><span class="field-label">${hasExisting ? '輸入新 6 位數字密碼' : '輸入 6 位數字密碼'}</span><input class="input mono" name="pin1" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" required placeholder="6 位數字" /></label>
         <label class="field"><span class="field-label">再次確認 6 位數字密碼</span><input class="input mono" name="pin2" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" required placeholder="再次輸入" /></label>
         <label class="field">
           <span class="field-label">閒置／背景自動上鎖時間（分鐘，0 = 僅啟動時鎖）</span>
           <input class="input tabular-nums" name="autoLock" type="number" min="0" max="60" value="${s.security.autoLockMinutes ?? 5}" />
         </label>
-        <button type="submit" class="btn btn-primary btn-block">啟用並儲存密碼鎖</button>
+        <p class="muted" style="margin:0">安全說明：密碼經 PBKDF2-SHA256（150,000 次疊代）雜湊保護，用以提供本機 App 介面解鎖防護。</p>
+        <button type="submit" class="btn btn-primary btn-block">${hasExisting ? '驗證並更新密碼鎖' : '啟用並儲存密碼鎖'}</button>
       </form>
     `,
     (panel) => {
       panel.querySelector<HTMLFormElement>('#sheet-pin-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
+        if (hasExisting) {
+          const cur = String(fd.get('currentPin') || '');
+          const ok = await verifyPin(cur, s.security.pinHash, s.security.pinSalt, s.security.pinKdf);
+          if (!ok) {
+            ctx.showToast('目前密碼不正確，未能更改密碼鎖', { isError: true });
+            return;
+          }
+        }
         const p1 = String(fd.get('pin1') || '');
         const p2 = String(fd.get('pin2') || '');
         if (!/^\d{6}$/.test(p1) || p1 !== p2) {
           ctx.showToast('請輸入兩次相符的 6 位數字密碼', { isError: true });
           return;
         }
-        const { hash, salt } = await hashPin(p1);
+        const { hash, salt, kdf } = await hashPin(p1);
         s.security.pinEnabled = true;
         s.security.pinHash = hash;
         s.security.pinSalt = salt;
+        s.security.pinKdf = kdf;
         s.security.autoLockMinutes = Math.max(0, parseInt(String(fd.get('autoLock') || '5'), 10));
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
-        ctx.showToast(`已啟用 6 位密碼鎖（閒置 ${s.security.autoLockMinutes} 分鐘自動上鎖）`);
+        ctx.showToast(`已啟用 6 位密碼鎖（PBKDF2 保護 · 閒置 ${s.security.autoLockMinutes} 分鐘自動上鎖）`);
+      });
+    }
+  );
+}
+
+export function openDisablePinSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  ctx.openSheet(
+    '停用 App 安全密碼鎖',
+    `
+      <form id="sheet-disable-pin-form" class="stack-md">
+        <p class="muted" style="margin:0">為防止他人趁手機未鎖屏時關閉保護，請先輸入目前的 6 位數字密碼以確認停用。</p>
+        <label class="field">
+          <span class="field-label">目前 6 位數字密碼</span>
+          <input class="input mono" name="currentPin" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" required placeholder="請輸入現行密碼" />
+        </label>
+        <button type="submit" class="btn btn-danger btn-block">驗證並停用密碼鎖</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-disable-pin-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const cur = String(new FormData(ev.target as HTMLFormElement).get('currentPin') || '');
+        const ok = await verifyPin(cur, s.security.pinHash, s.security.pinSalt, s.security.pinKdf);
+        if (!ok) {
+          ctx.showToast('密碼不正確，未能停用密碼鎖', { isError: true });
+          return;
+        }
+        s.security.pinEnabled = false;
+        delete s.security.pinHash;
+        delete s.security.pinSalt;
+        delete s.security.pinKdf;
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast('已驗證並停用安全密碼鎖');
       });
     }
   );
