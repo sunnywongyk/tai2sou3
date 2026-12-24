@@ -292,11 +292,29 @@
   box-shadow: var(--shadow-sm);
 }
 
+.seg-tabs.seg-tabs-6 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  width: 100%;
+  gap: 2px;
+}
+
+.seg-tabs.seg-tabs-6 .seg-tab {
+  padding: 6px 2px;
+  font-size: 11px;
+  white-space: nowrap;
+  text-align: center;
+  min-width: 0;
+}
+
 /* Forms */
 .field {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .field-label {
@@ -306,14 +324,28 @@
 }
 
 .input, .select {
+  display: block;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 9px 12px;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 13.5px;
+  line-height: 1.4;
   transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+input[type="date"].input {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 39px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
 }
 
 .input:focus, .select:focus {
@@ -332,6 +364,13 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.form-grid-2 > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Transaction Rows (v3.0 Compact FinTech List with Rose Expense / Emerald Income) */
@@ -574,8 +613,15 @@
 
 .sheet-body {
   padding: 16px 18px calc(18px + var(--safe-bottom));
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   flex: 1;
+}
+
+.sheet-body > * {
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* Popup Calculator Sheet */

@@ -40,18 +40,18 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
     '快速記帳',
     `
       <form id="sheet-add-tx-form" class="stack-md">
-        <div class="seg-tabs" style="width:100%">
-          <button type="button" class="seg-tab active" data-tx-mode="expense" style="flex:1">支出</button>
-          <button type="button" class="seg-tab" data-tx-mode="income" style="flex:1">收入／退款</button>
-          <button type="button" class="seg-tab" data-tx-mode="transfer" style="flex:1">轉帳／還貸</button>
-          <button type="button" class="seg-tab" data-tx-mode="repay" style="flex:1">還卡數</button>
-          <button type="button" class="seg-tab" data-tx-mode="cashout" style="flex:1">套現</button>
-          <button type="button" class="seg-tab" data-tx-mode="stock" style="flex:1">股票</button>
+        <div class="seg-tabs seg-tabs-6">
+          <button type="button" class="seg-tab active" data-tx-mode="expense">支出</button>
+          <button type="button" class="seg-tab" data-tx-mode="income">收入</button>
+          <button type="button" class="seg-tab" data-tx-mode="transfer">轉帳</button>
+          <button type="button" class="seg-tab" data-tx-mode="repay">還卡數</button>
+          <button type="button" class="seg-tab" data-tx-mode="cashout">套現</button>
+          <button type="button" class="seg-tab" data-tx-mode="stock">股票</button>
         </div>
         <input type="hidden" name="mode" value="${preset?.flowType || 'expense'}" />
 
         <label class="field">
-          <span class="field-label">交易日期（所有記帳模式共用，可補記過去紀錄）</span>
+          <span class="field-label">交易日期</span>
           <input class="input" name="date" type="date" value="${getLocalDateStr()}" required />
         </label>
 
