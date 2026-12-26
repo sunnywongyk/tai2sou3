@@ -102,16 +102,16 @@ export function mountLockScreen(
 
     overlay.innerHTML = `
       <div class="lock-card">
-        <div class="brand-mark" style="width:52px;height:52px;font-size:18px;border-radius:16px">睇數</div>
+        <div class="brand-mark" style="width:56px;height:56px;border-radius:14px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
         <div>
-          <h1 style="margin:0;font-size:20px;font-weight:800">請輸入安全密碼</h1>
+          <h1 style="margin:0;font-size:20px;font-weight:800">LookUp$ 睇數</h1>
           <p class="muted" style="margin:4px 0 0" aria-live="polite">${statusLine}</p>
         </div>
         ${
           showForgotConfirm
             ? `<div class="card stack-sm" style="width:100%;text-align:left;background:var(--bg-surface-muted)">
                 <div style="font-size:13px;font-weight:800;color:var(--danger)">忘記密碼？Local-First 安全說明</div>
-                <p class="muted" style="margin:0;line-height:1.5">「睇數」絕不設有雲端伺服器，因此無法代為重設密碼。如確定忘記密碼，你可清除此裝置的本機資料，之後再重新匯入你的個人雲端加密 <code>.t2s.enc</code> Vault 備份。</p>
+                <p class="muted" style="margin:0;line-height:1.5">「LookUp$ 睇數」絕不設有雲端伺服器，因此無法代為重設密碼。如確定忘記密碼，你可清除此裝置的本機資料，之後再重新匯入你的個人雲端加密 <code>.t2s.enc</code> Vault 備份。</p>
                 <div class="row-gap">
                   <button type="button" class="btn btn-sm btn-secondary" data-forgot-cancel style="flex:1">返回輸入密碼</button>
                   <button type="button" class="btn btn-sm btn-danger-soft" data-forgot-confirm style="flex:1">確認清除本機並重設</button>

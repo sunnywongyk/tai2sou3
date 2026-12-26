@@ -982,7 +982,7 @@ export class Tai2Sou3App {
       <div class="app-shell">
         <aside class="desktop-sidebar" aria-label="主導覽列">
           <div class="brand-lockup">
-            <div class="brand-mark">睇數</div>
+            <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
             <div>
               <div class="brand-title">${escapeHtml(t(lang, 'brandTitle'))}</div>
               <div class="brand-sub">${escapeHtml(t(lang, 'brandSub'))} · v4.5</div>
@@ -1009,7 +1009,7 @@ export class Tai2Sou3App {
         <div class="app-main-wrap">
           <header class="top-header">
             <div class="brand-lockup">
-              <div class="brand-mark">睇數</div>
+              <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
               <div>
                 <div class="brand-title">${escapeHtml(t(lang, 'brandTitle'))}</div>
                 <div class="brand-sub">${escapeHtml(t(lang, 'brandSub'))}</div>

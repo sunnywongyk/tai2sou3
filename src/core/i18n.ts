@@ -2,8 +2,8 @@ export type AppLanguage = 'zh-HK' | 'en';
 
 const DICT: Record<AppLanguage, Record<string, string>> = {
   'zh-HK': {
-    brandTitle: '睇數',
-    brandSub: '香港個人理財引擎',
+    brandTitle: 'LookUp$ 睇數',
+    brandSub: '記賬．卡數．股票．睇實自己盤數',
     quickAdd: '+ 快速記帳',
     navDashboard: '總覽',
     navAnalytics: '報表',
@@ -31,13 +31,13 @@ const DICT: Record<AppLanguage, Record<string, string>> = {
     languageLabel: '介面語言 / Language',
     themeLabel: '支援深淺色模式與系統跟隨',
     privacySupportBtn: '私隱承諾與診斷',
-    swUpdateTitle: '睇數已下載新版本',
+    swUpdateTitle: 'LookUp$ 睇數已下載新版本',
     swUpdateDesc: '點擊立即更新套用最新離線快取。',
     swUpdateBtn: '立即更新',
   },
   en: {
-    brandTitle: 'Tai2Sou3',
-    brandSub: 'HK Personal Finance Engine',
+    brandTitle: 'LookUp$ 睇數',
+    brandSub: 'Expense · Cards · Stocks · Personal Finance',
     quickAdd: '+ Quick Record',
     navDashboard: 'Home',
     navAnalytics: 'Reports',

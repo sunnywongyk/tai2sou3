@@ -29,10 +29,13 @@ npm run cap:sync
    ```
 2. 支援 iCloud Drive / 檔案 App 開啟 `.t2s.enc` 加密備份：
    - 設定 `UIFileSharingEnabled = YES` 與 `LSSupportsOpeningDocumentsInPlace = YES`。
-3. 開啟 Xcode (`npx cap open ios`)，設定 Team Signing、Bundle ID (`hk.tai2sou3.app`) 與 App Icons（`public/icons/icon-512.png`）。
+3. 開啟 Xcode (`npx cap open ios`)，設定 Team Signing、Bundle ID (`hk.tai2sou3.app`) 與 App Store 1024×1024 圖示（`public/icons/icon-1024.png`）。
 
 ## 4. App Store Connect & Google Play Console 填報資料
 
+- **App Name**：`LookUp$ 睇數`
+- **Subtitle (iOS)**：`記賬．卡數．股票．睇實自己盤數`
+- **Keywords (iOS)**：`記帳,記賬,個人理財,信用卡,卡數,回贈,里數,股票,資產,預算,AA分帳,離線,香港`
 - **Privacy Policy URL**：`https://sunnywongyk.github.io/tai2sou3/privacy.html`
 - **Support URL**：`https://sunnywongyk.github.io/tai2sou3/support.html`
 - **App Privacy / Data Safety**：**Data Not Collected（不收集任何用戶資料）**

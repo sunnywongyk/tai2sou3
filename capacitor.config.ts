@@ -6,13 +6,13 @@
  */
 const config = {
   appId: 'hk.tai2sou3.app',
-  appName: '睇數 Tai2Sou3',
+  appName: 'LookUp$ 睇數',
   webDir: 'dist',
   bundledWebRuntime: false,
   ios: {
     contentInset: 'automatic',
     preferredContentMode: 'mobile',
-    scheme: 'Tai2Sou3',
+    scheme: 'LookUp',
   },
   android: {
     allowMixedContent: false,
@@ -26,7 +26,7 @@ const config = {
     },
     SplashScreen: {
       launchAutoHide: true,
-      backgroundColor: '#0f172a',
+      backgroundColor: '#101729',
     },
     StatusBar: {
       style: 'DARK',

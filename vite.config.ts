@@ -30,12 +30,13 @@ function tai2sou3SwPrecachePlugin(): Plugin {
           }
         }
       }
-      const hash = crypto
-        .createHash('sha256')
-        .update(precache.join('|'))
-        .digest('hex')
-        .slice(0, 10);
-      const version = `tai2sou3-pwa-v4.4-${hash}`;
+      const hasher = crypto.createHash('sha256').update(precache.join('|'));
+      for (const rel of ['./manifest.webmanifest', './icons/icon-192.png']) {
+        const fp = path.join(distDir, rel.replace(/^\.\//, ''));
+        if (fs.existsSync(fp)) hasher.update(fs.readFileSync(fp));
+      }
+      const hash = hasher.digest('hex').slice(0, 10);
+      const version = `lookup-tai2sou3-v4.5-${hash}`;
 
       const raw = fs.readFileSync(swPath, 'utf8');
       const updated = raw

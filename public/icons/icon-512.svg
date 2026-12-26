@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" fill="#0f172a"/>
-  <rect x="56" y="56" width="400" height="400" rx="92" fill="#0f766e"/>
-  <path d="M126 340 L204 256 L272 296 L386 164" fill="none" stroke="#99f6e4" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="386" cy="164" r="22" fill="#f0fdfa"/>
-  <text x="256" y="420" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'PingFang HK','Noto Sans TC',sans-serif" font-weight="800" font-size="90" fill="#f0fdfa" letter-spacing="10">睇數</text>
+  <rect width="512" height="512" fill="#101729"/>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', Arial, sans-serif" font-weight="800">
+    <text x="90" y="234" font-size="108" letter-spacing="4" fill="#F8FAFC">LOOK</text>
+    <text x="90" y="362" font-size="108" letter-spacing="4" fill="#F8FAFC">UP</text>
+    <text x="414" y="365" font-size="118" text-anchor="end" fill="#FFCC00">$</text>
+  </g>
 </svg>
