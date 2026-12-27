@@ -1,14 +1,20 @@
 import type { RecurringFrequency, RecurringTransaction } from '../../types/ledger.ts';
 import type { AppContext } from './sheetManager.ts';
-import { createUniqueId, escapeHtml, financeMoney, getLocalDateStr } from '../../core/money.ts';
+import { ALL_CURRENCIES, createUniqueId, escapeHtml, financeMoney, formatMoney, getLocalDateStr } from '../../core/money.ts';
 import { processDueSchedules, saveRecurringSchedule } from '../../core/recurring.ts';
 import { hashPin, verifyPin } from '../../core/crypto.ts';
 import { buildEncryptedCloudVault, computeStateFingerprint, inspectAndImportVault, mergeVaultStates } from '../../core/cloudSync.ts';
-import { buildDeidentifiedDiagnostics } from '../../core/ledger.ts';
+import {
+  DEFAULT_FEATURE_TOGGLES,
+  buildDeidentifiedDiagnostics,
+  findDuplicateAccounts,
+  type FeatureToggleKey,
+} from '../../core/ledger.ts';
 import { fetchLiveFxRates } from '../../core/liveFx.ts';
 import { importStatementCsv } from '../../core/reconcile.ts';
 import { getBoundVaultFilename, hasBoundVaultHandle, saveVaultToPersonalCloud } from '../../platform/bridge.ts';
 import { svgIcon } from '../icons.ts';
+import { openEditAccountSheet } from './entitySheets.ts';
 
 export function openBudgetAndSinkingSheet(ctx: AppContext): void {
   const s = ctx.getState();
@@ -210,12 +216,30 @@ export function openCategoriesManagerSheet(ctx: AppContext): void {
     Object.entries(map)
       .map(
         ([cat, subs]) => `
-        <div class="card" style="padding:10px 12px">
+        <div class="card stack-sm" style="padding:10px 12px;gap:8px">
           <div class="row-between">
             <strong>${escapeHtml(cat)} <span class="badge">${flow === 'income' ? '收入' : '支出'}</span></strong>
             <button type="button" class="btn btn-sm btn-danger-soft" data-del-cat="${flow}|${escapeHtml(cat)}">刪除主分類</button>
           </div>
-          <div class="muted" style="margin-top:4px">${subs.length ? subs.map(escapeHtml).join(' · ') : '無子分類'}</div>
+          <div class="row-gap" style="flex-wrap:wrap;gap:6px">
+            ${
+              subs.length
+                ? subs
+                    .map(
+                      (sub) => `
+                  <span class="badge" style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px">
+                    <span>${escapeHtml(sub)}</span>
+                    <button type="button" data-del-subcat="${flow}|${escapeHtml(cat)}|${escapeHtml(sub)}" aria-label="刪除子分類 ${escapeHtml(sub)}" style="background:none;border:0;color:var(--danger);cursor:pointer;padding:0;line-height:1;display:inline-flex">${svgIcon('close', 'xs')}</button>
+                  </span>`
+                    )
+                    .join('')
+                : `<span class="muted">無子分類</span>`
+            }
+          </div>
+          <form class="row-gap" style="gap:6px" data-add-subcat-form="${flow}|${escapeHtml(cat)}">
+            <input class="input" name="newSub" placeholder="新增「${escapeHtml(cat)}」子分類..." style="flex:1;padding:6px 10px;font-size:12.5px" required />
+            <button type="submit" class="btn btn-sm btn-secondary">+ 加入</button>
+          </form>
         </div>`
       )
       .join('');
@@ -256,6 +280,33 @@ export function openCategoriesManagerSheet(ctx: AppContext): void {
         await ctx.persist();
         openCategoriesManagerSheet(ctx);
         ctx.showToast(`已更新分類「${mainCat}」`);
+      });
+
+      panel.querySelectorAll<HTMLFormElement>('[data-add-subcat-form]').forEach((f) => {
+        f.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const [flow, cat] = (f.dataset.addSubcatForm || '').split('|');
+          const fd = new FormData(f);
+          const newSub = String(fd.get('newSub') || '').trim();
+          if (!newSub) return;
+          const map = flow === 'income' ? s.customIncomeCategories : s.customCategories;
+          map[cat] = [...new Set([...(map[cat] || []), newSub])];
+          await ctx.persist();
+          openCategoriesManagerSheet(ctx);
+          ctx.showToast(`已新增子分類「${cat} · ${newSub}」`);
+        });
+      });
+
+      panel.querySelectorAll<HTMLElement>('[data-del-subcat]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const [flow, cat, sub] = (b.dataset.delSubcat || '').split('|');
+          const map = flow === 'income' ? s.customIncomeCategories : s.customCategories;
+          if (!map[cat]) return;
+          map[cat] = map[cat].filter((x) => x !== sub);
+          await ctx.persist();
+          openCategoriesManagerSheet(ctx);
+          ctx.showToast(`已刪除子分類「${sub}」`);
+        });
       });
 
       panel.querySelectorAll<HTMLElement>('[data-del-cat]').forEach((b) => {
@@ -354,28 +405,98 @@ export function openBrokersFeeSheet(ctx: AppContext): void {
   ctx.openSheet(
     '券商港股／美股專屬費率管理',
     `
-      <form id="sheet-brokers-form" class="stack-md">
-        ${s.brokers
-          .map((b) => {
-            const u = b.usFeeProfile || {};
-            return `
-            <section class="card stack-sm" style="padding:12px">
-              <strong>${escapeHtml(b.name)}</strong>
-              <div class="form-grid-2">
-                <label class="field"><span class="field-label">港股平台費 (HKD)</span><input class="input tabular-nums" name="hk_plat_${escapeHtml(b.id)}" type="number" step="0.01" value="${b.platformFee}" /></label>
-                <label class="field"><span class="field-label">美股每股佣金 (USD)</span><input class="input tabular-nums" name="us_share_${escapeHtml(b.id)}" type="number" step="0.0001" value="${u.perShareFee ?? 0}" /></label>
-              </div>
-              <div class="form-grid-2">
-                <label class="field"><span class="field-label">美股最低佣金 (USD)</span><input class="input tabular-nums" name="us_min_${escapeHtml(b.id)}" type="number" step="0.01" value="${u.minCommission ?? 0}" /></label>
-                <label class="field"><span class="field-label">美股單筆上限 (%)</span><input class="input tabular-nums" name="us_cap_${escapeHtml(b.id)}" type="number" step="0.01" value="${u.maxPctOfNotional ? (u.maxPctOfNotional * 100).toFixed(2) : ''}" placeholder="如 0.5" /></label>
-              </div>
-            </section>`;
-          })
-          .join('')}
-        <button type="submit" class="btn btn-primary btn-block">儲存所有券商費率</button>
-      </form>
+      <div class="stack-md">
+        <form id="sheet-add-broker-form" class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px">
+          <strong style="font-size:13px">+ 新增自訂券商</strong>
+          <label class="field">
+            <span class="field-label">券商名稱</span>
+            <input class="input" name="newBrokerName" required placeholder="例如：輝立證券 Phillip / uSMART 盈立 / Charles Schwab" />
+          </label>
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">港股平台費 (HKD)</span><input class="input tabular-nums" name="newHkPlat" type="number" step="0.01" min="0" value="15" /></label>
+            <label class="field"><span class="field-label">港股最低佣金 (HKD)</span><input class="input tabular-nums" name="newHkMinComm" type="number" step="0.01" min="0" value="0" /></label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">美股每股佣金 (USD)</span><input class="input tabular-nums" name="newUsShare" type="number" step="0.0001" min="0" value="0.0049" /></label>
+            <label class="field"><span class="field-label">美股最低佣金 (USD)</span><input class="input tabular-nums" name="newUsMin" type="number" step="0.01" min="0" value="0.99" /></label>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">新增自訂券商</button>
+        </form>
+
+        <form id="sheet-brokers-form" class="stack-md">
+          ${s.brokers
+            .map((b) => {
+              const u = b.usFeeProfile || {};
+              return `
+              <section class="card stack-sm" style="padding:12px">
+                <div class="row-between">
+                  <strong>${escapeHtml(b.name)}${b.isDefault ? '' : ' <span class="badge accent">自訂</span>'}</strong>
+                  ${!b.isDefault ? `<button type="button" class="btn btn-sm btn-danger-soft" data-del-broker="${escapeHtml(b.id)}">刪除</button>` : ''}
+                </div>
+                <div class="form-grid-2">
+                  <label class="field"><span class="field-label">港股平台費 (HKD)</span><input class="input tabular-nums" name="hk_plat_${escapeHtml(b.id)}" type="number" step="0.01" value="${b.platformFee}" /></label>
+                  <label class="field"><span class="field-label">美股每股佣金 (USD)</span><input class="input tabular-nums" name="us_share_${escapeHtml(b.id)}" type="number" step="0.0001" value="${u.perShareFee ?? 0}" /></label>
+                </div>
+                <div class="form-grid-2">
+                  <label class="field"><span class="field-label">美股最低佣金 (USD)</span><input class="input tabular-nums" name="us_min_${escapeHtml(b.id)}" type="number" step="0.01" value="${u.minCommission ?? 0}" /></label>
+                  <label class="field"><span class="field-label">美股單筆上限 (%)</span><input class="input tabular-nums" name="us_cap_${escapeHtml(b.id)}" type="number" step="0.01" value="${u.maxPctOfNotional ? (u.maxPctOfNotional * 100).toFixed(2) : ''}" placeholder="如 0.5" /></label>
+                </div>
+              </section>`;
+            })
+            .join('')}
+          <button type="submit" class="btn btn-primary btn-block">儲存所有券商費率</button>
+        </form>
+      </div>
     `,
     (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-add-broker-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const name = String(fd.get('newBrokerName') || '').trim();
+        if (!name) return;
+        const hkPlat = Math.max(0, Number(fd.get('newHkPlat') || 0));
+        const hkMinComm = Math.max(0, Number(fd.get('newHkMinComm') || 0));
+        const usShare = Math.max(0, Number(fd.get('newUsShare') || 0));
+        const usMin = Math.max(0, Number(fd.get('newUsMin') || 0));
+        s.brokers.push({
+          id: createUniqueId('brk'),
+          name,
+          platformFee: hkPlat,
+          minComm: hkMinComm,
+          commRate: hkMinComm > 0 ? 0.0003 : 0,
+          stampRate: 0.001,
+          levyRate: 0.000085,
+          isDefault: false,
+          usFeeProfile: {
+            configured: true,
+            perShareFee: usShare,
+            minCommission: usMin,
+            platformFee: 0,
+            maxPctOfNotional: 0.005,
+          },
+        });
+        await ctx.persist();
+        ctx.render();
+        openBrokersFeeSheet(ctx);
+        ctx.showToast(`已新增自訂券商「${name}」`);
+      });
+
+      panel.querySelectorAll<HTMLElement>('[data-del-broker]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const brokerId = btn.dataset.delBroker || '';
+          const inUse = s.accounts.some((a) => a.brokerId === brokerId);
+          if (inUse) {
+            ctx.showToast('尚有證券戶口套用此券商費率，請先切換該戶口的券商再刪除', { isError: true });
+            return;
+          }
+          s.brokers = s.brokers.filter((b) => b.id !== brokerId);
+          await ctx.persist();
+          ctx.render();
+          openBrokersFeeSheet(ctx);
+          ctx.showToast('已刪除自訂券商');
+        });
+      });
+
       panel.querySelector<HTMLFormElement>('#sheet-brokers-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
@@ -752,3 +873,201 @@ export function openPrivacyAndLegalSheet(ctx: AppContext): void {
     }
   );
 }
+
+export function openTagsManagerSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const usageCount = (tg: string) => s.transactions.filter((t) => (t.tags || []).includes(tg)).length;
+  ctx.openSheet(
+    '常用 #標籤管理',
+    `
+      <div class="stack-md">
+        <form id="sheet-add-tag-form" class="row-gap" style="gap:8px">
+          <input class="input" name="tagName" placeholder="輸入新常用標籤（如：日本旅行、裝修）" style="flex:1" required />
+          <button type="submit" class="btn btn-primary btn-sm">+ 新增</button>
+        </form>
+        <p class="muted" style="margin:0">常用標籤會在快速記帳與編輯交易頁下方顯示為一鍵點選膠囊。</p>
+        <div class="stack-sm">
+          ${
+            s.tags.length === 0
+              ? `<div class="muted">尚未建立常用標籤。</div>`
+              : s.tags
+                  .map(
+                    (tg) => `
+                  <div class="row-between card" style="padding:10px 12px">
+                    <div>
+                      <strong>#${escapeHtml(tg)}</strong>
+                      <span class="muted" style="margin-left:6px">已用於 ${usageCount(tg)} 筆交易</span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-danger-soft" data-del-tag="${escapeHtml(tg)}">刪除</button>
+                  </div>`
+                  )
+                  .join('')
+          }
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-add-tag-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const raw = String(new FormData(ev.target as HTMLFormElement).get('tagName') || '')
+          .replace(/^#+/, '')
+          .trim();
+        if (!raw) return;
+        if (!s.tags.includes(raw)) {
+          s.tags.push(raw);
+          await ctx.persist();
+          ctx.render();
+          ctx.showToast(`已新增常用標籤 #${raw}`);
+        }
+        openTagsManagerSheet(ctx);
+      });
+      panel.querySelectorAll<HTMLElement>('[data-del-tag]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const tg = btn.dataset.delTag || '';
+          s.tags = s.tags.filter((x) => x !== tg);
+          await ctx.persist();
+          ctx.render();
+          openTagsManagerSheet(ctx);
+          ctx.showToast(`已由常用清單移除 #${tg}（舊交易紀錄不受影響）`);
+        });
+      });
+    }
+  );
+}
+
+export function openCurrenciesSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const enabled = s.enabledCurrencies || { HKD: true };
+  ctx.openSheet(
+    '啟用貨幣篩選',
+    `
+      <div class="stack-md">
+        <p class="muted" style="margin:0">只勾選常用貨幣，讓記帳與新增戶口時的幣種下拉選單更精簡（HKD 港幣為基準貨幣，永久啟用）。</p>
+        <div class="stack-sm">
+          ${ALL_CURRENCIES.map((c) => {
+            const isChecked = c.base || enabled[c.code] !== false;
+            const rate = Number(s.fxManualOverrides[c.code] || s.fxRates[c.code] || 1);
+            return `
+              <label class="row-between card" style="padding:10px 12px;cursor:${c.base ? 'default' : 'pointer'}">
+                <div>
+                  <strong>${escapeHtml(c.code)}</strong> <span class="muted">${escapeHtml(c.name)}</span>
+                  <div class="muted tabular-nums" style="font-size:11px">${c.base ? '基準貨幣（1.0000）' : `1 ${c.code} ≈ ${rate.toFixed(4)} HKD`}</div>
+                </div>
+                <input type="checkbox" data-toggle-currency="${escapeHtml(c.code)}" ${isChecked ? 'checked' : ''} ${c.base ? 'disabled' : ''} />
+              </label>`;
+          }).join('')}
+        </div>
+        <button type="button" class="btn btn-secondary btn-block" data-goto-fx-from-ccy>${svgIcon('globe', 'xs')}<span>前往同步／手動鎖定匯率</span></button>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelectorAll<HTMLInputElement>('[data-toggle-currency]').forEach((cb) => {
+        cb.addEventListener('change', async () => {
+          const code = cb.dataset.toggleCurrency || '';
+          if (!code || code === 'HKD') return;
+          s.enabledCurrencies = { HKD: true, ...(s.enabledCurrencies || {}), [code]: cb.checked };
+          await ctx.persist();
+          ctx.render();
+          ctx.showToast(cb.checked ? `已啟用貨幣 ${code}` : `已隱藏貨幣 ${code}`);
+        });
+      });
+      panel.querySelector('[data-goto-fx-from-ccy]')?.addEventListener('click', () => openFxSheet(ctx));
+    }
+  );
+}
+
+export function openFeatureTogglesSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const ft = { ...DEFAULT_FEATURE_TOGGLES, ...(s.featureToggles || {}) };
+  const rows: Array<{ key: FeatureToggleKey; label: string; desc: string }> = [
+    { key: 'stocks', label: '證券持倉與股票買賣', desc: '隱藏資產頁「證券持倉」、記帳頁「股票」分頁與股票流水篩選' },
+    { key: 'budget', label: '月度預算與超支提醒', desc: '隱藏總覽月度預算進度條及分析頁「預算與預測」分頁' },
+    { key: 'tags', label: '交易標籤與標籤統計', desc: '隱藏記帳標籤欄位、常用標籤管理及分析頁「標籤與報銷」分頁' },
+    { key: 'notes', label: '交易備註欄位', desc: '隱藏編輯交易時的備註欄' },
+    { key: 'subscription', label: '訂閱篩選與定期交易', desc: '隱藏總覽「訂閱」篩選、記帳頁「設為定期」與設定頁定期排程區塊' },
+    { key: 'calendarHoliday', label: '香港公眾假期標註', desc: '隱藏流水日期列的香港公眾假期標註與相關設定項' },
+  ];
+  ctx.openSheet(
+    '功能模組開關',
+    `
+      <div class="stack-md">
+        <p class="muted" style="margin:0">關閉後只會隱藏介面入口，不會刪除任何既有資料或改變帳本結餘，隨時可重新開啟。</p>
+        <div class="stack-sm">
+          ${rows
+            .map(
+              (r) => `
+            <label class="row-between card" style="padding:11px 12px;cursor:pointer;gap:12px">
+              <div>
+                <strong style="font-size:13.5px">${escapeHtml(r.label)}</strong>
+                <div class="muted" style="font-size:11.5px;margin-top:2px">${escapeHtml(r.desc)}</div>
+              </div>
+              <input type="checkbox" data-feature-toggle="${r.key}" ${ft[r.key] !== false ? 'checked' : ''} />
+            </label>`
+            )
+            .join('')}
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelectorAll<HTMLInputElement>('[data-feature-toggle]').forEach((cb) => {
+        cb.addEventListener('change', async () => {
+          const key = cb.dataset.featureToggle as FeatureToggleKey;
+          s.featureToggles = { ...DEFAULT_FEATURE_TOGGLES, ...(s.featureToggles || {}), [key]: cb.checked };
+          if (key === 'stocks' && !cb.checked && s.txTypeFilter === 'stock') s.txTypeFilter = 'all';
+          if (key === 'subscription' && !cb.checked && s.txTypeFilter === 'subscription') s.txTypeFilter = 'all';
+          await ctx.persist();
+          ctx.render();
+          ctx.showToast(cb.checked ? '已啟用該功能模組' : '已隱藏該功能入口（資料完整保留）');
+        });
+      });
+    }
+  );
+}
+
+export function openDuplicateAccountsSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const groups = findDuplicateAccounts(s);
+  ctx.openSheet(
+    '疑似重複戶口檢查',
+    `
+      <div class="stack-md">
+        ${
+          groups.length === 0
+            ? `<div class="alert-banner info"><div><strong class="inline-icon-label">${svgIcon('check', 'sm')}<span>未發現重複戶口</span></strong><div class="muted" style="margin-top:2px">目前全部 ${s.accounts.length} 個戶口名稱均為唯一。</div></div></div>`
+            : `<p class="muted" style="margin:0">發現 <strong>${groups.length} 組</strong>同名的疑似重複戶口。你可點「管理」更名區分，或刪除無交易紀錄的空戶口。</p>
+               <div class="stack-sm">
+                 ${groups
+                   .map(
+                     (g) => `
+                   <div class="card stack-sm" style="padding:12px">
+                     <strong style="color:var(--warning)">重複名稱：${escapeHtml(g.accounts[0]?.account.name || g.normalizedName)}（共 ${g.accounts.length} 個）</strong>
+                     ${g.accounts
+                       .map(
+                         ({ account, txCount }) => `
+                       <div class="row-between" style="padding-top:6px;border-top:1px solid var(--border-subtle);font-size:13px">
+                         <div>
+                           <strong>${escapeHtml(account.name)}</strong> <span class="badge">${escapeHtml(account.currency)}</span>
+                           <div class="muted tabular-nums">結餘 ${formatMoney(account.balance, { currency: account.currency, respectPrivacy: false })} · ${txCount} 筆關聯交易</div>
+                         </div>
+                         <button type="button" class="btn btn-sm btn-secondary" data-manage-dup-acc="${escapeHtml(account.id)}">管理</button>
+                       </div>`
+                       )
+                       .join('')}
+                   </div>`
+                   )
+                   .join('')}
+               </div>`
+        }
+      </div>
+    `,
+    (panel) => {
+      panel.querySelectorAll<HTMLElement>('[data-manage-dup-acc]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const accId = btn.dataset.manageDupAcc || '';
+          if (accId) openEditAccountSheet(ctx, accId);
+        });
+      });
+    }
+  );
+}
+

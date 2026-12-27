@@ -1,7 +1,8 @@
 import type { LedgerState, ThemeMode } from '../../types/ledger.ts';
 import type { LocalSnapshotRecord, StorageHealthReport } from '../../core/storage.ts';
+import { findDuplicateAccounts, isFeatureEnabled } from '../../core/ledger.ts';
 import { getBoundVaultFilename, getPlatformCapabilities, hasBoundVaultHandle } from '../../platform/bridge.ts';
-import { escapeHtml, formatMoney } from '../../core/money.ts';
+import { ALL_CURRENCIES, escapeHtml, formatMoney, getActiveCurrencies } from '../../core/money.ts';
 import { resolveLanguage, t } from '../../core/i18n.ts';
 import { svgIcon } from '../icons.ts';
 
@@ -14,6 +15,11 @@ export function renderSettingsView(
   const caps = getPlatformCapabilities();
   const boundName = getBoundVaultFilename();
   const lang = resolveLanguage(state.generalSettings.language);
+  const tagsEnabled = isFeatureEnabled(state, 'tags');
+  const subEnabled = isFeatureEnabled(state, 'subscription');
+  const holidayEnabled = isFeatureEnabled(state, 'calendarHoliday');
+  const activeCurrenciesCount = getActiveCurrencies(state.enabledCurrencies).length;
+  const dupCount = findDuplicateAccounts(state).length;
 
   return `
     <div class="stack-md">
@@ -85,6 +91,22 @@ export function renderSettingsView(
             </select>
           </label>
           <label class="row-between" style="cursor:pointer">
+            <span style="font-size:13px;font-weight:600">流水帳顯示交易紀錄時間（HH:mm）</span>
+            <input type="checkbox" data-toggle-setting="showTxTime" ${state.generalSettings.showTxTime ? 'checked' : ''} />
+          </label>
+          <label class="row-between" style="cursor:pointer">
+            <span style="font-size:13px;font-weight:600">將投資買入金額計入現金流支出</span>
+            <input type="checkbox" data-toggle-setting="includeInvestInExpense" ${state.generalSettings.includeInvestInExpense ? 'checked' : ''} />
+          </label>
+          ${
+            holidayEnabled
+              ? `<label class="row-between" style="cursor:pointer">
+                  <span style="font-size:13px;font-weight:600">於流水日期列標註香港公眾假期</span>
+                  <input type="checkbox" data-toggle-setting="showHkHolidays" ${state.generalSettings.showHkHolidays !== false ? 'checked' : ''} />
+                </label>`
+              : ''
+          }
+          <label class="row-between" style="cursor:pointer">
             <span style="font-size:13px;font-weight:600">代墊待報銷支出不計入個人預算</span>
             <input type="checkbox" data-toggle-setting="hideReimbursableFromBudget" ${state.generalSettings.hideReimbursableFromBudget ? 'checked' : ''} />
           </label>
@@ -134,14 +156,18 @@ export function renderSettingsView(
           </div>
         </section>
 
-        <!-- Personalization: Categories, Templates, Brokers, CSV -->
+        <!-- Personalization: Categories, Tags, Templates, Brokers, Currencies, Feature Toggles, Duplicate Check, CSV -->
         <section class="card stack-sm">
-          <h2 class="section-title">個人化設定、CSV 匯出與銀行帳單匯入</h2>
-          <p class="muted" style="margin:0">管理自訂分類、常用範本、券商港美股收費、銀行 CSV 模糊去重匯入，以及 Excel / Numbers 報稅專用 UTF-8 BOM CSV 匯出。</p>
-          <div class="row-gap" style="margin-top:4px">
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-categories-sheet">${svgIcon('tag', 'xs')}<span>自訂分類</span></button>
+          <h2 class="section-title">個人化設定、模組開關與資料工具</h2>
+          <p class="muted" style="margin:0">管理分類／子分類、常用標籤、啟用貨幣、功能模組開關、自訂券商、重複戶口檢查，以及銀行 CSV 匯入匯出。</p>
+          <div class="row-gap" style="margin-top:4px;flex-wrap:wrap">
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-categories-sheet">${svgIcon('tag', 'xs')}<span>分類與子分類</span></button>
+            ${tagsEnabled ? `<button type="button" class="btn btn-secondary btn-sm" data-action="open-tags-sheet">${svgIcon('tag', 'xs')}<span>常用標籤 (${state.tags.length})</span></button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-action="open-templates-sheet">${svgIcon('bolt', 'xs')}<span>常用範本 (${state.quickTemplates.length})</span></button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-brokers-sheet">${svgIcon('broker', 'xs')}<span>券商費率</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-brokers-sheet">${svgIcon('broker', 'xs')}<span>券商費率 (${state.brokers.length})</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-currencies-sheet">${svgIcon('globe', 'xs')}<span>啟用貨幣 (${activeCurrenciesCount}/${ALL_CURRENCIES.length})</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-feature-toggles-sheet">${svgIcon('sliders', 'xs')}<span>功能模組開關</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-duplicate-accounts-sheet">${svgIcon('check', 'xs')}<span>檢查重複戶口${dupCount > 0 ? ` (${dupCount})` : ''}</span></button>
             <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-csv-import">${svgIcon('file', 'xs')}<span>CSV 匯入</span></button>
             <button type="button" class="btn btn-secondary btn-sm" data-action="export-all-csv">${svgIcon('table', 'xs')}<span>匯出全部流水 CSV</span></button>
             <input id="csv-file-input" type="file" accept=".csv,text/csv" class="hidden" />
@@ -149,33 +175,37 @@ export function renderSettingsView(
         </section>
 
         <!-- Recurring Schedules -->
-        <section class="card stack-sm">
-          <div class="row-between">
-            <h2 class="section-title">定期交易排程（${state.recurringTransactions.length}）</h2>
-            <button type="button" class="btn btn-primary btn-sm" data-action="open-add-recurring">+ 新增定期</button>
-          </div>
-          ${
-            state.recurringTransactions.length === 0
-              ? `<div class="muted">尚未設定定期交易（支援每日／每週／每月／每年及指定重覆次數）。</div>`
-              : state.recurringTransactions
-                  .map(
-                    (r) => `
-                  <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:13px;flex-wrap:wrap">
-                    <div>
-                      <strong>${escapeHtml(r.title)}</strong>${r.paused ? ` <span class="badge warning">已暫停</span>` : ''}
-                      <div class="muted">${r.frequency} · 下次 ${r.nextDate || '已完成'}${r.endMode === 'count' ? ` · ${r.postedCount}/${r.totalCount} 次` : ''}</div>
-                    </div>
-                    <div class="row-gap">
-                      <span class="tabular-nums" style="font-weight:700">${formatMoney(r.amount, { respectPrivacy: false })}</span>
-                      <button type="button" class="btn btn-sm btn-secondary" data-edit-recurring="${escapeHtml(r.id)}">編輯</button>
-                      <button type="button" class="btn btn-sm btn-secondary" data-toggle-recurring="${escapeHtml(r.id)}">${r.paused ? '恢復' : '暫停'}</button>
-                      <button type="button" class="btn btn-sm btn-danger-soft" data-delete-recurring="${escapeHtml(r.id)}">刪除</button>
-                    </div>
-                  </div>`
-                  )
-                  .join('')
-          }
-        </section>
+        ${
+          subEnabled
+            ? `<section class="card stack-sm">
+                <div class="row-between">
+                  <h2 class="section-title">定期交易排程（${state.recurringTransactions.length}）</h2>
+                  <button type="button" class="btn btn-primary btn-sm" data-action="open-add-recurring">+ 新增定期</button>
+                </div>
+                ${
+                  state.recurringTransactions.length === 0
+                    ? `<div class="muted">尚未設定定期交易（支援每日／每週／每月／每年及指定重覆次數）。</div>`
+                    : state.recurringTransactions
+                        .map(
+                          (r) => `
+                        <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:13px;flex-wrap:wrap">
+                          <div>
+                            <strong>${escapeHtml(r.title)}</strong>${r.paused ? ` <span class="badge warning">已暫停</span>` : ''}
+                            <div class="muted">${r.frequency} · 下次 ${r.nextDate || '已完成'}${r.endMode === 'count' ? ` · ${r.postedCount}/${r.totalCount} 次` : ''}</div>
+                          </div>
+                          <div class="row-gap">
+                            <span class="tabular-nums" style="font-weight:700">${formatMoney(r.amount, { respectPrivacy: false })}</span>
+                            <button type="button" class="btn btn-sm btn-secondary" data-edit-recurring="${escapeHtml(r.id)}">編輯</button>
+                            <button type="button" class="btn btn-sm btn-secondary" data-toggle-recurring="${escapeHtml(r.id)}">${r.paused ? '恢復' : '暫停'}</button>
+                            <button type="button" class="btn btn-sm btn-danger-soft" data-delete-recurring="${escapeHtml(r.id)}">刪除</button>
+                          </div>
+                        </div>`
+                        )
+                        .join('')
+                }
+              </section>`
+            : ''
+        }
 
         <!-- FX Manual Locks & Live Sync -->
         <section class="card stack-sm">

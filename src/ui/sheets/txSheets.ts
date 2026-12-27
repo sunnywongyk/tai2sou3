@@ -1,25 +1,41 @@
 import type { LedgerState, RecurringFrequency, Transaction } from '../../types/ledger.ts';
 import type { AppContext } from './sheetManager.ts';
 import {
-  ALL_CURRENCIES,
   createUniqueId,
   escapeHtml,
   evalSafeAmountExpression,
   financeMoney,
   formatCrossFxQuote,
+  getActiveCurrencies,
   getCurrencyRate,
   getLocalDateStr,
 } from '../../core/money.ts';
-import { commitTransaction, duplicateTransaction, editTransaction, softDeleteTransaction } from '../../core/ledger.ts';
+import { commitTransaction, duplicateTransaction, editTransaction, isFeatureEnabled, softDeleteTransaction } from '../../core/ledger.ts';
 import { computeCardRebate } from '../../core/cards.ts';
 import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, normalizeTicker } from '../../core/stocks.ts';
 import { addRecurringDate, saveRecurringSchedule } from '../../core/recurring.ts';
 import { buildMerchantMemory, findMerchantMemory, settleSplitBillPeerShare } from '../../core/merchantMemory.ts';
 import { triggerHapticLight } from '../../platform/bridge.ts';
 import { accountTypeTag, svgIcon } from '../icons.ts';
+import { openAddAccountSheet, openAddCardSheet } from './entitySheets.ts';
 
-export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTemplates'][number]): void {
+export interface AddTxInitialOptions {
+  mode?: 'expense' | 'income' | 'transfer' | 'repay' | 'cashout' | 'stock';
+  cardId?: string;
+  accountId?: string;
+}
+
+export function openAddTxSheet(
+  ctx: AppContext,
+  preset?: LedgerState['quickTemplates'][number],
+  initialOpts?: AddTxInitialOptions
+): void {
   const state = ctx.getState();
+  const stocksEnabled = isFeatureEnabled(state, 'stocks');
+  const tagsEnabled = isFeatureEnabled(state, 'tags');
+  const subEnabled = isFeatureEnabled(state, 'subscription');
+  const startMode = initialOpts?.mode || preset?.flowType || 'expense';
+
   const accOpts = state.accounts
     .filter((a) => a.type !== 'loan')
     .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${escapeHtml(a.name)} (${a.currency})</option>`)
@@ -36,21 +52,41 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
     cashCards
       .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}（可用 $${c.rebateBalance.toFixed(2)}）</option>`)
       .join('');
-  const curOpts = ALL_CURRENCIES.map((c) => `<option value="${c.code}">${c.code} ${c.name}</option>`).join('');
+  const curOpts = getActiveCurrencies(state.enabledCurrencies, preset?.originalCurrency ? [preset.originalCurrency] : [])
+    .map((c) => `<option value="${c.code}" ${preset?.originalCurrency === c.code ? 'selected' : ''}>${c.code} ${c.name}</option>`)
+    .join('');
+  const presetTagChipsHtml =
+    tagsEnabled && state.tags.length > 0
+      ? `<div class="row-gap" style="flex-wrap:wrap;gap:6px;margin-top:4px">${state.tags
+          .map(
+            (tg) =>
+              `<button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px;border-radius:999px" data-append-tag="${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`
+          )
+          .join('')}</div>`
+      : '';
+
+  const modeTabs: Array<[string, string]> = [
+    ['expense', '支出'],
+    ['income', '收入'],
+    ['transfer', '轉帳'],
+    ['repay', '還卡數'],
+    ['cashout', '套現'],
+    ...(stocksEnabled ? ([['stock', '股票']] as Array<[string, string]>) : []),
+  ];
 
   ctx.openSheet(
     '快速記帳',
     `
       <form id="sheet-add-tx-form" class="stack-md">
-        <div class="seg-tabs seg-tabs-6">
-          <button type="button" class="seg-tab active" data-tx-mode="expense">支出</button>
-          <button type="button" class="seg-tab" data-tx-mode="income">收入</button>
-          <button type="button" class="seg-tab" data-tx-mode="transfer">轉帳</button>
-          <button type="button" class="seg-tab" data-tx-mode="repay">還卡數</button>
-          <button type="button" class="seg-tab" data-tx-mode="cashout">套現</button>
-          <button type="button" class="seg-tab" data-tx-mode="stock">股票</button>
+        <div class="seg-tabs seg-tabs-full">
+          ${modeTabs
+            .map(
+              ([m, label]) =>
+                `<button type="button" class="seg-tab ${startMode === m ? 'active' : ''}" data-tx-mode="${m}">${label}</button>`
+            )
+            .join('')}
         </div>
-        <input type="hidden" name="mode" value="${preset?.flowType || 'expense'}" />
+        <input type="hidden" name="mode" value="${escapeHtml(startMode)}" />
 
         <label class="field">
           <span class="field-label">交易日期</span>
@@ -78,10 +114,16 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
               <select class="select" name="subcategory"></select>
             </label>
           </div>
-          <label class="field">
-            <span class="field-label">付款／入帳來源</span>
+          <div class="field">
+            <div class="row-between" style="gap:6px">
+              <span class="field-label">付款／入帳來源</span>
+              <div class="row-gap" style="gap:6px">
+                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>+ 新增戶口</button>
+                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-card>+ 新增信用卡</button>
+              </div>
+            </div>
             <select class="select" name="accountRef">${accOpts}${cardOpts}</select>
-          </label>
+          </div>
           <div data-refund-link-wrap class="field hidden">
             <span class="field-label">連結原信用卡消費（退款時自動按比例沖回回贈／里數）</span>
             <select class="select" name="refundOfTxId"><option value="">不連結（一般信用卡退款）</option></select>
@@ -102,16 +144,21 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
             <datalist id="tx-merchant-datalist"></datalist>
             <span class="muted hidden" data-merchant-hint style="color:var(--positive);font-size:11px"></span>
           </label>
-          <div class="form-grid-2">
-            <label class="field">
-              <span class="field-label">標籤（逗號分隔）</span>
-              <input class="input" name="tags" placeholder="日常, 旅行, 報銷" value="${escapeHtml((preset?.tags || []).join(', '))}" />
-            </label>
+          <div class="${tagsEnabled ? 'form-grid-2' : ''}">
+            ${
+              tagsEnabled
+                ? `<label class="field">
+                    <span class="field-label">標籤（逗號分隔或點選下方膠囊）</span>
+                    <input class="input" name="tags" placeholder="日常, 旅行, 報銷" value="${escapeHtml((preset?.tags || []).join(', '))}" />
+                  </label>`
+                : `<input type="hidden" name="tags" value="" />`
+            }
             <label class="field">
               <span class="field-label">結單實扣港幣（選填，外幣用）</span>
               <input class="input tabular-nums" name="actualHKD" type="number" step="0.01" placeholder="留空按匯率換算" />
             </label>
           </div>
+          ${presetTagChipsHtml}
           <div class="chart-tooltip-bar" data-live-tx-preview>輸入金額以即時試算折算港幣、外幣費與信用卡回贈</div>
           <div class="row-gap" style="flex-wrap:wrap">
             <label class="row-gap" style="font-size:13px;cursor:pointer" data-aa-toggle-wrap>
@@ -120,7 +167,7 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
             <label class="row-gap" style="font-size:13px;cursor:pointer">
               <input type="checkbox" name="reimbursable" /> <span>代墊待報銷</span>
             </label>
-            <label class="row-gap" style="font-size:13px;cursor:pointer">
+            <label class="row-gap ${subEnabled ? '' : 'hidden'}" style="font-size:13px;cursor:pointer">
               <input type="checkbox" name="makeRecurring" /> <span>設為定期交易</span>
             </label>
             <label class="row-gap" style="font-size:13px;cursor:pointer">
@@ -155,6 +202,10 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
         </div>
 
         <div data-pane="transfer" class="stack-sm hidden">
+          <div class="row-between">
+            <span class="muted">戶口間內部轉帳或償還貸款</span>
+            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>+ 新增戶口</button>
+          </div>
           <div class="form-grid-2">
             <label class="field"><span class="field-label">轉出戶口</span><select class="select" name="fromAcc">${allAccOpts}</select></label>
             <label class="field"><span class="field-label">轉入戶口（可選貸款）</span><select class="select" name="toAcc">${allAccOpts}</select></label>
@@ -168,11 +219,28 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
         </div>
 
         <div data-pane="repay" class="stack-sm hidden">
+          <div class="row-between">
+            <span class="muted">由銀行戶口償還信用卡結欠</span>
+            <div class="row-gap" style="gap:6px">
+              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>+ 戶口</button>
+              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-card>+ 信用卡</button>
+            </div>
+          </div>
           <div class="form-grid-2">
             <label class="field"><span class="field-label">扣款戶口</span><select class="select" name="repayAcc">${allAccOpts}</select></label>
             <label class="field"><span class="field-label">還款信用卡</span><select class="select" name="repayCard">${state.creditCards.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (欠 $${(c.billedAmount + c.unbilledAmount).toFixed(0)})</option>`).join('')}</select></label>
           </div>
-          <label class="field"><span class="field-label">還款金額 (HKD)</span><input class="input tabular-nums" name="repayAmt" type="number" step="0.01" placeholder="0.00" /></label>
+          <div class="field">
+            <div class="row-between" style="flex-wrap:wrap;gap:6px">
+              <span class="field-label">還款金額 (HKD)</span>
+              <div class="row-gap" style="gap:6px">
+                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-fill-card-debt="billed">填入已出結欠</button>
+                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-fill-card-debt="total">填入全部欠款</button>
+              </div>
+            </div>
+            <input class="input tabular-nums" name="repayAmt" type="number" step="0.01" placeholder="0.00" />
+            <span class="muted tabular-nums" data-repay-debt-hint style="font-size:11px"></span>
+          </div>
         </div>
 
         <div data-pane="cashout" class="stack-sm hidden">
@@ -435,6 +503,94 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
       panel.querySelectorAll<HTMLElement>('[data-tx-mode]').forEach((b) => {
         b.addEventListener('click', () => switchMode(b.dataset.txMode || 'expense'));
       });
+
+      // Clickable #tag chips
+      const tagsInput = form.querySelector<HTMLInputElement>('input[name="tags"]');
+      panel.querySelectorAll<HTMLElement>('[data-append-tag]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          if (!tagsInput) return;
+          const tg = chip.dataset.appendTag || '';
+          if (!tg) return;
+          const existing = tagsInput.value
+            .split(/[,，]/)
+            .map((x) => x.trim())
+            .filter(Boolean);
+          if (existing.includes(tg)) {
+            tagsInput.value = existing.filter((x) => x !== tg).join(', ');
+          } else {
+            tagsInput.value = [...existing, tg].join(', ');
+          }
+        });
+      });
+
+      // Inline + 新增戶口 / + 新增信用卡
+      panel.querySelectorAll<HTMLElement>('[data-inline-add-account]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const curMode = modeInput.value as AddTxInitialOptions['mode'];
+          openAddAccountSheet(ctx, (newAccId) => {
+            openAddTxSheet(ctx, preset, { mode: curMode, accountId: newAccId });
+          });
+        });
+      });
+      panel.querySelectorAll<HTMLElement>('[data-inline-add-card]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const curMode = modeInput.value as AddTxInitialOptions['mode'];
+          openAddCardSheet(ctx, (newCardId) => {
+            openAddTxSheet(ctx, preset, { mode: curMode, cardId: newCardId });
+          });
+        });
+      });
+
+      // Repay card quick fill (fillCardDebt) + live hint
+      const repayCardSel = form.querySelector<HTMLSelectElement>('select[name="repayCard"]');
+      const repayAmtInput = form.querySelector<HTMLInputElement>('input[name="repayAmt"]');
+      const repayDebtHint = panel.querySelector<HTMLElement>('[data-repay-debt-hint]');
+      const coCardSel = form.querySelector<HTMLSelectElement>('select[name="coCard"]');
+      const updateRepayDebtHint = () => {
+        if (!repayCardSel || !repayDebtHint) return;
+        const c = ctx.getState().creditCards.find((x) => x.id === repayCardSel.value);
+        if (!c) {
+          repayDebtHint.textContent = '請先新增信用卡';
+          return;
+        }
+        repayDebtHint.textContent = `已出月結單結欠 $${c.billedAmount.toFixed(2)} · 未出帳單 $${c.unbilledAmount.toFixed(2)} · 合計 $${financeMoney(c.billedAmount + c.unbilledAmount).toFixed(2)}`;
+      };
+      repayCardSel?.addEventListener('change', updateRepayDebtHint);
+      panel.querySelectorAll<HTMLElement>('[data-fill-card-debt]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!repayCardSel || !repayAmtInput) return;
+          const c = ctx.getState().creditCards.find((x) => x.id === repayCardSel.value);
+          if (!c) return;
+          const fillKind = btn.dataset.fillCardDebt;
+          const amt =
+            fillKind === 'total'
+              ? financeMoney(c.billedAmount + c.unbilledAmount)
+              : financeMoney(c.billedAmount > 0 ? c.billedAmount : c.unbilledAmount);
+          if (amt > 0) {
+            repayAmtInput.value = amt.toFixed(2);
+          } else {
+            ctx.showToast(`「${c.name}」目前沒有未償還結欠`, { isError: true });
+          }
+        });
+      });
+
+      // Apply initial mode & card/account preselection
+      if (initialOpts?.accountId && Array.from(accSel.options).some((o) => o.value === `acc:${initialOpts.accountId}`)) {
+        accSel.value = `acc:${initialOpts.accountId}`;
+      }
+      if (initialOpts?.cardId) {
+        if (Array.from(accSel.options).some((o) => o.value === `card:${initialOpts.cardId}`)) {
+          accSel.value = `card:${initialOpts.cardId}`;
+        }
+        if (repayCardSel && Array.from(repayCardSel.options).some((o) => o.value === initialOpts.cardId)) {
+          repayCardSel.value = initialOpts.cardId;
+        }
+        if (coCardSel && Array.from(coCardSel.options).some((o) => o.value === initialOpts.cardId)) {
+          coCardSel.value = initialOpts.cardId;
+        }
+      }
+      switchMode(startMode);
+      updateRepayDebtHint();
       makeRecCb.addEventListener('change', () => inlineRecWrap.classList.toggle('hidden', !makeRecCb.checked));
       aaCb.addEventListener('change', () => {
         aaWrap.classList.toggle('hidden', !aaCb.checked);
@@ -941,14 +1097,32 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
               <label class="field"><span class="field-label">手續費（原幣）</span><input class="input tabular-nums" name="feeOrig" type="number" step="0.01" value="${tx.feeOrig ?? 0}" /></label>`
             : ''
         }
-        <label class="field">
-          <span class="field-label">標籤（逗號分隔）</span>
-          <input class="input" name="tags" value="${escapeHtml((tx.tags || []).join(', '))}" />
-        </label>
-        <label class="field">
-          <span class="field-label">備註</span>
-          <input class="input" name="note" value="${escapeHtml(tx.note || '')}" />
-        </label>
+        ${
+          isFeatureEnabled(state, 'tags')
+            ? `<div class="field">
+                <span class="field-label">標籤（逗號分隔或點選下方膠囊）</span>
+                <input class="input" name="tags" value="${escapeHtml((tx.tags || []).join(', '))}" />
+                ${
+                  state.tags.length > 0
+                    ? `<div class="row-gap" style="flex-wrap:wrap;gap:6px;margin-top:4px">${state.tags
+                        .map(
+                          (tg) =>
+                            `<button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px;border-radius:999px" data-edit-append-tag="${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`
+                        )
+                        .join('')}</div>`
+                    : ''
+                }
+              </div>`
+            : `<input type="hidden" name="tags" value="${escapeHtml((tx.tags || []).join(', '))}" />`
+        }
+        ${
+          isFeatureEnabled(state, 'notes')
+            ? `<label class="field">
+                <span class="field-label">備註</span>
+                <input class="input" name="note" value="${escapeHtml(tx.note || '')}" />
+              </label>`
+            : `<input type="hidden" name="note" value="${escapeHtml(tx.note || '')}" />`
+        }
         <div class="row-gap">
           <label class="row-gap" style="font-size:13px"><input type="checkbox" name="reconciled" ${tx.reconciled ? 'checked' : ''} /> 已對帳核對</label>
           ${tx.type === 'expense' ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursable" ${tx.reimbursable ? 'checked' : ''} /> 待報銷</label>` : ''}
@@ -980,6 +1154,23 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
     `,
     (panel) => {
       const form = panel.querySelector<HTMLFormElement>('#sheet-edit-tx-form')!;
+      const editTagsInput = form.querySelector<HTMLInputElement>('input[name="tags"]');
+      panel.querySelectorAll<HTMLElement>('[data-edit-append-tag]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          if (!editTagsInput) return;
+          const tg = chip.dataset.editAppendTag || '';
+          if (!tg) return;
+          const existing = editTagsInput.value
+            .split(/[,，]/)
+            .map((x) => x.trim())
+            .filter(Boolean);
+          if (existing.includes(tg)) {
+            editTagsInput.value = existing.filter((x) => x !== tg).join(', ');
+          } else {
+            editTagsInput.value = [...existing, tg].join(', ');
+          }
+        });
+      });
       if (isForeignStd) {
         const origInput = form.querySelector<HTMLInputElement>('input[name="originalAmount"]');
         const rateInput = form.querySelector<HTMLInputElement>('input[name="txFxRate"]');

@@ -379,9 +379,19 @@ export interface LedgerState {
   tags: string[];
   txTagFilter: string;
   txAccountFilter: string;
+  txTypeFilter?: 'all' | 'expense' | 'subscription' | 'cashout' | 'stock';
   txReconcileFilter: 'all' | 'unreconciled' | 'reconciled';
   customCategories: Record<string, string[]>;
   customIncomeCategories: Record<string, string[]>;
+  enabledCurrencies?: Record<string, boolean>;
+  featureToggles?: {
+    tags: boolean;
+    notes: boolean;
+    stocks: boolean;
+    subscription: boolean;
+    budget: boolean;
+    calendarHoliday: boolean;
+  };
   fxRates: Record<string, number>;
   fxManualOverrides: Record<string, number>;
   fxUpdatedAt?: string;
@@ -397,6 +407,7 @@ export interface LedgerState {
     showTxTime: boolean;
     includeInvestInExpense: boolean;
     includeCsvInSummary: boolean;
+    showHkHolidays?: boolean;
     stockCostMethod: 'diluted' | 'average';
     hideReimbursableFromBudget: boolean;
   };

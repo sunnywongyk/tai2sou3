@@ -47,11 +47,20 @@ export const DEFAULT_ACCOUNT_GROUPS = [
   { id: 'grp_loan', name: '貸款與負債', desc: '按揭、私人貸款及學貸', isSystem: true },
 ];
 
+export const DEFAULT_FEATURE_TOGGLES = {
+  tags: true,
+  notes: true,
+  stocks: true,
+  subscription: true,
+  budget: true,
+  calendarHoliday: true,
+};
+
 export function createEmptyState(): LedgerState {
   const nowIso = new Date().toISOString();
   return {
     schemaVersion: 6,
-    appVersion: '4.4.0 PWA',
+    appVersion: '4.6.0 PWA',
     activeTab: 'dashboard',
     assetsSubTab: 'accounts',
     analyticsSubTab: 'budget',
@@ -69,7 +78,7 @@ export function createEmptyState(): LedgerState {
     recurringTransactions: [],
     quickTemplates: [],
     brokers: deepClone(DEFAULT_BROKERS),
-    brokersVersion: '2026-12-23',
+    brokersVersion: '2026-12-27',
     budgets: {
       monthlyTotal: 0,
       categories: {},
@@ -79,9 +88,12 @@ export function createEmptyState(): LedgerState {
     tags: ['日常', '工作', '旅行', '報銷'],
     txTagFilter: '',
     txAccountFilter: '',
+    txTypeFilter: 'all',
     txReconcileFilter: 'all',
     customCategories: deepClone(DEFAULT_EXPENSE_CATEGORIES),
     customIncomeCategories: deepClone(DEFAULT_INCOME_CATEGORIES),
+    enabledCurrencies: { HKD: true },
+    featureToggles: { ...DEFAULT_FEATURE_TOGGLES },
     fxRates: { ...DEFAULT_FX_RATES },
     fxManualOverrides: {},
     realizedStockPnL: 0,
@@ -94,6 +106,7 @@ export function createEmptyState(): LedgerState {
       showTxTime: false,
       includeInvestInExpense: false,
       includeCsvInSummary: true,
+      showHkHolidays: true,
       stockCostMethod: 'diluted',
       hideReimbursableFromBudget: true,
     },
@@ -275,11 +288,16 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
     ...base,
     ...payload,
     schemaVersion: 6,
-    appVersion: '4.4.0 PWA',
+    appVersion: '4.6.0 PWA',
     activeTab: ['dashboard', 'analytics', 'assets', 'settings'].includes(payload?.activeTab)
       ? payload.activeTab
       : 'dashboard',
+    txTypeFilter: ['all', 'expense', 'subscription', 'cashout', 'stock'].includes(payload?.txTypeFilter)
+      ? payload.txTypeFilter
+      : 'all',
     generalSettings: { ...base.generalSettings, ...(payload?.generalSettings || {}) },
+    featureToggles: { ...DEFAULT_FEATURE_TOGGLES, ...(payload?.featureToggles || {}) },
+    enabledCurrencies: { HKD: true, ...(payload?.enabledCurrencies || {}) },
     security: { ...base.security, ...(payload?.security || {}) },
     cloudSync: { ...base.cloudSync, ...(payload?.cloudSync || {}) },
     budgets: {
@@ -1522,4 +1540,54 @@ export function buildDeidentifiedDiagnostics(state: LedgerState): Record<string,
     },
   };
 }
+
+export type FeatureToggleKey = keyof typeof DEFAULT_FEATURE_TOGGLES;
+
+export function isFeatureEnabled(state: LedgerState, key: FeatureToggleKey): boolean {
+  return state.featureToggles?.[key] !== false;
+}
+
+export interface DuplicateAccountGroup {
+  normalizedName: string;
+  accounts: Array<{
+    account: Account;
+    txCount: number;
+  }>;
+}
+
+/**
+ * Finds accounts that appear to be duplicates (matching normalized name ignoring whitespace and case).
+ */
+export function findDuplicateAccounts(state: LedgerState): DuplicateAccountGroup[] {
+  const byKey = new Map<string, Account[]>();
+  for (const acc of state.accounts) {
+    const key = acc.name.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!key) continue;
+    const list = byKey.get(key) || [];
+    list.push(acc);
+    byKey.set(key, list);
+  }
+  const result: DuplicateAccountGroup[] = [];
+  for (const [normalizedName, list] of byKey.entries()) {
+    if (list.length > 1) {
+      result.push({
+        normalizedName,
+        accounts: list.map((account) => {
+          const ref = `acc:${account.id}`;
+          const txCount = state.transactions.filter(
+            (t) =>
+              t.accountRef === ref ||
+              t.fromAccountId === account.id ||
+              t.toAccountId === account.id ||
+              t.accountId === account.id ||
+              t.destinationAccountId === account.id
+          ).length;
+          return { account, txCount };
+        }),
+      });
+    }
+  }
+  return result;
+}
+
 

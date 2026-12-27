@@ -1,5 +1,5 @@
 import type { AssetsSubTab, LedgerState } from '../../types/ledger.ts';
-import { accountCurrency } from '../../core/ledger.ts';
+import { accountCurrency, isFeatureEnabled } from '../../core/ledger.ts';
 import { getCardAvailableLimitHKD, getCardInstallmentReservedHKD } from '../../core/cards.ts';
 import { evaluateHoldingPnL, getTickerInfo, isHKStampExemptETF, mergeHoldingsByTicker } from '../../core/stocks.ts';
 import { computeReconcileSummary } from '../../core/reconcile.ts';
@@ -9,7 +9,8 @@ import { accountTypeIcon, svgIcon } from '../icons.ts';
 
 export function renderAssetsView(state: LedgerState): string {
   const hide = state.hideBalance;
-  const sub = state.assetsSubTab;
+  const stocksEnabled = isFeatureEnabled(state, 'stocks');
+  const sub: AssetsSubTab = !stocksEnabled && state.assetsSubTab === 'stocks' ? 'accounts' : state.assetsSubTab;
 
   let content = '';
   if (sub === 'accounts') {
@@ -70,10 +71,10 @@ export function renderAssetsView(state: LedgerState): string {
                 const avail = getCardAvailableLimitHKD(c, state.installmentPlans);
                 const reserved = getCardInstallmentReservedHKD(c.id, state.installmentPlans);
                 const rec = computeReconcileSummary(state, `card:${c.id}`);
-                const rewardText =
-                  c.rewardUnit === '飛行里數'
-                    ? `${hide ? '••••' : c.milesBalance.toLocaleString('en-HK')} 里（$${c.hkdPerMile}/里）`
-                    : `${formatMoney(c.rebateBalance, { hideBalance: hide })} 回贈`;
+                const isMiles = c.rewardUnit === '飛行里數';
+                const rewardText = isMiles
+                  ? `${hide ? '••••' : c.milesBalance.toLocaleString('en-HK')} 里（$${c.hkdPerMile}/里）`
+                  : `${formatMoney(c.rebateBalance, { hideBalance: hide })} 回贈`;
                 return `
                   <div class="stack-sm">
                     <div class="credit-card-tile ${escapeHtml(c.theme || 'card-indigo')}" data-edit-card="${escapeHtml(c.id)}" role="button" tabindex="0" aria-label="管理信用卡 ${escapeHtml(c.name)}">
@@ -99,14 +100,23 @@ export function renderAssetsView(state: LedgerState): string {
                         <strong>${rewardText}</strong>
                       </div>
                     </div>
-                    <div class="card row-between" style="padding:10px 14px;flex-wrap:wrap">
-                      <span class="muted inline-icon-label">${c.lockedStatementDate ? `${svgIcon('lock', 'xs')}<span>結單鎖至 ${c.lockedStatementDate}</span>` : `未對帳 ${rec.unreconciledCount} 筆`}</span>
-                      <div class="row-gap">
+                    <div class="card stack-sm" style="padding:10px 14px;gap:8px">
+                      <div class="row-between" style="flex-wrap:wrap;gap:6px">
+                        <span class="muted inline-icon-label">${c.lockedStatementDate ? `${svgIcon('lock', 'xs')}<span>結單鎖至 ${c.lockedStatementDate}</span>` : `已出 ${formatMoney(c.billedAmount, { hideBalance: hide })} · 未對帳 ${rec.unreconciledCount} 筆`}</span>
+                        <div class="row-gap" style="gap:6px">
+                          <button type="button" class="btn btn-sm btn-primary" data-quick-card-tx="repay|${escapeHtml(c.id)}">還款</button>
+                          <button type="button" class="btn btn-sm btn-secondary" data-quick-card-tx="cashout|${escapeHtml(c.id)}">套現</button>
+                          ${!isMiles && c.rebateBalance > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-open-card-redeem="${escapeHtml(c.id)}">兌換</button>` : ''}
+                          <button type="button" class="btn btn-sm btn-secondary" data-open-card-rules="${escapeHtml(c.id)}">規則 (${c.rules.length})</button>
+                          ${c.unbilledAmount > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-card-rollover="${escapeHtml(c.id)}">結轉</button>` : ''}
+                        </div>
+                      </div>
+                      <div class="row-gap" style="flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid var(--border-subtle)">
                         <button type="button" class="btn btn-sm btn-secondary" data-filter-account="card:${escapeHtml(c.id)}">流水</button>
                         <button type="button" class="btn btn-sm btn-secondary" data-open-reconcile="card:${escapeHtml(c.id)}">對帳</button>
                         <button type="button" class="btn btn-sm btn-secondary" data-card-due-reminder="${escapeHtml(c.id)}" title="加入每月還款日日曆提醒 (.ics)">${svgIcon('calendar', 'xs')}<span>提醒</span></button>
                         <button type="button" class="btn btn-sm btn-secondary" data-lock-statement="${escapeHtml(c.id)}">${c.lockedStatementDate ? '解鎖' : '鎖定'}</button>
-                        <button type="button" class="btn btn-sm btn-secondary" data-edit-card="${escapeHtml(c.id)}">設定／規則</button>
+                        <button type="button" class="btn btn-sm btn-secondary" data-edit-card="${escapeHtml(c.id)}">設定</button>
                       </div>
                     </div>
                   </div>`;
@@ -214,12 +224,13 @@ export function renderAssetsView(state: LedgerState): string {
                       <span>現價 ${hide ? '••••' : `${h.currency} ${h.currentPrice.toFixed(2)}`}</span>
                       <span>${costLabel} ${hide ? '••••' : `${h.currency} ${ev.unitCostOrig.toFixed(2)}`}</span>
                     </div>
-                    <div class="row-between" style="padding-top:8px;border-top:1px solid var(--border-subtle);flex-wrap:wrap">
+                    <div class="row-between" style="padding-top:8px;border-top:1px solid var(--border-subtle);flex-wrap:wrap;gap:6px">
                       ${
                         isMultiMerged
                           ? `<button type="button" class="btn btn-sm btn-secondary btn-block" data-switch-by-account="${escapeHtml(h.ticker)}">分佈於 ${h._lotCount} 個券商 · 切換按券商編輯</button>`
                           : `
-                            <div class="row-gap">
+                            <div class="row-gap" style="flex-wrap:wrap;gap:6px">
+                              <button type="button" class="btn btn-sm btn-secondary" data-edit-holding="${escapeHtml(h.ticker)}|${escapeHtml(h.accountId)}">編輯持倉</button>
                               <button type="button" class="btn btn-sm btn-secondary" data-update-price="${escapeHtml(h.ticker)}|${escapeHtml(h.accountId)}">更新現價</button>
                               <button type="button" class="btn btn-sm btn-secondary" data-open-split="${escapeHtml(h.ticker)}|${escapeHtml(h.accountId)}">拆股／合股</button>
                             </div>
@@ -248,16 +259,17 @@ export function renderAssetsView(state: LedgerState): string {
   }
 
   const lang = resolveLanguage(state.generalSettings.language);
+  const assetTabs: Array<[AssetsSubTab, string]> = [
+    ['accounts', '戶口與貸款'],
+    ['cards', '信用卡與分期'],
+    ...(stocksEnabled ? ([['stocks', '證券持倉']] as Array<[AssetsSubTab, string]>) : []),
+  ];
   return `
     <div class="stack-md">
       <div class="stack-sm">
         <h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(t(lang, 'assetsTitle'))}</h1>
         <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="資產子分類">
-          ${([
-            ['accounts', '戶口與貸款'],
-            ['cards', '信用卡與分期'],
-            ['stocks', '證券持倉'],
-          ] as Array<[AssetsSubTab, string]>)
+          ${assetTabs
             .map(
               ([k, label]) =>
                 `<button type="button" class="seg-tab ${sub === k ? 'active' : ''}" data-assets-tab="${k}">${label}</button>`

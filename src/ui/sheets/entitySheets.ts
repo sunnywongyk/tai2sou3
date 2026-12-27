@@ -1,10 +1,11 @@
 import type { LedgerState, RewardUnit } from '../../types/ledger.ts';
 import type { AppContext } from './sheetManager.ts';
 import {
-  ALL_CURRENCIES,
   createUniqueId,
   escapeHtml,
   financeMoney,
+  getActiveCurrencies,
+  getCurrencyRate,
   getLocalDateStr,
 } from '../../core/money.ts';
 import {
@@ -101,7 +102,7 @@ function collectInitialStockRows(container: HTMLElement): InitialHoldingInput[] 
   return out;
 }
 
-export function openAddAccountSheet(ctx: AppContext): void {
+export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string) => void): void {
   const s = ctx.getState();
   const presetOptionsHtml =
     HK_ACCOUNT_PRESET_GROUPS.map(
@@ -113,6 +114,10 @@ export function openAddAccountSheet(ctx: AppContext): void {
 
   const brokerOptsHtml = s.brokers
     .map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`)
+    .join('');
+
+  const curOptsHtml = getActiveCurrencies(s.enabledCurrencies)
+    .map((c) => `<option value="${c.code}">${c.code} ${c.name}</option>`)
     .join('');
 
   ctx.openSheet(
@@ -146,7 +151,7 @@ export function openAddAccountSheet(ctx: AppContext): void {
           </label>
           <label class="field">
             <span class="field-label">幣種</span>
-            <select class="select" name="currency">${ALL_CURRENCIES.map((c) => `<option value="${c.code}">${c.code}</option>`).join('')}</select>
+            <select class="select" name="currency">${curOptsHtml}</select>
           </label>
         </div>
         <label class="field">
@@ -262,13 +267,14 @@ export function openAddAccountSheet(ctx: AppContext): void {
         }
 
         await ctx.persist();
-        ctx.closeSheet();
         ctx.render();
         ctx.showToast(
           addedHoldings > 0
             ? `已新增證券戶口「${acc.name}」並登錄 ${addedHoldings} 隻期初持股`
             : `已新增戶口「${acc.name}」`
         );
+        if (onCreated) onCreated(acc.id);
+        else ctx.closeSheet();
       });
     }
   );
@@ -364,22 +370,37 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
   );
 }
 
-export function openAddCardSheet(ctx: AppContext): void {
+export function openAddCardSheet(ctx: AppContext, onCreated?: (cardId: string) => void): void {
+  const byBank = new Map<string, Array<{ idx: number; card: (typeof HK_CARD_CATALOG)[number] }>>();
+  HK_CARD_CATALOG.forEach((card, idx) => {
+    const arr = byBank.get(card.bank) || [];
+    arr.push({ idx, card });
+    byBank.set(card.bank, arr);
+  });
+  const cardSelectHtml = [...byBank.entries()]
+    .map(
+      ([bank, list]) =>
+        `<optgroup label="${escapeHtml(bank)}">${list
+          .map(({ idx, card }) => `<option value="${idx}">${escapeHtml(card.name)} (${card.rewardUnit})</option>`)
+          .join('')}</optgroup>`
+    )
+    .join('');
+
   ctx.openSheet(
     '新增信用卡',
     `
       <form id="sheet-add-card" class="stack-sm">
         <div class="seg-tabs" style="width:100%">
-          <button type="button" class="seg-tab active" data-card-source="catalog" style="flex:1">香港熱門卡範本</button>
+          <button type="button" class="seg-tab active" data-card-source="catalog" style="flex:1">香港熱門卡範本（10 間銀行）</button>
           <button type="button" class="seg-tab" data-card-source="custom" style="flex:1">自訂銀行與卡名</button>
         </div>
         <input type="hidden" name="cardSource" value="catalog" />
 
         <div data-card-pane="catalog">
           <label class="field">
-            <span class="field-label">選擇香港常用卡範本</span>
+            <span class="field-label">按銀行選擇香港熱門信用卡</span>
             <select class="select" name="tplIdx">
-              ${HK_CARD_CATALOG.map((c, i) => `<option value="${i}">${escapeHtml(c.name)} (${c.rewardUnit})</option>`).join('')}
+              ${cardSelectHtml}
             </select>
           </label>
         </div>
@@ -492,9 +513,10 @@ export function openAddCardSheet(ctx: AppContext): void {
         s.creditCards.push(card);
         registerBaseCard(s, card);
         await ctx.persist();
-        ctx.closeSheet();
         ctx.render();
         ctx.showToast(`已新增信用卡「${card.name}」`);
+        if (onCreated) onCreated(card.id);
+        else ctx.closeSheet();
       });
     }
   );
@@ -806,6 +828,93 @@ export function openEarlySettleInstallmentSheet(ctx: AppContext, planId: string)
         ctx.closeSheet();
         ctx.render();
         ctx.showToast('已取消餘下分期並釋放預留信用額');
+      });
+    }
+  );
+}
+
+export function openEditHoldingSheet(ctx: AppContext, ticker: string, accountId: string): void {
+  const s = ctx.getState();
+  const h = s.holdings.find((x) => x.ticker === ticker && x.accountId === accountId);
+  if (!h) return;
+  const isForeign = h.currency !== 'HKD';
+  const defaultFx = Number(h.costBasisFxRate || getCurrencyRate(h.currency, s.fxRates, s.fxManualOverrides) || 1);
+
+  ctx.openSheet(
+    `編輯證券持倉 · ${h.ticker}`,
+    `
+      <form id="sheet-edit-holding-form" class="stack-sm">
+        <label class="field">
+          <span class="field-label">股票名稱</span>
+          <input class="input" name="name" value="${escapeHtml(h.name || h.ticker)}" required />
+        </label>
+        <div class="form-grid-2">
+          <label class="field">
+            <span class="field-label">持股數量</span>
+            <input class="input tabular-nums" name="shares" type="number" step="0.0001" min="0" value="${h.shares}" required />
+          </label>
+          <label class="field">
+            <span class="field-label">每股平均成本（${escapeHtml(h.currency)}）</span>
+            <input class="input tabular-nums" name="avgCost" type="number" step="0.0001" min="0" value="${h.weightedAvgCost ?? h.avgCost}" required />
+          </label>
+        </div>
+        <div class="form-grid-2">
+          <label class="field">
+            <span class="field-label">現價（${escapeHtml(h.currency)}）</span>
+            <input class="input tabular-nums" name="currentPrice" type="number" step="0.0001" min="0.0001" value="${h.currentPrice}" required />
+          </label>
+          <label class="field">
+            <span class="field-label">購入時匯率（HKD / ${escapeHtml(h.currency)}）</span>
+            <input class="input tabular-nums" name="fxRate" type="number" step="0.0001" min="0.0001" value="${defaultFx.toFixed(4)}" ${isForeign ? '' : 'readonly'} required />
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">調整生效日期</span>
+          <input class="input" name="date" type="date" value="${getLocalDateStr()}" required />
+        </label>
+        <p class="muted" style="margin:0">
+          儲存會建立一筆可追溯的「持倉調整」紀錄（不影響銀行現金，亦不會刪除過去股票交易）；日後如刪除該筆調整紀錄，即可回復先前重播結果。
+        </p>
+        <button type="submit" class="btn btn-primary btn-block">儲存持倉調整</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-edit-holding-form')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const name = String(fd.get('name') || h.name || h.ticker).trim();
+        const targetShares = Math.max(0, Number(fd.get('shares') || 0));
+        const targetAvgCost = Math.max(0, Number(fd.get('avgCost') || 0));
+        const targetCurrentPrice = Math.max(0.0001, Number(fd.get('currentPrice') || h.currentPrice || targetAvgCost));
+        const targetFxRate = isForeign ? Math.max(0.0001, Number(fd.get('fxRate') || defaultFx)) : 1;
+        const targetCostBasisHKD = financeMoney(targetShares * targetAvgCost * targetFxRate);
+        const res = commitTransaction(ctx.getState(), {
+          id: createUniqueId('txadj'),
+          date: String(fd.get('date') || getLocalDateStr()),
+          type: 'holding_adjustment',
+          stockAction: 'adjust',
+          ticker: h.ticker,
+          accountId: h.accountId,
+          stockName: name,
+          targetShares,
+          targetAvgCost,
+          targetCurrentPrice,
+          targetCostBasisHKD,
+          targetFxRate,
+          currency: h.currency,
+          costBasisSource: 'user_adjusted',
+          amountHKD: 0,
+          title: `編輯持倉：${h.ticker} (${targetShares} 股 @ ${h.currency} ${targetAvgCost})`,
+          category: '持倉調整',
+        });
+        if (!res.ok) {
+          ctx.showToast(res.error || '持倉調整失敗', { isError: true });
+          return;
+        }
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(`已更新「${h.ticker}」持倉（${targetShares} 股 · 均價 ${h.currency} ${targetAvgCost}）`);
       });
     }
   );

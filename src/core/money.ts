@@ -199,3 +199,82 @@ export function escapeHtml(str: unknown): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+export function getActiveCurrencies(
+  enabledMap?: Record<string, boolean>,
+  alwaysIncludeCodes: string[] = []
+): Array<{ code: string; name: string; base?: boolean }> {
+  const forced = new Set(alwaysIncludeCodes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean));
+  return ALL_CURRENCIES.filter((c) => c.base || forced.has(c.code) || !enabledMap || enabledMap[c.code] !== false);
+}
+
+export function formatLocalTimeHHMM(iso?: string): string {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+const HK_PUBLIC_HOLIDAYS: Record<string, string> = {
+  // 2025
+  '2025-01-01': '元旦',
+  '2025-01-29': '農曆年初一',
+  '2025-01-30': '農曆年初二',
+  '2025-01-31': '農曆年初三',
+  '2025-04-04': '清明節',
+  '2025-04-18': '耶穌受難節',
+  '2025-04-19': '耶穌受難節翌日',
+  '2025-04-21': '復活節星期一',
+  '2025-05-01': '勞動節',
+  '2025-05-05': '佛誕',
+  '2025-05-31': '端午節',
+  '2025-07-01': '香港特區成立紀念日',
+  '2025-10-01': '國慶日',
+  '2025-10-07': '中秋節翌日',
+  '2025-10-29': '重陽節',
+  '2025-12-25': '聖誕節',
+  '2025-12-26': '聖誕節後第一個周日',
+  // 2026
+  '2026-01-01': '元旦',
+  '2026-02-17': '農曆年初一',
+  '2026-02-18': '農曆年初二',
+  '2026-02-19': '農曆年初三',
+  '2026-04-03': '耶穌受難節',
+  '2026-04-04': '耶穌受難節翌日',
+  '2026-04-06': '清明節翌日',
+  '2026-04-07': '復活節星期一翌日',
+  '2026-05-01': '勞動節',
+  '2026-05-25': '佛誕翌日',
+  '2026-06-19': '端午節',
+  '2026-07-01': '香港特區成立紀念日',
+  '2026-09-26': '中秋節翌日',
+  '2026-10-01': '國慶日',
+  '2026-10-19': '重陽節翌日',
+  '2026-12-25': '聖誕節',
+  '2026-12-26': '聖誕節後第一個周日',
+  // 2027
+  '2027-01-01': '元旦',
+  '2027-02-06': '農曆年初一',
+  '2027-02-08': '農曆年初三',
+  '2027-02-09': '農曆年初四',
+  '2027-03-26': '耶穌受難節',
+  '2027-03-27': '耶穌受難節翌日',
+  '2027-03-29': '復活節星期一',
+  '2027-04-05': '清明節',
+  '2027-05-01': '勞動節',
+  '2027-05-13': '佛誕',
+  '2027-06-09': '端午節',
+  '2027-07-01': '香港特區成立紀念日',
+  '2027-09-16': '中秋節翌日',
+  '2027-10-01': '國慶日',
+  '2027-10-08': '重陽節',
+  '2027-12-25': '聖誕節',
+  '2027-12-27': '聖誕節後第一個周日',
+};
+
+export function getHkPublicHolidayName(isoDate: string): string | null {
+  return HK_PUBLIC_HOLIDAYS[String(isoDate || '').slice(0, 10)] || null;
+}
+

@@ -11,6 +11,7 @@ import {
   commitTransaction,
   createEmptyState,
   hydrateAndMigrateState,
+  manualStatementRollover,
   rebuildFinanceState,
   restoreDeletedTransaction,
 } from '../core/ledger.ts';
@@ -36,10 +37,13 @@ import {
   openAddCardSheet,
   openAddInstallmentSheet,
   openBatchHoldingPricesSheet,
+  openCardRulesSheet,
   openEarlySettleInstallmentSheet,
   openEditAccountSheet,
   openEditCardSheet,
+  openEditHoldingSheet,
   openReconcileSheet,
+  openRedeemRebateSheet,
   openStockSplitSheet,
   openUpdateHoldingPriceSheet,
 } from './sheets/entitySheets.ts';
@@ -49,12 +53,16 @@ import {
   openBudgetAndSinkingSheet,
   openCategoriesManagerSheet,
   openCsvImportOptionsSheet,
+  openCurrenciesSheet,
   openDisablePinSheet,
+  openDuplicateAccountsSheet,
   openExportEncryptedVaultSheet,
+  openFeatureTogglesSheet,
   openFxSheet,
   openPinSetupSheet,
   openPrivacyAndLegalSheet,
   openRecurringSheet,
+  openTagsManagerSheet,
   openTemplatesManagerSheet,
 } from './sheets/settingsSheets.ts';
 
@@ -123,7 +131,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '4.5.0 PWA';
+        this.state.appVersion = '4.6.0 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -144,7 +152,7 @@ export class Tai2Sou3App {
         try {
           const activeTab = this.state.activeTab;
           this.state = hydrateAndMigrateState(fresh.raw);
-          this.state.appVersion = '4.5.0 PWA';
+          this.state.appVersion = '4.6.0 PWA';
           this.state.activeTab = activeTab;
           rebuildFinanceState(this.state);
           this.applyTheme(this.state.generalSettings.theme);
@@ -352,6 +360,21 @@ export class Tai2Sou3App {
       await this.persist();
       this.showToast('已更新 CSV 紀錄納入收支摘要設定');
       this.render();
+    } else if (toggleKey === 'showTxTime' && target instanceof HTMLInputElement) {
+      this.state.generalSettings.showTxTime = target.checked;
+      await this.persist();
+      this.showToast(target.checked ? '已開啟流水帳交易時間顯示' : '已關閉流水帳交易時間顯示');
+      this.render();
+    } else if (toggleKey === 'includeInvestInExpense' && target instanceof HTMLInputElement) {
+      this.state.generalSettings.includeInvestInExpense = target.checked;
+      await this.persist();
+      this.showToast(target.checked ? '已將股票買入計入現金流支出' : '已將股票買入從現金流支出排除');
+      this.render();
+    } else if (toggleKey === 'showHkHolidays' && target instanceof HTMLInputElement) {
+      this.state.generalSettings.showHkHolidays = target.checked;
+      await this.persist();
+      this.showToast(target.checked ? '已開啟香港公眾假期標註' : '已隱藏香港公眾假期標註');
+      this.render();
     } else if (selectKey === 'monthStartDay') {
       const day = Math.max(1, Math.min(31, Math.round(Number(target.value) || 1)));
       this.state.generalSettings.monthStartDay = day;
@@ -458,6 +481,14 @@ export class Tai2Sou3App {
       return;
     }
 
+    const typeFilter = target.closest<HTMLElement>('[data-type-filter]')?.dataset.typeFilter as LedgerState['txTypeFilter'] | undefined;
+    if (typeFilter) {
+      this.state.txTypeFilter = typeFilter;
+      this.pageSize = 60;
+      this.render();
+      return;
+    }
+
     const recFilter = target.closest<HTMLElement>('[data-reconcile-filter]')?.dataset.reconcileFilter as LedgerState['txReconcileFilter'] | undefined;
     if (recFilter) {
       this.state.txReconcileFilter = recFilter;
@@ -544,6 +575,50 @@ export class Tai2Sou3App {
       return;
     }
 
+    const quickCardTx = target.closest<HTMLElement>('[data-quick-card-tx]')?.dataset.quickCardTx;
+    if (quickCardTx) {
+      const [mode, cardId] = quickCardTx.split('|');
+      if ((mode === 'repay' || mode === 'cashout') && cardId) {
+        openAddTxSheet(this.ctx, undefined, { mode, cardId });
+      }
+      return;
+    }
+
+    const rulesCardId = target.closest<HTMLElement>('[data-open-card-rules]')?.dataset.openCardRules;
+    if (rulesCardId) {
+      openCardRulesSheet(this.ctx, rulesCardId);
+      return;
+    }
+
+    const redeemCardId = target.closest<HTMLElement>('[data-open-card-redeem]')?.dataset.openCardRedeem;
+    if (redeemCardId) {
+      openRedeemRebateSheet(this.ctx, redeemCardId);
+      return;
+    }
+
+    const rolloverCardId = target.closest<HTMLElement>('[data-card-rollover]')?.dataset.cardRollover;
+    if (rolloverCardId) {
+      const card = this.state.creditCards.find((x) => x.id === rolloverCardId);
+      if (card) {
+        this.sheets.openConfirm({
+          title: `結轉「${card.name}」未出帳單？`,
+          message: `將把 $${card.unbilledAmount.toFixed(2)} 未出帳單結轉為已出月結單，並建立可追溯的月結單結轉紀錄。`,
+          confirmLabel: '確認結轉',
+          onConfirm: async () => {
+            const res = manualStatementRollover(this.state, card.id);
+            if (!res.ok) {
+              this.showToast(res.error || '結轉失敗', { isError: true });
+              return;
+            }
+            await this.persist();
+            this.render();
+            this.showToast(`已結轉 $${Number(res.rolledHKD || 0).toFixed(2)} 至已出月結單`);
+          },
+        });
+      }
+      return;
+    }
+
     const settleId = target.closest<HTMLElement>('[data-settle-installment]')?.dataset.settleInstallment;
     if (settleId) {
       openEarlySettleInstallmentSheet(this.ctx, settleId);
@@ -585,6 +660,13 @@ export class Tai2Sou3App {
         this.render();
         this.showToast(c.lockedStatementDate ? `已鎖定「${c.name}」至 ${c.lockedStatementDate} 的對帳期` : `已解鎖「${c.name}」結單鎖定`);
       }
+      return;
+    }
+
+    const editHoldKey = target.closest<HTMLElement>('[data-edit-holding]')?.dataset.editHolding;
+    if (editHoldKey) {
+      const [ticker, accId] = editHoldKey.split('|');
+      openEditHoldingSheet(this.ctx, ticker, accId);
       return;
     }
 
@@ -771,6 +853,10 @@ export class Tai2Sou3App {
         this.pageSize += 60;
         this.render();
         break;
+      case 'show-all-tx':
+        this.pageSize = Math.max(this.state.transactions.length, 10000);
+        this.render();
+        break;
       case 'export-filtered-csv': {
         const rows = filterDashboardTransactions(this.state, this.searchQuery, this.txPeriodSync);
         if (rows.length === 0) {
@@ -794,7 +880,7 @@ export class Tai2Sou3App {
       }
       case 'load-demo':
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '4.5.0 PWA';
+        this.state.appVersion = '4.6.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本');
@@ -825,11 +911,23 @@ export class Tai2Sou3App {
       case 'open-categories-sheet':
         openCategoriesManagerSheet(this.ctx);
         break;
+      case 'open-tags-sheet':
+        openTagsManagerSheet(this.ctx);
+        break;
       case 'open-templates-sheet':
         openTemplatesManagerSheet(this.ctx);
         break;
       case 'open-brokers-sheet':
         openBrokersFeeSheet(this.ctx);
+        break;
+      case 'open-currencies-sheet':
+        openCurrenciesSheet(this.ctx);
+        break;
+      case 'open-feature-toggles-sheet':
+        openFeatureTogglesSheet(this.ctx);
+        break;
+      case 'open-duplicate-accounts-sheet':
+        openDuplicateAccountsSheet(this.ctx);
         break;
       case 'open-fx-sheet':
         openFxSheet(this.ctx);
@@ -985,7 +1083,7 @@ export class Tai2Sou3App {
             <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
             <div>
               <div class="brand-title">${escapeHtml(t(lang, 'brandTitle'))}</div>
-              <div class="brand-sub">${escapeHtml(t(lang, 'brandSub'))} · v4.5</div>
+              <div class="brand-sub">${escapeHtml(t(lang, 'brandSub'))} · v4.6</div>
             </div>
           </div>
 

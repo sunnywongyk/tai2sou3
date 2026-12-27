@@ -9,12 +9,17 @@ import {
   computeTagProjectSummary,
 } from '../../core/analytics.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
+import { isFeatureEnabled } from '../../core/ledger.ts';
 import { escapeHtml, formatMoney } from '../../core/money.ts';
 import { resolveLanguage, t } from '../../core/i18n.ts';
 
 export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 30): string {
   const hide = state.hideBalance;
-  const tab = state.analyticsSubTab;
+  const budgetEnabled = isFeatureEnabled(state, 'budget');
+  const tagsEnabled = isFeatureEnabled(state, 'tags');
+  let tab: AnalyticsSubTab = state.analyticsSubTab;
+  if (tab === 'budget' && !budgetEnabled) tab = 'breakdown';
+  if (tab === 'tags' && !tagsEnabled) tab = 'breakdown';
   const period = state.summaryPeriod;
 
   const budget = computeBudgetSummary(state);
@@ -225,17 +230,18 @@ export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 
   }
 
   const lang = resolveLanguage(state.generalSettings.language);
+  const analyticsTabs: Array<[AnalyticsSubTab, string]> = [
+    ...(budgetEnabled ? ([['budget', '預算與預測']] as Array<[AnalyticsSubTab, string]>) : []),
+    ['breakdown', '分類圓餅'],
+    ['trend', '收支與淨值'],
+    ...(tagsEnabled ? ([['tags', '標籤與報銷']] as Array<[AnalyticsSubTab, string]>) : []),
+  ];
   return `
     <div class="stack-md">
       <div class="stack-sm">
         <h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(t(lang, 'analyticsTitle'))}</h1>
         <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="分析分頁">
-          ${([
-            ['budget', '預算與預測'],
-            ['breakdown', '分類圓餅'],
-            ['trend', '收支與淨值'],
-            ['tags', '標籤與報銷'],
-          ] as Array<[AnalyticsSubTab, string]>)
+          ${analyticsTabs
             .map(
               ([k, label]) =>
                 `<button type="button" class="seg-tab ${tab === k ? 'active' : ''}" data-analytics-tab="${k}">${label}</button>`

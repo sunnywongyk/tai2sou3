@@ -97,6 +97,8 @@ export function computePeriodCashflowSummary(
       income += amt;
     } else if (tx.type === 'expense') {
       expense += getPersonalExpenseHKD(tx);
+    } else if (state.generalSettings.includeInvestInExpense && tx.type === 'stock' && tx.stockAction === 'buy') {
+      expense += amt;
     }
   }
   const netExp = Math.max(0, financeMoney(expense - cardRefunds));
@@ -306,6 +308,8 @@ export function computeMonthlyCashflowTrend(state: LedgerState, months = 6, now 
         income += Number(tx.amountHKD || 0);
       } else if (tx.type === 'expense') {
         expense += getPersonalExpenseHKD(tx);
+      } else if (state.generalSettings.includeInvestInExpense && tx.type === 'stock' && tx.stockAction === 'buy') {
+        expense += Number(tx.amountHKD || 0);
       }
     }
     expense = Math.max(0, financeMoney(expense - cardRefunds));
