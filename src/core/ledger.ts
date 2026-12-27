@@ -297,6 +297,13 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
   }
   if (!Array.isArray(merged.brokers) || merged.brokers.length === 0) {
     merged.brokers = deepClone(DEFAULT_BROKERS);
+  } else {
+    const existingBrokerIds = new Set(merged.brokers.map((b) => b.id));
+    for (const defBroker of DEFAULT_BROKERS) {
+      if (!existingBrokerIds.has(defBroker.id)) {
+        merged.brokers.push(deepClone(defBroker));
+      }
+    }
   }
   if (!merged.customCategories || !Object.keys(merged.customCategories).length) {
     merged.customCategories = deepClone(DEFAULT_EXPENSE_CATEGORIES);

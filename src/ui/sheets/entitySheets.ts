@@ -18,22 +18,129 @@ import {
   updateHoldingPrice,
 } from '../../core/ledger.ts';
 import { HK_CARD_CATALOG } from '../../core/cards.ts';
+import {
+  HK_ACCOUNT_PRESET_GROUPS,
+  addInitialHoldingsToBrokerAccount,
+  findAccountPresetById,
+  lookupCommonStockName,
+  type InitialHoldingInput,
+} from '../../core/accountCatalog.ts';
+import { getTickerInfo, normalizeTicker } from '../../core/stocks.ts';
 import { computeReconcileSummary, createCalibrationTransaction } from '../../core/reconcile.ts';
 import { processDueSchedules } from '../../core/recurring.ts';
+import { svgIcon } from '../icons.ts';
+
+function createInitialStockRowElement(): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'card stack-sm';
+  row.style.padding = '10px';
+  row.setAttribute('data-init-stock-row', '1');
+  row.innerHTML = `
+    <div class="row-between" style="gap:6px">
+      <span class="muted" data-stock-market-badge style="font-weight:700">輸入代號自動識別市場與幣種</span>
+      <button type="button" class="icon-btn" data-remove-stock-row aria-label="移除此股票" style="width:26px;height:26px">${svgIcon('close', 'xs')}</button>
+    </div>
+    <div class="form-grid-2">
+      <label class="field">
+        <span class="field-label">股票代號</span>
+        <input class="input mono" data-st-ticker placeholder="2800.HK / NVDA" required />
+      </label>
+      <label class="field">
+        <span class="field-label">股票名稱（自動帶出）</span>
+        <input class="input" data-st-name placeholder="選填" />
+      </label>
+    </div>
+    <div class="form-grid-2">
+      <label class="field">
+        <span class="field-label">現持股數</span>
+        <input class="input tabular-nums" data-st-shares type="number" step="0.0001" min="0.0001" placeholder="100" required />
+      </label>
+      <label class="field">
+        <span class="field-label">平均成本價（原幣）</span>
+        <input class="input tabular-nums" data-st-avg type="number" step="0.0001" min="0.0001" placeholder="0.00" required />
+      </label>
+    </div>
+    <label class="field">
+      <span class="field-label">現時市價（原幣，留空則同成本價）</span>
+      <input class="input tabular-nums" data-st-price type="number" step="0.0001" min="0.0001" placeholder="留空自動套用成本價" />
+    </label>
+  `;
+
+  const tickerEl = row.querySelector<HTMLInputElement>('[data-st-ticker]')!;
+  const nameEl = row.querySelector<HTMLInputElement>('[data-st-name]')!;
+  const badgeEl = row.querySelector<HTMLElement>('[data-stock-market-badge]')!;
+  tickerEl.addEventListener('change', () => {
+    const raw = tickerEl.value.trim();
+    if (!raw) return;
+    const norm = normalizeTicker(raw);
+    tickerEl.value = norm;
+    const info = getTickerInfo(norm);
+    badgeEl.textContent = `${info.label} · ${info.currency}`;
+    if (!nameEl.value.trim()) {
+      const autoName = lookupCommonStockName(norm);
+      if (autoName !== norm) nameEl.value = autoName;
+    }
+  });
+  row.querySelector('[data-remove-stock-row]')?.addEventListener('click', () => row.remove());
+  return row;
+}
+
+function collectInitialStockRows(container: HTMLElement): InitialHoldingInput[] {
+  const out: InitialHoldingInput[] = [];
+  container.querySelectorAll<HTMLElement>('[data-init-stock-row]').forEach((row) => {
+    const ticker = row.querySelector<HTMLInputElement>('[data-st-ticker]')?.value.trim() || '';
+    const name = row.querySelector<HTMLInputElement>('[data-st-name]')?.value.trim() || '';
+    const shares = Number(row.querySelector<HTMLInputElement>('[data-st-shares]')?.value || 0);
+    const avgCost = Number(row.querySelector<HTMLInputElement>('[data-st-avg]')?.value || 0);
+    const currentPriceRaw = row.querySelector<HTMLInputElement>('[data-st-price]')?.value.trim() || '';
+    const currentPrice = currentPriceRaw ? Number(currentPriceRaw) : undefined;
+    if (ticker && shares > 0 && avgCost > 0) {
+      out.push({ ticker, name, shares, avgCost, currentPrice });
+    }
+  });
+  return out;
+}
 
 export function openAddAccountSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const presetOptionsHtml =
+    HK_ACCOUNT_PRESET_GROUPS.map(
+      (grp) =>
+        `<optgroup label="${escapeHtml(grp.label)}">${grp.options
+          .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`)
+          .join('')}</optgroup>`
+    ).join('') + `<option value="__custom__">其他（自行輸入戶口名稱）</option>`;
+
+  const brokerOptsHtml = s.brokers
+    .map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`)
+    .join('');
+
   ctx.openSheet(
-    '新增戶口／貸款',
+    '新增戶口／券商／貸款',
     `
       <form id="sheet-add-acc" class="stack-sm">
-        <label class="field"><span class="field-label">名稱</span><input class="input" name="name" required placeholder="例如：ZA Bank 活期" /></label>
+        <label class="field">
+          <span class="field-label">預設香港銀行／電子錢包／證券商</span>
+          <select class="select" name="presetId">
+            ${presetOptionsHtml}
+          </select>
+        </label>
+        <label class="field hidden" data-custom-name-wrap>
+          <span class="field-label">自訂戶口名稱</span>
+          <input class="input" name="customName" placeholder="例如：Wise 英鎊戶口、Charles Schwab" />
+        </label>
+        <label class="field" data-suffix-wrap>
+          <span class="field-label">戶口備註／子稱呼（選填，區分同機構多戶口）</span>
+          <input class="input" name="nameSuffix" placeholder="例如：出糧戶口、儲蓄、美股 USD 倉" />
+        </label>
         <div class="form-grid-2">
           <label class="field">
-            <span class="field-label">類型</span>
+            <span class="field-label">戶口類型</span>
             <select class="select" name="type">
               <option value="bank">銀行戶口</option>
               <option value="wallet">電子錢包／八達通</option>
               <option value="broker">證券戶口</option>
+              <option value="cash">現金</option>
               <option value="loan">貸款負債</option>
             </select>
           </label>
@@ -42,30 +149,126 @@ export function openAddAccountSheet(ctx: AppContext): void {
             <select class="select" name="currency">${ALL_CURRENCIES.map((c) => `<option value="${c.code}">${c.code}</option>`).join('')}</select>
           </label>
         </div>
-        <label class="field"><span class="field-label">期初結餘／貸款結欠</span><input class="input tabular-nums" name="balance" type="number" step="0.01" value="0" required /></label>
-        <button type="submit" class="btn btn-primary btn-block">新增戶口</button>
+        <label class="field">
+          <span class="field-label">期初現金結餘／貸款結欠（按所選幣種）</span>
+          <input class="input tabular-nums" name="balance" type="number" step="0.01" value="0" required />
+        </label>
+
+        <div data-broker-section class="card stack-sm hidden" style="background:var(--bg-surface-muted);padding:12px">
+          <label class="field">
+            <span class="field-label">對應券商費率範本</span>
+            <select class="select" name="brokerId">${brokerOptsHtml}</select>
+          </label>
+          <div class="row-between" style="padding-top:4px">
+            <div>
+              <strong style="font-size:13px">已有股票持倉（期初持倉，選填）</strong>
+              <div class="muted">直接記錄現有持股，不扣現金、不產生假買入流水</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" data-add-init-stock>+ 加入股票</button>
+          </div>
+          <div data-init-stocks-list class="stack-sm"></div>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block">確認新增戶口</button>
       </form>
     `,
     (panel) => {
-      panel.querySelector<HTMLFormElement>('#sheet-add-acc')?.addEventListener('submit', async (ev) => {
+      const form = panel.querySelector<HTMLFormElement>('#sheet-add-acc')!;
+      const presetSel = form.querySelector<HTMLSelectElement>('select[name="presetId"]')!;
+      const customWrap = panel.querySelector<HTMLElement>('[data-custom-name-wrap]')!;
+      const customInput = form.querySelector<HTMLInputElement>('input[name="customName"]')!;
+      const suffixWrap = panel.querySelector<HTMLElement>('[data-suffix-wrap]')!;
+      const suffixInput = form.querySelector<HTMLInputElement>('input[name="nameSuffix"]')!;
+      const typeSel = form.querySelector<HTMLSelectElement>('select[name="type"]')!;
+      const ccySel = form.querySelector<HTMLSelectElement>('select[name="currency"]')!;
+      const brokerSection = panel.querySelector<HTMLElement>('[data-broker-section]')!;
+      const brokerSel = form.querySelector<HTMLSelectElement>('select[name="brokerId"]')!;
+      const stocksList = panel.querySelector<HTMLElement>('[data-init-stocks-list]')!;
+
+      // Default to HSBC (004) for quick HK onboarding
+      presetSel.value = 'bank_004';
+
+      const syncBrokerVisibility = () => {
+        brokerSection.classList.toggle('hidden', typeSel.value !== 'broker');
+      };
+
+      const syncPresetSelection = () => {
+        const val = presetSel.value;
+        const isCustom = val === '__custom__';
+        customWrap.classList.toggle('hidden', !isCustom);
+        suffixWrap.classList.toggle('hidden', isCustom);
+        customInput.required = isCustom;
+        if (!isCustom) {
+          const preset = findAccountPresetById(val);
+          if (preset) {
+            typeSel.value = preset.type;
+            if (preset.defaultCurrency) ccySel.value = preset.defaultCurrency;
+            if (preset.brokerId && Array.from(brokerSel.options).some((o) => o.value === preset.brokerId)) {
+              brokerSel.value = preset.brokerId;
+            }
+          }
+        }
+        syncBrokerVisibility();
+      };
+
+      presetSel.addEventListener('change', syncPresetSelection);
+      typeSel.addEventListener('change', syncBrokerVisibility);
+      panel.querySelector('[data-add-init-stock]')?.addEventListener('click', () => {
+        stocksList.appendChild(createInitialStockRowElement());
+      });
+
+      syncPresetSelection();
+
+      form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        const fd = new FormData(ev.target as HTMLFormElement);
+        const fd = new FormData(form);
+        const presetId = String(fd.get('presetId') || '');
+        const isCustom = presetId === '__custom__';
+        const preset = isCustom ? undefined : findAccountPresetById(presetId);
+        const suffix = suffixInput.value.trim();
+        const resolvedName = isCustom
+          ? customInput.value.trim()
+          : preset
+          ? suffix
+            ? `${preset.name} · ${suffix}`
+            : preset.name
+          : '';
+
+        if (!resolvedName) {
+          ctx.showToast('請輸入戶口名稱', { isError: true });
+          return;
+        }
+
         const type = String(fd.get('type') || 'bank') as LedgerState['accounts'][number]['type'];
         const acc = {
           id: createUniqueId('acc'),
-          name: String(fd.get('name') || '').trim(),
+          name: resolvedName,
           type,
           currency: String(fd.get('currency') || 'HKD'),
           balance: financeMoney(Number(fd.get('balance') || 0)),
           icon: type,
+          brokerId: type === 'broker' ? String(fd.get('brokerId') || 'futu') : undefined,
         };
-        const s = ctx.getState();
-        s.accounts.push(acc);
-        registerBaseAccount(s, acc);
+        const state = ctx.getState();
+        state.accounts.push(acc);
+        registerBaseAccount(state, acc);
+
+        let addedHoldings = 0;
+        if (type === 'broker') {
+          const initRows = collectInitialStockRows(stocksList);
+          if (initRows.length > 0) {
+            addedHoldings = addInitialHoldingsToBrokerAccount(state, acc.id, initRows).added;
+          }
+        }
+
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
-        ctx.showToast(`已新增戶口「${acc.name}」`);
+        ctx.showToast(
+          addedHoldings > 0
+            ? `已新增證券戶口「${acc.name}」並登錄 ${addedHoldings} 隻期初持股`
+            : `已新增戶口「${acc.name}」`
+        );
       });
     }
   );
@@ -75,6 +278,11 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
   const s = ctx.getState();
   const acc = s.accounts.find((a) => a.id === accountId);
   if (!acc) return;
+  const isBroker = acc.type === 'broker';
+  const brokerOptsHtml = s.brokers
+    .map((b) => `<option value="${escapeHtml(b.id)}" ${acc.brokerId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`)
+    .join('');
+
   ctx.openSheet(
     `管理戶口 · ${acc.name}`,
     `
@@ -83,19 +291,56 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
           <label class="field"><span class="field-label">戶口名稱</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
           <label class="field"><span class="field-label">幣種</span><input class="input" value="${escapeHtml(acc.currency)}" readonly /></label>
         </div>
+        ${
+          isBroker
+            ? `<label class="field">
+                <span class="field-label">對應券商費率範本</span>
+                <select class="select" name="brokerId">${brokerOptsHtml}</select>
+              </label>
+              <div class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px">
+                <div class="row-between">
+                  <div>
+                    <strong style="font-size:13px">補錄現有股票持倉（選填）</strong>
+                    <div class="muted">加入該券商已有持股，不扣現金結餘</div>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-primary" data-add-edit-init-stock>+ 加入股票</button>
+                </div>
+                <div data-edit-init-stocks-list class="stack-sm"></div>
+              </div>`
+            : ''
+        }
         <button type="submit" class="btn btn-primary btn-block">儲存變更</button>
         <button type="button" class="btn btn-danger-soft btn-block" data-del-acc>刪除此戶口</button>
       </form>
     `,
     (panel) => {
+      const stocksList = panel.querySelector<HTMLElement>('[data-edit-init-stocks-list]');
+      panel.querySelector('[data-add-edit-init-stock]')?.addEventListener('click', () => {
+        stocksList?.appendChild(createInitialStockRowElement());
+      });
+
       panel.querySelector<HTMLFormElement>('#sheet-edit-acc')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
         acc.name = String(fd.get('name') || acc.name).trim();
+        let addedHoldings = 0;
+        if (isBroker) {
+          acc.brokerId = String(fd.get('brokerId') || acc.brokerId || 'futu');
+          if (stocksList) {
+            const initRows = collectInitialStockRows(stocksList);
+            if (initRows.length > 0) {
+              addedHoldings = addInitialHoldingsToBrokerAccount(ctx.getState(), acc.id, initRows).added;
+            }
+          }
+        }
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
-        ctx.showToast(`已更新戶口「${acc.name}」`);
+        ctx.showToast(
+          addedHoldings > 0
+            ? `已更新「${acc.name}」並補錄 ${addedHoldings} 隻期初持股`
+            : `已更新戶口「${acc.name}」`
+        );
       });
       panel.querySelector('[data-del-acc]')?.addEventListener('click', () => {
         ctx.openConfirmSheet({

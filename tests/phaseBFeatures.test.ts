@@ -18,6 +18,12 @@ import { mergeVaultStates } from '../src/core/cloudSync.ts';
 import { fetchLiveFxRates } from '../src/core/liveFx.ts';
 import { buildCardDueIcsContent } from '../src/platform/bridge.ts';
 import { resolveLanguage, t } from '../src/core/i18n.ts';
+import {
+  HK_ACCOUNT_PRESET_GROUPS,
+  addInitialHoldingsToBrokerAccount,
+  findAccountPresetById,
+  lookupCommonStockName,
+} from '../src/core/accountCatalog.ts';
 
 describe('Phase B — Merchant Smart Memory, AA Split Bill, 3-Way Merge, Dual FX & ICS', () => {
   it('learns merchant category, subcategory, and payment source from transaction history', () => {
@@ -210,5 +216,43 @@ describe('Phase B — Merchant Smart Memory, AA Split Bill, 3-Way Merge, Dual FX
     expect(resolveLanguage('en')).toBe('en');
     expect(t('zh-HK', 'netWorthLabel')).toBe('總資產淨值 (HKD)');
     expect(t('en', 'netWorthLabel')).toBe('Total Net Worth (HKD)');
+  });
+
+  it('provides full HKICL bank, virtual bank, e-wallet & broker presets and registers initial broker holdings without deducting cash', () => {
+    expect(HK_ACCOUNT_PRESET_GROUPS.length).toBeGreaterThanOrEqual(5);
+    expect(findAccountPresetById('bank_004')?.name).toContain('HSBC');
+    expect(findAccountPresetById('vbank_387')?.name).toContain('ZA Bank');
+    expect(findAccountPresetById('ew_payme')?.type).toBe('wallet');
+    expect(findAccountPresetById('brk_ibkr')?.brokerId).toBe('ibkr');
+    expect(lookupCommonStockName('2800')).toBe('盈富基金');
+
+    const state = createEmptyState();
+    state.fxRates.USD = 7.82;
+    const brokerAcc = {
+      id: 'acc_futu_1',
+      name: '富途證券 Futu',
+      type: 'broker' as const,
+      balance: 10000,
+      currency: 'HKD',
+      brokerId: 'futu',
+    };
+    state.accounts.push(brokerAcc);
+    registerBaseAccount(state, brokerAcc);
+
+    const res = addInitialHoldingsToBrokerAccount(state, brokerAcc.id, [
+      { ticker: '2800', shares: 1000, avgCost: 20, currentPrice: 22 },
+      { ticker: 'NVDA', shares: 10, avgCost: 100, currentPrice: 120 },
+      { ticker: '2800.HK', shares: 500, avgCost: 21 }, // duplicate ticker on same account should be skipped
+    ]);
+    expect(res.added).toBe(2);
+    expect(res.skipped).toBe(1);
+    // Cash balance must remain untouched (no fake buy deduction) and zero fake buy transactions created
+    expect(state.accounts[0].balance).toBe(10000);
+    expect(state.transactions.length).toBe(0);
+    expect(state.holdings.length).toBe(2);
+    const nvda = state.holdings.find((h) => h.ticker === 'NVDA')!;
+    expect(nvda.currency).toBe('USD');
+    expect(nvda.name).toBe('NVIDIA');
+    expect(nvda.costBasisHKD).toBe(7820);
   });
 });

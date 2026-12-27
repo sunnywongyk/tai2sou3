@@ -465,6 +465,20 @@ export function openAddTxSheet(ctx: AppContext, preset?: LedgerState['quickTempl
         refreshRefundSelector();
         updateStandardPreview();
       });
+      const stockAccSel = form.querySelector<HTMLSelectElement>('select[name="stockAcc"]');
+      const stockBrokerSel = form.querySelector<HTMLSelectElement>('select[name="brokerId"]');
+      const syncStockBrokerFromAccount = () => {
+        if (!stockAccSel || !stockBrokerSel) return;
+        const pickedAcc = ctx.getState().accounts.find((a) => a.id === stockAccSel.value);
+        if (pickedAcc?.brokerId && Array.from(stockBrokerSel.options).some((o) => o.value === pickedAcc.brokerId)) {
+          stockBrokerSel.value = pickedAcc.brokerId;
+        }
+      };
+      stockAccSel?.addEventListener('change', () => {
+        syncStockBrokerFromAccount();
+        updateStockPreview();
+      });
+      syncStockBrokerFromAccount();
       form.addEventListener('input', () => {
         if (modeInput.value === 'expense' || modeInput.value === 'income') {
           updateStandardPreview();

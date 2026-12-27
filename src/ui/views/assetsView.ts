@@ -30,7 +30,7 @@ export function renderAssetsView(state: LedgerState): string {
                         <span class="acc-icon-badge" aria-hidden="true">${accountTypeIcon(a.type, 'md')}</span>
                         <div>
                           <div style="font-weight:800;font-size:14.5px">${escapeHtml(a.name)}</div>
-                          <div class="muted">${a.type === 'loan' ? '貸款負債' : a.type === 'broker' ? '證券戶口' : a.type === 'wallet' ? '電子錢包' : '銀行戶口'} · ${escapeHtml(ccy)}</div>
+                          <div class="muted">${a.type === 'loan' ? '貸款負債' : a.type === 'broker' ? '證券戶口' : a.type === 'wallet' ? '電子錢包' : a.type === 'cash' ? '現金' : '銀行戶口'} · ${escapeHtml(ccy)}</div>
                         </div>
                       </div>
                       <div style="text-align:right">
