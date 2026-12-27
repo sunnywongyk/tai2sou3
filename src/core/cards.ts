@@ -347,3 +347,99 @@ export function computeNextDueDateISO(card: CreditCard, fromISO: string): string
   const clamped = Math.min(dueDay, lastDay);
   return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(clamped).padStart(2, '0')}`;
 }
+
+export interface CardRecommendationItem {
+  card: CreditCard;
+  grossHKD: number;
+  fxFeeHKD: number;
+  rewardAmount: number;
+  rewardUnit: RewardUnit;
+  rewardValueHKD: number;
+  netBenefitHKD: number;
+  effectiveNetRatePct: number;
+  ruleName: string;
+  isPromo: boolean;
+  capNote?: string;
+}
+
+/**
+ * Ranks all user credit cards for a prospective spend (amount + currency + category + merchant),
+ * deducting each card's foreign currency fee and respecting remaining monthly reward caps.
+ */
+export function recommendBestCards(
+  cards: CreditCard[],
+  allTransactions: Transaction[],
+  input: {
+    amountOrig: number;
+    currency: string;
+    fxRateToHKD: number;
+    category: string;
+    merchant?: string;
+    dateISO?: string;
+    hkdPerMileValuation?: number;
+  }
+): CardRecommendationItem[] {
+  const amtOrig = Math.max(0, Number(input.amountOrig || 0));
+  const ccy = String(input.currency || 'HKD').trim().toUpperCase();
+  const fx = ccy === 'HKD' ? 1 : Math.max(0.0001, Number(input.fxRateToHKD || 1));
+  const baseHKD = financeMoney(amtOrig * fx);
+  const dateISO = safeDateISO(input.dateISO);
+  const mileVal = Math.max(0.01, Number(input.hkdPerMileValuation || 0.1));
+
+  return (cards || [])
+    .map((card) => {
+      const fxFeeHKD = ccy !== 'HKD' && Number(card.fxFeeRate || 0) > 0 ? financeMoney(baseHKD * Number(card.fxFeeRate)) : 0;
+      const chargedHKD = financeMoney(baseHKD + fxFeeHKD);
+      const rw = computeCardRebate(
+        card,
+        chargedHKD,
+        input.category,
+        input.merchant || '',
+        dateISO,
+        allTransactions,
+        undefined,
+        fxFeeHKD
+      );
+      const rewardValueHKD =
+        rw.unit === '現金回贈' ? financeMoney(rw.rebate) : financeMoney(rw.rebate * mileVal);
+      const netBenefitHKD = financeMoney(rewardValueHKD - fxFeeHKD);
+      const effectiveNetRatePct = baseHKD > 0 ? Number(((netBenefitHKD / baseHKD) * 100).toFixed(2)) : 0;
+
+      let capNote: string | undefined;
+      if (rw.ruleId) {
+        const matchedRule = (card.rules || []).find((r) => r.id === rw.ruleId);
+        if (matchedRule && Number(matchedRule.monthlyCap || 0) > 0) {
+          const monthPrefix = dateISO.slice(0, 7);
+          const used = allTransactions
+            .filter(
+              (tx) =>
+                tx.type === 'expense' &&
+                tx.accountRef === `card:${card.id}` &&
+                tx.rebateRuleId === matchedRule.id &&
+                String(tx.date || '').slice(0, 7) === monthPrefix
+            )
+            .reduce((sum, tx) => sum + Number(tx.amountHKD || 0), 0);
+          const remaining = Math.max(0, financeMoney(Number(matchedRule.monthlyCap) - used));
+          capNote = remaining >= chargedHKD
+            ? `本月上限尚餘 $${remaining.toFixed(0)}`
+            : `本月上限僅餘 $${remaining.toFixed(0)}（超額按基本率計）`;
+        }
+      }
+
+      return {
+        card,
+        grossHKD: chargedHKD,
+        fxFeeHKD,
+        rewardAmount: rw.rebate,
+        rewardUnit: rw.unit,
+        rewardValueHKD,
+        netBenefitHKD,
+        effectiveNetRatePct,
+        ruleName: rw.ruleName,
+        isPromo: rw.isPromo,
+        capNote,
+      };
+    })
+    .sort((a, b) => b.netBenefitHKD - a.netBenefitHKD || a.fxFeeHKD - b.fxFeeHKD);
+}
+

@@ -12,13 +12,14 @@ import {
   commitTransaction,
   deleteAccountSafely,
   deleteCardSafely,
+  isFeatureEnabled,
   manualStatementRollover,
   registerBaseAccount,
   registerBaseCard,
   settleInstallmentPlanEarly,
   updateHoldingPrice,
 } from '../../core/ledger.ts';
-import { HK_CARD_CATALOG } from '../../core/cards.ts';
+import { HK_CARD_CATALOG, recommendBestCards } from '../../core/cards.ts';
 import {
   HK_ACCOUNT_PRESET_GROUPS,
   addInitialHoldingsToBrokerAccount,
@@ -116,12 +117,13 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
     .map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`)
     .join('');
 
+  const mpfDepositEnabled = isFeatureEnabled(s, 'mpfAndDeposit');
   const curOptsHtml = getActiveCurrencies(s.enabledCurrencies)
     .map((c) => `<option value="${c.code}">${c.code} ${c.name}</option>`)
     .join('');
 
   ctx.openSheet(
-    '新增戶口／券商／貸款',
+    '新增戶口／券商／儲蓄／貸款',
     `
       <form id="sheet-add-acc" class="stack-sm">
         <label class="field">
@@ -132,7 +134,7 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         </label>
         <label class="field hidden" data-custom-name-wrap>
           <span class="field-label">自訂戶口名稱</span>
-          <input class="input" name="customName" placeholder="例如：Wise 英鎊戶口、Charles Schwab" />
+          <input class="input" name="customName" placeholder="例如：Wise 英鎊戶口、宏利 MPF、ZA 3個月定期" />
         </label>
         <label class="field" data-suffix-wrap>
           <span class="field-label">戶口備註／子稱呼（選填，區分同機構多戶口）</span>
@@ -146,6 +148,8 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
               <option value="wallet">電子錢包／八達通</option>
               <option value="broker">證券戶口</option>
               <option value="cash">現金</option>
+              ${mpfDepositEnabled ? '<option value="deposit">定期存款（到期自動計息回流）</option>' : ''}
+              ${mpfDepositEnabled ? '<option value="mpf">MPF 強積金／退休儲蓄</option>' : ''}
               <option value="loan">貸款負債</option>
             </select>
           </label>
@@ -155,9 +159,22 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
           </label>
         </div>
         <label class="field">
-          <span class="field-label">期初現金結餘／貸款結欠（按所選幣種）</span>
+          <span class="field-label">期初現金結餘／本金／結欠（按所選幣種）</span>
           <input class="input tabular-nums" name="balance" type="number" step="0.01" value="0" required />
         </label>
+
+        <div data-deposit-section class="card stack-sm hidden" style="background:var(--bg-surface-muted);padding:12px">
+          <strong style="font-size:13px">定期存款設定（到期自動回流現金流預測）</strong>
+          <div class="form-grid-2">
+            <label class="field"><span class="field-label">年利率 APR (%)</span><input class="input tabular-nums" name="depositApr" type="number" step="0.01" min="0" placeholder="例如：3.80" /></label>
+            <label class="field"><span class="field-label">到期日</span><input class="input" name="maturityDate" type="date" /></label>
+          </div>
+        </div>
+
+        <div data-mpf-section class="card stack-sm hidden" style="background:var(--bg-surface-muted);padding:12px">
+          <label class="field"><span class="field-label">MPF 受託人／計劃（選填）</span><input class="input" name="mpfTrustee" placeholder="例如：滙豐智選 / 宏利環球精選 / eMPF" /></label>
+          <div class="muted">MPF 計入總資產淨值與資產配置圖，不混入日常流動現金。</div>
+        </div>
 
         <div data-broker-section class="card stack-sm hidden" style="background:var(--bg-surface-muted);padding:12px">
           <label class="field">
@@ -187,14 +204,19 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
       const typeSel = form.querySelector<HTMLSelectElement>('select[name="type"]')!;
       const ccySel = form.querySelector<HTMLSelectElement>('select[name="currency"]')!;
       const brokerSection = panel.querySelector<HTMLElement>('[data-broker-section]')!;
+      const depositSection = panel.querySelector<HTMLElement>('[data-deposit-section]')!;
+      const mpfSection = panel.querySelector<HTMLElement>('[data-mpf-section]')!;
       const brokerSel = form.querySelector<HTMLSelectElement>('select[name="brokerId"]')!;
       const stocksList = panel.querySelector<HTMLElement>('[data-init-stocks-list]')!;
 
       // Default to HSBC (004) for quick HK onboarding
       presetSel.value = 'bank_004';
 
-      const syncBrokerVisibility = () => {
-        brokerSection.classList.toggle('hidden', typeSel.value !== 'broker');
+      const syncTypeVisibility = () => {
+        const t = typeSel.value;
+        brokerSection.classList.toggle('hidden', t !== 'broker');
+        depositSection.classList.toggle('hidden', t !== 'deposit');
+        mpfSection.classList.toggle('hidden', t !== 'mpf');
       };
 
       const syncPresetSelection = () => {
@@ -207,17 +229,19 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
           const preset = findAccountPresetById(val);
           if (preset) {
             typeSel.value = preset.type;
-            if (preset.defaultCurrency) ccySel.value = preset.defaultCurrency;
+            if (preset.defaultCurrency && Array.from(ccySel.options).some((o) => o.value === preset.defaultCurrency)) {
+              ccySel.value = preset.defaultCurrency;
+            }
             if (preset.brokerId && Array.from(brokerSel.options).some((o) => o.value === preset.brokerId)) {
               brokerSel.value = preset.brokerId;
             }
           }
         }
-        syncBrokerVisibility();
+        syncTypeVisibility();
       };
 
       presetSel.addEventListener('change', syncPresetSelection);
-      typeSel.addEventListener('change', syncBrokerVisibility);
+      typeSel.addEventListener('change', syncTypeVisibility);
       panel.querySelector('[data-add-init-stock]')?.addEventListener('click', () => {
         stocksList.appendChild(createInitialStockRowElement());
       });
@@ -245,6 +269,9 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         }
 
         const type = String(fd.get('type') || 'bank') as LedgerState['accounts'][number]['type'];
+        const aprVal = Number(fd.get('depositApr') || 0);
+        const matDate = String(fd.get('maturityDate') || '').trim();
+        const trustee = String(fd.get('mpfTrustee') || '').trim();
         const acc = {
           id: createUniqueId('acc'),
           name: resolvedName,
@@ -253,6 +280,10 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
           balance: financeMoney(Number(fd.get('balance') || 0)),
           icon: type,
           brokerId: type === 'broker' ? String(fd.get('brokerId') || 'futu') : undefined,
+          interestRateApr: type === 'deposit' && aprVal > 0 ? aprVal : undefined,
+          maturityDate: type === 'deposit' && matDate ? matDate : undefined,
+          mpfTrustee: type === 'mpf' && trustee ? trustee : undefined,
+          createdDate: getLocalDateStr(),
         };
         const state = ctx.getState();
         state.accounts.push(acc);
@@ -285,6 +316,8 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
   const acc = s.accounts.find((a) => a.id === accountId);
   if (!acc) return;
   const isBroker = acc.type === 'broker';
+  const isDeposit = acc.type === 'deposit';
+  const isMpf = acc.type === 'mpf';
   const brokerOptsHtml = s.brokers
     .map((b) => `<option value="${escapeHtml(b.id)}" ${acc.brokerId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`)
     .join('');
@@ -297,6 +330,19 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
           <label class="field"><span class="field-label">戶口名稱</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
           <label class="field"><span class="field-label">幣種</span><input class="input" value="${escapeHtml(acc.currency)}" readonly /></label>
         </div>
+        ${
+          isDeposit
+            ? `<div class="form-grid-2">
+                <label class="field"><span class="field-label">定期年利率 APR (%)</span><input class="input tabular-nums" name="depositApr" type="number" step="0.01" min="0" value="${acc.interestRateApr ?? ''}" /></label>
+                <label class="field"><span class="field-label">到期日</span><input class="input" name="maturityDate" type="date" value="${escapeHtml(acc.maturityDate || '')}" /></label>
+              </div>`
+            : ''
+        }
+        ${
+          isMpf
+            ? `<label class="field"><span class="field-label">MPF 受託人／計劃</span><input class="input" name="mpfTrustee" value="${escapeHtml(acc.mpfTrustee || '')}" placeholder="例如：滙豐智選 / 宏利" /></label>`
+            : ''
+        }
         ${
           isBroker
             ? `<label class="field">
@@ -330,6 +376,14 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
         const fd = new FormData(ev.target as HTMLFormElement);
         acc.name = String(fd.get('name') || acc.name).trim();
         let addedHoldings = 0;
+        if (isDeposit) {
+          const apr = Number(fd.get('depositApr') || 0);
+          acc.interestRateApr = apr > 0 ? apr : undefined;
+          acc.maturityDate = String(fd.get('maturityDate') || '').trim() || undefined;
+        }
+        if (isMpf) {
+          acc.mpfTrustee = String(fd.get('mpfTrustee') || '').trim() || undefined;
+        }
         if (isBroker) {
           acc.brokerId = String(fd.get('brokerId') || acc.brokerId || 'futu');
           if (stocksList) {
@@ -1162,3 +1216,124 @@ export function openReconcileSheet(ctx: AppContext, accountRef: string): void {
     }
   );
 }
+
+export function openCardAdvisorSheet(
+  ctx: AppContext,
+  onPickCardToRecord?: (cardId: string, amountOrig: number, currency: string, category: string, merchant: string) => void
+): void {
+  const s = ctx.getState();
+  if (s.creditCards.length === 0) {
+    ctx.showToast('請先於「資產 → 信用卡」新增最少一張信用卡再使用精明揀卡軍師', { isError: true });
+    return;
+  }
+  const cats = Object.keys(s.customCategories);
+  const curOpts = getActiveCurrencies(s.enabledCurrencies)
+    .map((c) => `<option value="${c.code}">${c.code} ${c.name}</option>`)
+    .join('');
+
+  ctx.openSheet(
+    '精明揀卡軍師 · 今餐碌邊張卡？',
+    `
+      <div class="stack-md">
+        <div class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px">
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">預計消費金額</span>
+              <input class="input tabular-nums" data-adv-amt type="number" step="0.01" min="1" value="500" />
+            </label>
+            <label class="field">
+              <span class="field-label">簽帳幣種</span>
+              <select class="select" data-adv-ccy>${curOpts}</select>
+            </label>
+          </div>
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">消費分類</span>
+              <select class="select" data-adv-cat>${cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}</select>
+            </label>
+            <label class="field">
+              <span class="field-label">商戶關鍵字（選填）</span>
+              <input class="input" data-adv-merch placeholder="如：百佳、Starbucks、HKTVmall" />
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">里數估值（HK$ / 里，預設 $0.10）</span>
+            <input class="input tabular-nums" data-adv-mile-val type="number" step="0.01" min="0.01" value="0.10" />
+          </label>
+        </div>
+
+        <div data-adv-results class="stack-sm"></div>
+      </div>
+    `,
+    (panel) => {
+      const amtEl = panel.querySelector<HTMLInputElement>('[data-adv-amt]')!;
+      const ccyEl = panel.querySelector<HTMLSelectElement>('[data-adv-ccy]')!;
+      const catEl = panel.querySelector<HTMLSelectElement>('[data-adv-cat]')!;
+      const merchEl = panel.querySelector<HTMLInputElement>('[data-adv-merch]')!;
+      const mileEl = panel.querySelector<HTMLInputElement>('[data-adv-mile-val]')!;
+      const listEl = panel.querySelector<HTMLElement>('[data-adv-results]')!;
+
+      const renderRanking = () => {
+        const st = ctx.getState();
+        const amt = Math.max(0, Number(amtEl.value || 0));
+        const ccy = ccyEl.value || 'HKD';
+        const fx = getCurrencyRate(ccy, st.fxRates, st.fxManualOverrides) || 1;
+        const ranked = recommendBestCards(st.creditCards, st.transactions, {
+          amountOrig: amt,
+          currency: ccy,
+          fxRateToHKD: fx,
+          category: catEl.value || '飲食',
+          merchant: merchEl.value.trim(),
+          hkdPerMileValuation: Number(mileEl.value || 0.1),
+        });
+
+        listEl.innerHTML = ranked
+          .map((item, idx) => {
+            const rewardLabel =
+              item.rewardUnit === '飛行里數'
+                ? `+${item.rewardAmount.toFixed(0)} 里（值 $${item.rewardValueHKD.toFixed(2)}）`
+                : `+$${item.rewardAmount.toFixed(2)} 回贈`;
+            return `
+              <div class="card stack-sm" style="padding:12px;${idx === 0 ? 'border-color:var(--brand-emerald);box-shadow:0 0 0 1px var(--brand-emerald)' : ''}">
+                <div class="row-between" style="gap:8px">
+                  <div>
+                    <div class="row-gap" style="gap:6px">
+                      <span class="badge ${idx === 0 ? 'positive' : ''}">#${idx + 1}${idx === 0 ? ' 最抵推薦' : ''}</span>
+                      <strong>${escapeHtml(item.card.name)}</strong>
+                    </div>
+                    <div class="muted" style="margin-top:3px">${escapeHtml(item.ruleName)}${item.capNote ? ` · ${escapeHtml(item.capNote)}` : ''}</div>
+                  </div>
+                  <div style="text-align:right">
+                    <div class="tabular-nums" style="font-size:15px;font-weight:800;color:${item.netBenefitHKD >= 0 ? 'var(--positive)' : 'var(--danger)'}">
+                      淨賺 ${item.netBenefitHKD >= 0 ? '+' : '-'}$${Math.abs(item.netBenefitHKD).toFixed(2)}
+                    </div>
+                    <div class="muted tabular-nums" style="font-size:11px">實質淨回報 ${item.effectiveNetRatePct}%</div>
+                  </div>
+                </div>
+                <div class="row-between muted" style="font-size:11.5px;padding-top:6px;border-top:1px solid var(--border-subtle);flex-wrap:wrap;gap:6px">
+                  <span>${rewardLabel}${item.fxFeeHKD > 0 ? ` · 扣外幣費 -$${item.fxFeeHKD.toFixed(2)}` : ccy !== 'HKD' ? ' · 0% 外幣費' : ''}</span>
+                  ${onPickCardToRecord ? `<button type="button" class="btn btn-sm btn-primary" data-adv-use-card="${escapeHtml(item.card.id)}">用此卡記帳</button>` : ''}
+                </div>
+              </div>`;
+          })
+          .join('');
+
+        if (onPickCardToRecord) {
+          listEl.querySelectorAll<HTMLElement>('[data-adv-use-card]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const cid = btn.dataset.advUseCard || '';
+              if (cid) onPickCardToRecord(cid, amt, ccy, catEl.value || '飲食', merchEl.value.trim());
+            });
+          });
+        }
+      };
+
+      [amtEl, ccyEl, catEl, merchEl, mileEl].forEach((el) => {
+        el.addEventListener('input', renderRanking);
+        el.addEventListener('change', renderRanking);
+      });
+      renderRanking();
+    }
+  );
+}
+

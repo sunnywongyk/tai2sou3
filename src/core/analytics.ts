@@ -147,6 +147,22 @@ export function computeBudgetSummary(state: LedgerState, refDate = new Date()): 
   let grossTotal = 0;
   let totalRefunds = 0;
 
+  const addExpenseToMap = (map: Record<string, number>, tx: Transaction, totalExpAmt: number) => {
+    if (Array.isArray(tx.splits) && tx.splits.length > 0) {
+      const splitSum = tx.splits.reduce((s, sp) => s + Math.max(0, Number(sp.amountHKD || 0)), 0);
+      const scale = splitSum > 0 ? totalExpAmt / splitSum : 0;
+      for (const sp of tx.splits) {
+        const spAmt = financeMoney(Math.max(0, Number(sp.amountHKD || 0)) * scale);
+        if (!(spAmt > 0)) continue;
+        const cat = String(sp.category || '其他').split('·')[0].trim() || '其他';
+        map[cat] = financeMoney((map[cat] || 0) + spAmt);
+      }
+      return;
+    }
+    const mainCat = String(tx.category || '其他').split('·')[0].trim() || '其他';
+    map[mainCat] = financeMoney((map[mainCat] || 0) + totalExpAmt);
+  };
+
   for (const tx of state.transactions) {
     if (!isTxCountedInSummary(state, tx)) continue;
     const d = String(tx.date || '').slice(0, 10);
@@ -158,14 +174,14 @@ export function computeBudgetSummary(state: LedgerState, refDate = new Date()): 
     if ((!range.start || d >= range.start) && (!range.end || d <= range.end)) {
       if (tx.type === 'expense') {
         grossTotal += expAmt;
-        catGross[mainCat] = financeMoney((catGross[mainCat] || 0) + expAmt);
+        addExpenseToMap(catGross, tx, expAmt);
       } else if (isCardRefund) {
         totalRefunds += amt;
         catRefunds[mainCat] = financeMoney((catRefunds[mainCat] || 0) + amt);
       }
     } else if ((!prevRange.start || d >= prevRange.start) && (!prevRange.end || d <= prevRange.end)) {
       if (tx.type === 'expense') {
-        prevCatGross[mainCat] = financeMoney((prevCatGross[mainCat] || 0) + expAmt);
+        addExpenseToMap(prevCatGross, tx, expAmt);
       } else if (isCardRefund) {
         prevCatRefunds[mainCat] = financeMoney((prevCatRefunds[mainCat] || 0) + amt);
       }
@@ -241,7 +257,19 @@ export function computeCategoryBreakdown(state: LedgerState, period: SummaryPeri
     const cat = String(tx.category || '其他').split('·')[0].trim() || '其他';
     const amt = Number(tx.amountHKD || 0);
     if (tx.type === 'expense') {
-      grossMap[cat] = financeMoney((grossMap[cat] || 0) + getPersonalExpenseHKD(tx));
+      const expAmt = getPersonalExpenseHKD(tx);
+      if (Array.isArray(tx.splits) && tx.splits.length > 0) {
+        const splitSum = tx.splits.reduce((s, sp) => s + Math.max(0, Number(sp.amountHKD || 0)), 0);
+        const scale = splitSum > 0 ? expAmt / splitSum : 0;
+        for (const sp of tx.splits) {
+          const spAmt = financeMoney(Math.max(0, Number(sp.amountHKD || 0)) * scale);
+          if (!(spAmt > 0)) continue;
+          const spCat = String(sp.category || '其他').split('·')[0].trim() || '其他';
+          grossMap[spCat] = financeMoney((grossMap[spCat] || 0) + spAmt);
+        }
+      } else {
+        grossMap[cat] = financeMoney((grossMap[cat] || 0) + expAmt);
+      }
     } else if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
       refundMap[cat] = financeMoney((refundMap[cat] || 0) + amt);
     }
@@ -493,3 +521,243 @@ export function buildNetWorthCurveSvg(points: LedgerState['netWorthHistory'], hi
     </svg>
   `;
 }
+
+export interface SafeToSpendSummary {
+  daysRemaining: number;
+  dailySafeHKD: number;
+  basis: 'budget' | 'none';
+  remainingBudgetHKD: number;
+  noSpendDaysThisCycle: number;
+  elapsedDaysThisCycle: number;
+  cycleStart: string;
+  cycleEnd: string;
+}
+
+/**
+ * Computes Copilot-style "Safe-to-Spend Daily" allowance until next payday (monthStartDay)
+ * plus the count of zero-expense "No-Spend Days" in the current billing cycle.
+ */
+export function computeSafeToSpend(state: LedgerState, refDate = new Date()): SafeToSpendSummary {
+  const budget = computeBudgetSummary(state, refDate);
+  const todayISO = getLocalDateStr(refDate);
+  const endISO = budget.range.end || todayISO;
+  const startISO = budget.range.start || todayISO;
+
+  const toLocalNoon = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, (m || 1) - 1, d || 1, 12);
+  };
+  const todayMs = toLocalNoon(todayISO).getTime();
+  const endMs = toLocalNoon(endISO).getTime();
+  const startMs = toLocalNoon(startISO).getTime();
+
+  const daysRemaining = Math.max(1, Math.round((endMs - todayMs) / 86_400_000) + 1);
+  const elapsedDaysThisCycle = Math.max(1, Math.round((Math.min(todayMs, endMs) - startMs) / 86_400_000) + 1);
+
+  const spendDays = new Set<string>();
+  for (const tx of state.transactions) {
+    if (!isTxCountedInSummary(state, tx) || tx.type !== 'expense') continue;
+    const d = String(tx.date || '').slice(0, 10);
+    if (d >= startISO && d <= todayISO && getPersonalExpenseHKD(tx) > 0) {
+      spendDays.add(d);
+    }
+  }
+  const noSpendDaysThisCycle = Math.max(0, elapsedDaysThisCycle - spendDays.size);
+
+  if (budget.totalBudget > 0) {
+    const rem = financeMoney(budget.totalRemaining);
+    return {
+      daysRemaining,
+      dailySafeHKD: rem > 0 ? financeMoney(rem / daysRemaining) : 0,
+      basis: 'budget',
+      remainingBudgetHKD: rem,
+      noSpendDaysThisCycle,
+      elapsedDaysThisCycle,
+      cycleStart: startISO,
+      cycleEnd: endISO,
+    };
+  }
+  return {
+    daysRemaining,
+    dailySafeHKD: 0,
+    basis: 'none',
+    remainingBudgetHKD: 0,
+    noSpendDaysThisCycle,
+    elapsedDaysThisCycle,
+    cycleStart: startISO,
+    cycleEnd: endISO,
+  };
+}
+
+export interface CalendarDayCell {
+  dateISO: string;
+  day: number;
+  inMonth: boolean;
+  isToday: boolean;
+  isFuture: boolean;
+  incomeHKD: number;
+  expenseHKD: number;
+  txCount: number;
+  isNoSpendDay: boolean;
+}
+
+export function computeMonthlyCalendarCells(
+  state: LedgerState,
+  year: number,
+  monthZero: number,
+  todayISO = getLocalDateStr()
+): {
+  year: number;
+  monthZero: number;
+  monthLabel: string;
+  noSpendDaysCount: number;
+  cells: CalendarDayCell[];
+} {
+  const firstOfMonth = new Date(year, monthZero, 1);
+  const daysInMonth = new Date(year, monthZero + 1, 0).getDate();
+  const startWeekday = firstOfMonth.getDay(); // 0=Sun..6=Sat
+  const monthPrefix = `${year}-${String(monthZero + 1).padStart(2, '0')}`;
+
+  const dayMap = new Map<string, { inc: number; exp: number; refund: number; count: number }>();
+  for (const tx of state.transactions) {
+    const d = String(tx.date || '').slice(0, 10);
+    if (!d.startsWith(monthPrefix)) continue;
+    const cur = dayMap.get(d) || { inc: 0, exp: 0, refund: 0, count: 0 };
+    cur.count += 1;
+    if (!tx.excludeFromStats) {
+      const amt = Number(tx.amountHKD || 0);
+      if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) cur.refund += amt;
+      else if (tx.type === 'income' || tx.type === 'stock_dividend') cur.inc += amt;
+      else if (tx.type === 'expense') cur.exp += getPersonalExpenseHKD(tx);
+    }
+    dayMap.set(d, cur);
+  }
+
+  const cells: CalendarDayCell[] = [];
+  // Leading blanks
+  for (let i = 0; i < startWeekday; i++) {
+    cells.push({
+      dateISO: '',
+      day: 0,
+      inMonth: false,
+      isToday: false,
+      isFuture: false,
+      incomeHKD: 0,
+      expenseHKD: 0,
+      txCount: 0,
+      isNoSpendDay: false,
+    });
+  }
+
+  let noSpendDaysCount = 0;
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateISO = `${monthPrefix}-${String(day).padStart(2, '0')}`;
+    const rec = dayMap.get(dateISO);
+    const inc = financeMoney(rec?.inc || 0);
+    const exp = Math.max(0, financeMoney((rec?.exp || 0) - (rec?.refund || 0)));
+    const isFuture = dateISO > todayISO;
+    const isNoSpendDay = !isFuture && exp === 0;
+    if (isNoSpendDay) noSpendDaysCount += 1;
+    cells.push({
+      dateISO,
+      day,
+      inMonth: true,
+      isToday: dateISO === todayISO,
+      isFuture,
+      incomeHKD: inc,
+      expenseHKD: exp,
+      txCount: rec?.count || 0,
+      isNoSpendDay,
+    });
+  }
+
+  return {
+    year,
+    monthZero,
+    monthLabel: `${year} 年 ${monthZero + 1} 月`,
+    noSpendDaysCount,
+    cells,
+  };
+}
+
+export interface RecurringBurnItem {
+  id: string;
+  title: string;
+  frequency: string;
+  kind: 'recurring' | 'installment';
+  monthlyEquivalentHKD: number;
+  annualEquivalentHKD: number;
+  category: string;
+}
+
+export function computeRecurringBurnRate(state: LedgerState): {
+  monthlyTotalHKD: number;
+  annualTotalHKD: number;
+  items: RecurringBurnItem[];
+} {
+  const items: RecurringBurnItem[] = [];
+  for (const r of state.recurringTransactions) {
+    if (!r.enabled || r.paused || r.flowType !== 'expense') continue;
+    const fx = Number(state.fxManualOverrides?.[r.originalCurrency] || state.fxRates?.[r.originalCurrency] || 1);
+    const perOccHKD = financeMoney(Number(r.amountOriginal || r.amount || 0) * (r.originalCurrency === 'HKD' ? 1 : fx));
+    const monthly =
+      r.frequency === '每日'
+        ? financeMoney(perOccHKD * 30)
+        : r.frequency === '每週'
+        ? financeMoney((perOccHKD * 52) / 12)
+        : r.frequency === '每年'
+        ? financeMoney(perOccHKD / 12)
+        : perOccHKD;
+    items.push({
+      id: r.id,
+      title: r.title,
+      frequency: r.frequency,
+      kind: 'recurring',
+      monthlyEquivalentHKD: monthly,
+      annualEquivalentHKD: financeMoney(monthly * 12),
+      category: r.category || '其他',
+    });
+  }
+  for (const p of state.installmentPlans) {
+    if (!p.enabled || p.postedMonths >= p.totalMonths) continue;
+    const remMonths = Math.max(0, p.totalMonths - p.postedMonths);
+    const monthly = financeMoney(p.monthlyAmountHKD);
+    items.push({
+      id: p.id,
+      title: `${p.title}（餘 ${remMonths} 期）`,
+      frequency: '免息分期',
+      kind: 'installment',
+      monthlyEquivalentHKD: monthly,
+      annualEquivalentHKD: financeMoney(monthly * Math.min(12, remMonths)),
+      category: p.category || '分期',
+    });
+  }
+  items.sort((a, b) => b.monthlyEquivalentHKD - a.monthlyEquivalentHKD);
+  const monthlyTotalHKD = financeMoney(items.reduce((s, x) => s + x.monthlyEquivalentHKD, 0));
+  const annualTotalHKD = financeMoney(items.reduce((s, x) => s + x.annualEquivalentHKD, 0));
+  return { monthlyTotalHKD, annualTotalHKD, items };
+}
+
+export function computeAssetAllocation(nw: {
+  liquidHKD: number;
+  depositHKD: number;
+  mpfHKD: number;
+  stockHKD: number;
+}): { totalGrossAssetsHKD: number; items: CategorySlice[] } {
+  const raw: Array<[string, number, string]> = [
+    ['流動現金', Math.max(0, financeMoney(nw.liquidHKD)), '#10b981'],
+    ['定期存款', Math.max(0, financeMoney(nw.depositHKD)), '#0284c7'],
+    ['港美歐股票', Math.max(0, financeMoney(nw.stockHKD)), '#4f46e5'],
+    ['MPF 強積金', Math.max(0, financeMoney(nw.mpfHKD)), '#f59e0b'],
+  ];
+  const nonZero = raw.filter(([, amt]) => amt > 0);
+  const totalGrossAssetsHKD = financeMoney(nonZero.reduce((s, [, amt]) => s + amt, 0));
+  const items: CategorySlice[] = nonZero.map(([category, amount, color]) => ({
+    category,
+    amount,
+    pct: totalGrossAssetsHKD > 0 ? Number(((amount / totalGrossAssetsHKD) * 100).toFixed(1)) : 0,
+    color,
+  }));
+  return { totalGrossAssetsHKD, items };
+}
+

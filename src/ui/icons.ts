@@ -39,7 +39,14 @@ export type IconName =
   | 'clock'
   | 'activity'
   | 'keyLock'
-  | 'sliders';
+  | 'sliders'
+  | 'deposit'
+  | 'mpf'
+  | 'camera'
+  | 'printer'
+  | 'fingerprint'
+  | 'award'
+  | 'list';
 
 const PATHS: Record<IconName, string> = {
   home: '<path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/>',
@@ -78,6 +85,13 @@ const PATHS: Record<IconName, string> = {
   activity: '<path stroke-linecap="round" stroke-linejoin="round" d="M3 12h4l3-7 4 14 3-7h4"/>',
   keyLock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path stroke-linecap="round" d="M8 11V7a4 4 0 018 0v4"/><circle cx="12" cy="16" r="1"/>',
   sliders: '<path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--bg-surface)"/><circle cx="15" cy="12" r="2" fill="var(--bg-surface)"/><circle cx="10" cy="18" r="2" fill="var(--bg-surface)"/>',
+  deposit: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" d="M12 9v3l2 1"/>',
+  mpf: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z"/><path stroke-linecap="round" stroke-linejoin="round" d="M8 13l2.5 2.5L16 10"/>',
+  camera: '<path stroke-linecap="round" stroke-linejoin="round" d="M4 8h3l2-3h6l2 3h3a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2v-8a2 2 0 012-2z"/><circle cx="12" cy="14" r="3.5"/>',
+  printer: '<path stroke-linecap="round" stroke-linejoin="round" d="M6 9V4h12v5M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="6" rx="1"/>',
+  fingerprint: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 11a2 2 0 012 2c0 2.5-1 5-2 7M8.5 13a3.5 3.5 0 017 0c0 3-1 5.5-2.2 7.5M5.5 13a6.5 6.5 0 0113 0c0 2-.5 4.2-1.3 6M7 6.5A8 8 0 0117 6.5"/>',
+  award: '<circle cx="12" cy="9" r="5"/><path stroke-linecap="round" stroke-linejoin="round" d="M9.5 13.5L8 21l4-2 4 2-1.5-7.5"/>',
+  list: '<path stroke-linecap="round" d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
 };
 
 export function svgIcon(name: IconName, size: 'xs' | 'sm' | 'md' | 'lg' = 'sm'): string {
@@ -94,6 +108,10 @@ export function accountTypeIcon(type: AccountType, size: 'sm' | 'md' | 'lg' = 'm
       return svgIcon('loan', size);
     case 'cash':
       return svgIcon('cash', size);
+    case 'deposit':
+      return svgIcon('deposit', size);
+    case 'mpf':
+      return svgIcon('mpf', size);
     default:
       return svgIcon('bank', size);
   }
@@ -109,6 +127,10 @@ export function accountTypeTag(type: AccountType): string {
       return '貸款';
     case 'cash':
       return '現金';
+    case 'deposit':
+      return '定期';
+    case 'mpf':
+      return 'MPF';
     default:
       return '銀行';
   }

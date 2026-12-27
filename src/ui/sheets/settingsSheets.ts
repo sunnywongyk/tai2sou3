@@ -6,8 +6,10 @@ import { hashPin, verifyPin } from '../../core/crypto.ts';
 import { buildEncryptedCloudVault, computeStateFingerprint, inspectAndImportVault, mergeVaultStates } from '../../core/cloudSync.ts';
 import {
   DEFAULT_FEATURE_TOGGLES,
+  applyFeatureTogglePreset,
   buildDeidentifiedDiagnostics,
   findDuplicateAccounts,
+  type FeaturePresetId,
   type FeatureToggleKey,
 } from '../../core/ledger.ts';
 import { fetchLiveFxRates } from '../../core/liveFx.ts';
@@ -668,6 +670,8 @@ export function openDisablePinSheet(ctx: AppContext): void {
   );
 }
 
+let sessionVaultPassphrase = '';
+
 export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): void {
   const s = ctx.getState();
   const boundName = getBoundVaultFilename();
@@ -679,7 +683,10 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
           資料將在本機以 <strong>PBKDF2-SHA256 + AES-GCM-256</strong> 加密。支援 File System Access API 的瀏覽器可直接綁定 iCloud Drive／Google Drive 本機資料夾中的單一 <code>.t2s.enc</code> 檔案並一鍵直寫覆蓋更新。
         </p>
         ${hasBoundVaultHandle() && !rebind ? `<div class="badge positive">已綁定雲端檔案：${escapeHtml(boundName || '')}</div>` : ''}
-        <label class="field"><span class="field-label">加密密碼（至少 4 字元）</span><input class="input" name="pass" type="password" minlength="4" required /></label>
+        <label class="field">
+          <span class="field-label">加密密碼（至少 4 字元；同次開啟僅暫存於記憶體，關閉即清除）</span>
+          <input class="input" name="pass" type="password" minlength="4" value="${escapeHtml(sessionVaultPassphrase)}" required />
+        </label>
         <button type="submit" class="btn btn-primary btn-block">${svgIcon('keyLock', 'xs')}<span>${hasBoundVaultHandle() && !rebind ? '一鍵加密覆寫同步' : '選擇位置並加密儲存 .t2s.enc'}</span></button>
       </form>
     `,
@@ -690,8 +697,10 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
         try {
           const out = await buildEncryptedCloudVault(s, pass);
           const saved = await saveVaultToPersonalCloud(out.filename, out.jsonString, rebind);
+          sessionVaultPassphrase = pass;
           s.lastBackupAt = new Date().toISOString();
           s.cloudSync.lastSyncAt = s.lastBackupAt;
+          s.cloudSync.unsyncedChangesCount = 0;
           s.cloudSync.lastVaultHash = await computeStateFingerprint(s);
           await ctx.persist('匯出加密 Vault 備份');
           ctx.closeSheet();
@@ -979,36 +988,92 @@ export function openCurrenciesSheet(ctx: AppContext): void {
 export function openFeatureTogglesSheet(ctx: AppContext): void {
   const s = ctx.getState();
   const ft = { ...DEFAULT_FEATURE_TOGGLES, ...(s.featureToggles || {}) };
-  const rows: Array<{ key: FeatureToggleKey; label: string; desc: string }> = [
-    { key: 'stocks', label: '證券持倉與股票買賣', desc: '隱藏資產頁「證券持倉」、記帳頁「股票」分頁與股票流水篩選' },
-    { key: 'budget', label: '月度預算與超支提醒', desc: '隱藏總覽月度預算進度條及分析頁「預算與預測」分頁' },
-    { key: 'tags', label: '交易標籤與標籤統計', desc: '隱藏記帳標籤欄位、常用標籤管理及分析頁「標籤與報銷」分頁' },
-    { key: 'notes', label: '交易備註欄位', desc: '隱藏編輯交易時的備註欄' },
-    { key: 'subscription', label: '訂閱篩選與定期交易', desc: '隱藏總覽「訂閱」篩選、記帳頁「設為定期」與設定頁定期排程區塊' },
-    { key: 'calendarHoliday', label: '香港公眾假期標註', desc: '隱藏流水日期列的香港公眾假期標註與相關設定項' },
+  const groups: Array<{
+    title: string;
+    items: Array<{ key: FeatureToggleKey; label: string; desc: string }>;
+  }> = [
+    {
+      title: '日常記帳與習慣模組',
+      items: [
+        { key: 'budget', label: '月度預算與超支提醒', desc: '總覽預算進度條及分析頁「預算與預測」分頁' },
+        { key: 'safeToSpend', label: '今日安全可花金額（Safe-to-Spend）', desc: '按糧期剩餘日數計算每日建議可花額與無消費日統計' },
+        { key: 'calendarView', label: '月曆流水視圖與無消費日打卡', desc: '總覽流水切換「清單／月曆」模式，一目了然每日支出' },
+        { key: 'calendarHoliday', label: '香港公眾假期標註', desc: '於流水日期列與月曆顯示 2025–2027 香港公眾假期' },
+        { key: 'tags', label: '交易標籤與標籤專案統計', desc: '記帳標籤膠囊、常用標籤管理與報銷追蹤' },
+        { key: 'notes', label: '交易備註欄位', desc: '編輯交易時顯示文字備註欄' },
+      ],
+    },
+    {
+      title: '進階記帳與自動化模組',
+      items: [
+        { key: 'cardAdvisor', label: '精明揀卡軍師（「今餐碌邊張卡？」）', desc: '輸入消費即排行錢包內淨回贈最高的信用卡（扣外幣費＋計上限）' },
+        { key: 'applePayShortcut', label: 'Apple Pay / iOS 捷徑快速記帳', desc: '設定頁顯示 iOS 捷徑 Deep-Link 產生器與 3 步設定教學' },
+        { key: 'splitCategory', label: '單筆多分類拆帳（Split Category）', desc: '同一張單拆成多個分類（如超市飲食＋日用品），對帳仍為單筆' },
+        { key: 'receiptPhotos', label: '收據相片附件（本機 WebP）', desc: '於記帳與編輯時附加壓縮收據相片，適合 Claim 錢與保養留單' },
+        { key: 'subscription', label: '訂閱篩選與定期交易排程', desc: '總覽「訂閱」篩選、自動定期入帳與排程管理' },
+        { key: 'recurringBurnRate', label: '固定訂閱年度透視（Burn Rate）', desc: '於分析頁折算每月固定底薪開支與年度訂閱總額' },
+      ],
+    },
+    {
+      title: '投資、香港資產與專業工具',
+      items: [
+        { key: 'stocks', label: '港美歐多券商證券持倉', desc: '資產頁「證券持倉」、記帳頁「股票」分頁與浮盈匯兌拆解' },
+        { key: 'mpfAndDeposit', label: 'MPF 強積金、定期存款與資產配置圖', desc: '支援定期到期息自動回流現金流、MPF 獨立資產顯示與配置圓餅圖' },
+        { key: 'pdfReport', label: '一鍵列印／匯出月結財務報告 PDF', desc: '於分析頁產生乾淨的離線列印／存成 PDF 財務報表' },
+        { key: 'syncReminder', label: '未同步雲端變更提醒徽章', desc: '累積 5 筆以上本機變更時於總覽與設定頁提示加密同步' },
+        { key: 'webAuthnUnlock', label: 'Face ID／指紋（WebAuthn）快速解鎖', desc: '於 PWA 支援裝置啟用生物辨識一鍵解鎖密碼鎖' },
+      ],
+    },
   ];
+
   ctx.openSheet(
-    '功能模組開關',
+    '功能模組開關（按需要自由簡化）',
     `
       <div class="stack-md">
-        <p class="muted" style="margin:0">關閉後只會隱藏介面入口，不會刪除任何既有資料或改變帳本結餘，隨時可重新開啟。</p>
-        <div class="stack-sm">
-          ${rows
-            .map(
-              (r) => `
-            <label class="row-between card" style="padding:11px 12px;cursor:pointer;gap:12px">
-              <div>
-                <strong style="font-size:13.5px">${escapeHtml(r.label)}</strong>
-                <div class="muted" style="font-size:11.5px;margin-top:2px">${escapeHtml(r.desc)}</div>
-              </div>
-              <input type="checkbox" data-feature-toggle="${r.key}" ${ft[r.key] !== false ? 'checked' : ''} />
-            </label>`
-            )
-            .join('')}
+        <div class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px">
+          <strong style="font-size:13px">一鍵切換使用模式（照顧新手試用與進階理財）</strong>
+          <p class="muted" style="margin:0">關閉任何模組只會隱藏介面入口，不會刪除資料或影響結餘，隨時可單獨再開。</p>
+          <div class="row-gap" style="flex-wrap:wrap;gap:6px">
+            <button type="button" class="btn btn-sm btn-secondary" data-apply-preset="lite">精簡記帳（新手試用）</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-apply-preset="standard">標準理財</button>
+            <button type="button" class="btn btn-sm btn-primary" data-apply-preset="full">全功能專業版</button>
+          </div>
         </div>
+        ${groups
+          .map(
+            (g) => `
+          <div class="stack-sm">
+            <strong style="font-size:12.5px;color:var(--text-secondary)">${escapeHtml(g.title)}</strong>
+            ${g.items
+              .map(
+                (r) => `
+              <label class="row-between card" style="padding:10px 12px;cursor:pointer;gap:12px">
+                <div>
+                  <strong style="font-size:13px">${escapeHtml(r.label)}</strong>
+                  <div class="muted" style="font-size:11.5px;margin-top:2px">${escapeHtml(r.desc)}</div>
+                </div>
+                <input type="checkbox" data-feature-toggle="${r.key}" ${ft[r.key] !== false ? 'checked' : ''} />
+              </label>`
+              )
+              .join('')}
+          </div>`
+          )
+          .join('')}
       </div>
     `,
     (panel) => {
+      panel.querySelectorAll<HTMLElement>('[data-apply-preset]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const preset = btn.dataset.applyPreset as FeaturePresetId;
+          applyFeatureTogglePreset(s, preset);
+          await ctx.persist();
+          ctx.render();
+          openFeatureTogglesSheet(ctx);
+          const label = preset === 'lite' ? '精簡記帳模式' : preset === 'standard' ? '標準理財模式' : '全功能專業模式';
+          ctx.showToast(`已切換至「${label}」（所有歷史資料完整保留）`);
+        });
+      });
+
       panel.querySelectorAll<HTMLInputElement>('[data-feature-toggle]').forEach((cb) => {
         cb.addEventListener('change', async () => {
           const key = cb.dataset.featureToggle as FeatureToggleKey;
@@ -1019,6 +1084,98 @@ export function openFeatureTogglesSheet(ctx: AppContext): void {
           ctx.render();
           ctx.showToast(cb.checked ? '已啟用該功能模組' : '已隱藏該功能入口（資料完整保留）');
         });
+      });
+    }
+  );
+}
+
+export function openApplePayShortcutSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const baseUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://sunnywongyk.github.io/tai2sou3/';
+  const sources = [
+    ...s.creditCards.map((c) => ({ ref: `card:${c.id}`, label: `[信用卡] ${c.name}` })),
+    ...s.accounts.filter((a) => a.type !== 'loan' && a.type !== 'mpf').map((a) => ({ ref: `acc:${a.id}`, label: `[戶口] ${a.name}` })),
+  ];
+  const defaultSource = sources[0]?.ref || 'card:HSBC';
+
+  ctx.openSheet(
+    'Apple Pay / iOS 捷徑 1 秒記帳',
+    `
+      <div class="stack-md">
+        <div class="alert-banner info">
+          <div>
+            <strong class="inline-icon-label">${svgIcon('smartphone', 'sm')}<span>免交銀行密碼、零後端也能拍卡即記</span></strong>
+            <div class="muted" style="margin-top:2px">透過 iOS「捷徑（Shortcuts）」自動化，每次拍 Apple Pay 都會自動帶入金額與商戶打開 LookUp$ 睇數完成入帳。</div>
+          </div>
+        </div>
+
+        <div class="card stack-sm" style="padding:12px">
+          <strong style="font-size:13px">1. 產生你的專屬 Deep-Link 網址範本</strong>
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">預設付款卡／戶口</span>
+              <select class="select" data-sc-source>
+                ${sources.length ? sources.map((x) => `<option value="${escapeHtml(x.ref)}">${escapeHtml(x.label)}</option>`).join('') : `<option value="${escapeHtml(defaultSource)}">預設來源</option>`}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">開啟模式</span>
+              <select class="select" data-sc-auto>
+                <option value="0">預填表單確認（建議）</option>
+                <option value="1">背景直接自動入帳</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">捷徑呼叫網址（於 iOS 捷徑中把 [金額] 與 [商戶] 換成「交易」變數）</span>
+            <input class="input mono" data-sc-url readonly style="font-size:11.5px" />
+          </label>
+          <div class="row-gap">
+            <button type="button" class="btn btn-primary btn-sm" style="flex:1" data-sc-copy>${svgIcon('copy', 'xs')}<span>複製捷徑範本網址</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-sc-test>立即測試範例</button>
+          </div>
+        </div>
+
+        <div class="card stack-sm" style="padding:12px;font-size:12.5px;line-height:1.65">
+          <strong>2. iPhone 3 步設定教學</strong>
+          <ol style="margin:4px 0 0;padding-left:18px">
+            <li>開啟 iPhone 內建「<strong>捷徑（Shortcuts）</strong>」App → 底部點「<strong>自動化</strong>」→ 新增「<strong>交易（Transaction）</strong>」自動化（選擇你常用的 Apple Pay 卡片）。</li>
+            <li>加入動作「<strong>URL</strong>」，貼上上方複製的網址，將 <code>AMOUNT</code> 換成「交易 → 金額」、將 <code>MERCHANT</code> 換成「交易 → 商戶」。</li>
+            <li>再加入動作「<strong>打開 URL</strong>」（Safari / PWA 會自動接手並套用你的商戶記憶分類與信用卡回贈！）。</li>
+          </ol>
+        </div>
+      </div>
+    `,
+    (panel) => {
+      const srcSel = panel.querySelector<HTMLSelectElement>('[data-sc-source]')!;
+      const autoSel = panel.querySelector<HTMLSelectElement>('[data-sc-auto]')!;
+      const urlInput = panel.querySelector<HTMLInputElement>('[data-sc-url]')!;
+
+      const refreshUrl = () => {
+        const src = encodeURIComponent(srcSel.value || '');
+        const auto = autoSel.value === '1' ? '1' : '0';
+        urlInput.value = `${baseUrl}?action=quick-add&amount=AMOUNT&title=MERCHANT&source=${src}&auto=${auto}`;
+      };
+      srcSel.addEventListener('change', refreshUrl);
+      autoSel.addEventListener('change', refreshUrl);
+      refreshUrl();
+
+      panel.querySelector('[data-sc-copy]')?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(urlInput.value);
+          ctx.showToast('已複製 iOS 捷徑 Deep-Link 範本網址');
+        } catch {
+          urlInput.select();
+          ctx.showToast('請長按上方網址欄位手動複製');
+        }
+      });
+
+      panel.querySelector('[data-sc-test]')?.addEventListener('click', () => {
+        const testUrl = `${baseUrl}?action=quick-add&amount=48&title=Starbucks&source=${encodeURIComponent(srcSel.value || '')}&auto=0`;
+        window.location.href = testUrl;
       });
     }
   );
@@ -1070,4 +1227,5 @@ export function openDuplicateAccountsSheet(ctx: AppContext): void {
     }
   );
 }
+
 

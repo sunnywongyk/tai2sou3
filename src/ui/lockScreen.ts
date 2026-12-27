@@ -179,10 +179,10 @@ export function mountLockScreen(
       return;
     }
     if (target.closest('[data-bio-unlock]')) {
-      void requestBiometricUnlock().then((res) => {
+      void requestBiometricUnlock('解鎖 LookUp$ 睇數帳本', security.webAuthnCredentialId).then((res) => {
         if (res.verified) cleanupAndUnlock();
         else {
-          errorMsg = res.available ? '生物辨識驗證未通過，請改用 6 位密碼' : '此裝置／瀏覽器未支援原生生物辨識，請輸入 6 位密碼';
+          errorMsg = res.available ? '生物辨識驗證未通過，請改用 6 位密碼' : '此裝置／瀏覽器未支援生物辨識，請輸入 6 位密碼';
           renderInner();
         }
       });

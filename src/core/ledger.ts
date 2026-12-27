@@ -47,20 +47,84 @@ export const DEFAULT_ACCOUNT_GROUPS = [
   { id: 'grp_loan', name: '貸款與負債', desc: '按揭、私人貸款及學貸', isSystem: true },
 ];
 
-export const DEFAULT_FEATURE_TOGGLES = {
+export const DEFAULT_FEATURE_TOGGLES: NonNullable<LedgerState['featureToggles']> = {
   tags: true,
   notes: true,
   stocks: true,
   subscription: true,
   budget: true,
   calendarHoliday: true,
+  cardAdvisor: true,
+  safeToSpend: true,
+  calendarView: true,
+  applePayShortcut: true,
+  mpfAndDeposit: true,
+  splitCategory: true,
+  recurringBurnRate: true,
+  pdfReport: true,
+  syncReminder: true,
+  receiptPhotos: true,
+  webAuthnUnlock: true,
 };
+
+export type FeaturePresetId = 'lite' | 'standard' | 'full';
+
+export const FEATURE_TOGGLE_PRESETS: Record<FeaturePresetId, NonNullable<LedgerState['featureToggles']>> = {
+  // 精簡記帳模式：照顧只需要輕鬆記帳的新手／試用用戶，隱藏股票、MPF、多分類拆帳、PDF、收據等進階功能
+  lite: {
+    tags: false,
+    notes: true,
+    stocks: false,
+    subscription: false,
+    budget: true,
+    calendarHoliday: false,
+    cardAdvisor: false,
+    safeToSpend: true,
+    calendarView: true,
+    applePayShortcut: false,
+    mpfAndDeposit: false,
+    splitCategory: false,
+    recurringBurnRate: false,
+    pdfReport: false,
+    syncReminder: false,
+    receiptPhotos: false,
+    webAuthnUnlock: false,
+  },
+  // 標準理財模式：日常記帳＋預算＋揀卡軍師＋月曆＋定期交易＋標籤
+  standard: {
+    tags: true,
+    notes: true,
+    stocks: false,
+    subscription: true,
+    budget: true,
+    calendarHoliday: true,
+    cardAdvisor: true,
+    safeToSpend: true,
+    calendarView: true,
+    applePayShortcut: true,
+    mpfAndDeposit: true,
+    splitCategory: false,
+    recurringBurnRate: true,
+    pdfReport: false,
+    syncReminder: true,
+    receiptPhotos: false,
+    webAuthnUnlock: true,
+  },
+  // 全功能專業模式：開啟全部 17 個模組
+  full: { ...DEFAULT_FEATURE_TOGGLES },
+};
+
+export function applyFeatureTogglePreset(state: LedgerState, preset: FeaturePresetId): void {
+  state.featureToggles = { ...FEATURE_TOGGLE_PRESETS[preset] };
+  if (!state.featureToggles.stocks && state.txTypeFilter === 'stock') state.txTypeFilter = 'all';
+  if (!state.featureToggles.subscription && state.txTypeFilter === 'subscription') state.txTypeFilter = 'all';
+}
 
 export function createEmptyState(): LedgerState {
   const nowIso = new Date().toISOString();
   return {
     schemaVersion: 6,
-    appVersion: '4.6.0 PWA',
+    appVersion: '5.0.0 PWA',
     activeTab: 'dashboard',
     assetsSubTab: 'accounts',
     analyticsSubTab: 'budget',
@@ -119,6 +183,7 @@ export function createEmptyState(): LedgerState {
     cloudSync: {
       provider: 'none',
       autoRemindDays: 14,
+      unsyncedChangesCount: 0,
     },
     financeEngine: {
       version: 1,
@@ -288,7 +353,7 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
     ...base,
     ...payload,
     schemaVersion: 6,
-    appVersion: '4.6.0 PWA',
+    appVersion: '5.0.0 PWA',
     activeTab: ['dashboard', 'analytics', 'assets', 'settings'].includes(payload?.activeTab)
       ? payload.activeTab
       : 'dashboard',
@@ -943,6 +1008,8 @@ export function commitTransaction(state: LedgerState, draft: Transaction): { ok:
     Object.assign(state, backup);
     return res;
   }
+  state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
+  state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + 1;
   return { ok: true };
 }
 
@@ -958,6 +1025,8 @@ export interface EditTransactionPatch {
   accountRef?: string;
   tags?: string[];
   note?: string;
+  splits?: Transaction['splits'];
+  receiptAttachmentId?: string | null;
   reconciled?: boolean;
   reimbursable?: boolean;
   reimbursed?: boolean;
@@ -997,6 +1066,12 @@ export function editTransaction(
   if (patch.category != null) tx.category = patch.category.trim();
   if (patch.subcategory != null) tx.subcategory = patch.subcategory.trim();
   if (patch.note != null) tx.note = patch.note.trim();
+  if (patch.splits !== undefined) {
+    tx.splits = Array.isArray(patch.splits) && patch.splits.length > 0 ? patch.splits : undefined;
+  }
+  if (patch.receiptAttachmentId !== undefined) {
+    tx.receiptAttachmentId = patch.receiptAttachmentId || undefined;
+  }
   if (patch.tags != null) {
     tx.tags = [...new Set(patch.tags.map((s) => s.trim()).filter(Boolean))];
     for (const tg of tx.tags) if (!state.tags.includes(tg)) state.tags.push(tg);
@@ -1004,6 +1079,8 @@ export function editTransaction(
   if (patch.reconciled != null) tx.reconciled = patch.reconciled;
   if (patch.reimbursable != null) tx.reimbursable = patch.reimbursable;
   if (patch.reimbursed != null) tx.reimbursed = patch.reimbursed;
+  state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
+  state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + 1;
 
   // Legacy record: update history only
   if (tx._financeEngineVersion !== 1) {
@@ -1210,6 +1287,8 @@ export function softDeleteTransaction(
   state.deletedTransactions = state.deletedTransactions
     .filter((d) => !d.deletedAt || new Date(d.deletedAt).getTime() >= cutoffMs)
     .slice(0, 100);
+  state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
+  state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + 1;
   return { ok: true, deleted: removed, isLegacy: tx._financeEngineVersion !== 1 };
 }
 
@@ -1236,6 +1315,8 @@ export function restoreDeletedTransaction(state: LedgerState, txId: string): { o
 
 export interface NetWorthSummary {
   liquidHKD: number;
+  depositHKD: number;
+  mpfHKD: number;
   stockHKD: number;
   stockPricePnLHKD: number;
   stockFxPnLHKD: number;
@@ -1250,11 +1331,15 @@ export interface NetWorthSummary {
 
 export function computeNetWorthSummary(state: LedgerState): NetWorthSummary {
   let liquidHKD = 0;
+  let depositHKD = 0;
+  let mpfHKD = 0;
   let loanDebtHKD = 0;
   for (const a of state.accounts) {
     const fx = getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides);
     const valHKD = financeMoney(a.balance * (fx || 0));
     if (a.type === 'loan') loanDebtHKD += Math.abs(valHKD);
+    else if (a.type === 'deposit') depositHKD += valHKD;
+    else if (a.type === 'mpf') mpfHKD += valHKD;
     else liquidHKD += valHKD;
   }
 
@@ -1283,15 +1368,19 @@ export function computeNetWorthSummary(state: LedgerState): NetWorthSummary {
   }
 
   liquidHKD = financeMoney(liquidHKD);
+  depositHKD = financeMoney(depositHKD);
+  mpfHKD = financeMoney(mpfHKD);
   stockHKD = financeMoney(stockHKD);
   cardDebtHKD = financeMoney(cardDebtHKD);
   cardPrepaidHKD = financeMoney(cardPrepaidHKD);
   loanDebtHKD = financeMoney(loanDebtHKD);
   const totalDebtHKD = financeMoney(cardDebtHKD + loanDebtHKD);
-  const netWorthHKD = financeMoney(liquidHKD + stockHKD + cardPrepaidHKD - totalDebtHKD);
+  const netWorthHKD = financeMoney(liquidHKD + depositHKD + mpfHKD + stockHKD + cardPrepaidHKD - totalDebtHKD);
 
   return {
     liquidHKD,
+    depositHKD,
+    mpfHKD,
     stockHKD,
     stockPricePnLHKD: financeMoney(stockPricePnLHKD),
     stockFxPnLHKD: financeMoney(stockFxPnLHKD),
@@ -1311,6 +1400,8 @@ export function recordDailyNetWorthPoint(state: LedgerState, dateISO = getLocalD
     date: dateISO,
     netWorthHKD: nw.netWorthHKD,
     liquidHKD: nw.liquidHKD,
+    depositHKD: nw.depositHKD,
+    mpfHKD: nw.mpfHKD,
     stockHKD: nw.stockHKD,
     debtHKD: nw.totalDebtHKD,
   };

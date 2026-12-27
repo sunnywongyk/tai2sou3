@@ -38,7 +38,7 @@ export async function buildEncryptedCloudVault(
   const envelope = await encryptVaultPayload(plainJson, passphrase);
   const dateTag = new Date().toISOString().slice(0, 10);
   return {
-    filename: `tai2sou3_vault_${dateTag}.t2s.enc`,
+    filename: `lookup_vault_${dateTag}.t2s.enc`,
     envelope,
     jsonString: JSON.stringify(envelope, null, 2),
   };

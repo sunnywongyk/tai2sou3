@@ -3,30 +3,41 @@ import {
   buildInteractiveDonutSvg,
   buildInteractiveTrendSvg,
   buildNetWorthCurveSvg,
+  computeAssetAllocation,
   computeBudgetSummary,
   computeCategoryBreakdown,
   computeMonthlyCashflowTrend,
+  computePeriodCashflowSummary,
+  computeRecurringBurnRate,
   computeTagProjectSummary,
 } from '../../core/analytics.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
-import { isFeatureEnabled } from '../../core/ledger.ts';
-import { escapeHtml, formatMoney } from '../../core/money.ts';
+import { computeNetWorthSummary, isFeatureEnabled } from '../../core/ledger.ts';
+import { escapeHtml, formatMoney, getLocalDateStr } from '../../core/money.ts';
 import { resolveLanguage, t } from '../../core/i18n.ts';
+import { svgIcon } from '../icons.ts';
 
 export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 30): string {
   const hide = state.hideBalance;
   const budgetEnabled = isFeatureEnabled(state, 'budget');
   const tagsEnabled = isFeatureEnabled(state, 'tags');
+  const burnRateEnabled = isFeatureEnabled(state, 'recurringBurnRate');
+  const mpfDepositEnabled = isFeatureEnabled(state, 'mpfAndDeposit');
+  const pdfReportEnabled = isFeatureEnabled(state, 'pdfReport');
   let tab: AnalyticsSubTab = state.analyticsSubTab;
   if (tab === 'budget' && !budgetEnabled) tab = 'breakdown';
   if (tab === 'tags' && !tagsEnabled) tab = 'breakdown';
   const period = state.summaryPeriod;
 
+  const nw = computeNetWorthSummary(state);
+  const periodCashflow = computePeriodCashflowSummary(state, period);
   const budget = computeBudgetSummary(state);
   const breakdown = computeCategoryBreakdown(state, period);
   const trend = computeMonthlyCashflowTrend(state, 6);
   const tags = computeTagProjectSummary(state, period);
   const forecast = computeCashflowForecast(state, forecastDays);
+  const burnRate = computeRecurringBurnRate(state);
+  const assetAlloc = computeAssetAllocation(nw);
 
   let bodyHtml = '';
   if (tab === 'budget') {
@@ -59,114 +70,167 @@ export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 
             .join('')}
         </div>`;
 
-    bodyHtml = `
-      <div class="grid-2">
-        <div class="card stack-md">
-          <div class="row-between">
-            <h2 class="section-title">每月總預算、分類與儲備基金</h2>
-            <button type="button" class="btn btn-sm btn-primary" data-action="open-budget-sheet">設定預算／儲備</button>
+    const burnRateHtml = burnRateEnabled
+      ? `
+      <div class="card stack-sm">
+        <div class="row-between" style="flex-wrap:wrap;gap:6px">
+          <h2 class="section-title">固定訂閱與定期開支透視（Burn Rate）</h2>
+          <span class="badge warning tabular-nums">年化 ${formatMoney(burnRate.annualTotalHKD, { hideBalance: hide })} / 年</span>
+        </div>
+        <div class="form-grid-2">
+          <div class="card" style="padding:10px 12px;background:var(--bg-surface-muted)">
+            <div class="muted">每月固定底薪開支</div>
+            <strong class="tabular-nums" style="font-size:16px;color:var(--danger)">${formatMoney(burnRate.monthlyTotalHKD, { hideBalance: hide })}</strong>
           </div>
-          ${
-            budget.totalBudget > 0
-              ? `
-            <div class="stack-sm">
-              <div class="row-between">
-                <span class="muted">本月淨支出（已扣信用卡退款）</span>
-                <strong class="tabular-nums">${formatMoney(budget.totalSpent, { hideBalance: hide })} / ${formatMoney(budget.totalBudget, { hideBalance: hide })}</strong>
-              </div>
-              <div class="progress-track">
-                <div class="progress-fill ${budget.totalStatus === 'over' ? 'over' : budget.totalStatus === 'warn' ? 'warn' : ''}" style="width:${Math.min(100, budget.totalPct)}%"></div>
-              </div>
-              <div class="row-between muted">
-                <span>已使用 ${budget.totalPct}%（≥80% 警示，≥100% 超支）</span>
-                <span>剩餘 ${formatMoney(budget.totalRemaining, { hideBalance: hide })}</span>
-              </div>
-            </div>`
-              : `<div class="empty-inline">尚未設定每月預算，點擊右上角「設定預算／儲備」開始追蹤。</div>`
-          }
-          <div class="stack-sm">
-            ${budget.items
-              .map(
-                (it) => `
-              <div class="stack-sm" style="gap:5px">
-                <div class="row-between" style="font-size:13px">
-                  <span><strong>${escapeHtml(it.category)}</strong>${it.rolloverAdded > 0 ? ` <span class="badge accent">含上月結轉 +$${it.rolloverAdded.toFixed(0)}</span>` : ''}</span>
-                  <span class="tabular-nums">${formatMoney(it.spent, { hideBalance: hide })} / ${formatMoney(it.effectiveLimit, { hideBalance: hide })} (${it.pct}%)</span>
+          <div class="card" style="padding:10px 12px;background:var(--bg-surface-muted)">
+            <div class="muted">生效項目數</div>
+            <strong class="tabular-nums" style="font-size:16px">${burnRate.items.length} 項（定期／免息分期）</strong>
+          </div>
+        </div>
+        ${
+          burnRate.items.length === 0
+            ? `<div class="muted">尚未設定定期支出或信用卡分期；建立後將自動折算每月固定底薪開支。</div>`
+            : `<div class="stack-sm">
+                ${burnRate.items
+                  .slice(0, 8)
+                  .map(
+                    (it) => `
+                  <div class="row-between" style="font-size:12.5px;padding:5px 0;border-bottom:1px solid var(--border-subtle)">
+                    <span><strong>${escapeHtml(it.title)}</strong> <span class="badge">${escapeHtml(it.frequency)}</span></span>
+                    <span class="tabular-nums"><strong>${formatMoney(it.monthlyEquivalentHKD, { hideBalance: hide })}/月</strong> <span class="muted">(${formatMoney(it.annualEquivalentHKD, { hideBalance: hide })}/年)</span></span>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+        }
+      </div>`
+      : '';
+
+    bodyHtml = `
+      <div class="stack-md">
+        <div class="grid-2">
+          <div class="card stack-md">
+            <div class="row-between">
+              <h2 class="section-title">每月總預算、分類與儲備基金</h2>
+              <button type="button" class="btn btn-sm btn-primary" data-action="open-budget-sheet">設定預算／儲備</button>
+            </div>
+            ${
+              budget.totalBudget > 0
+                ? `
+              <div class="stack-sm">
+                <div class="row-between">
+                  <span class="muted">本月淨支出（已扣信用卡退款）</span>
+                  <strong class="tabular-nums">${formatMoney(budget.totalSpent, { hideBalance: hide })} / ${formatMoney(budget.totalBudget, { hideBalance: hide })}</strong>
                 </div>
                 <div class="progress-track">
-                  <div class="progress-fill ${it.status === 'over' ? 'over' : it.status === 'warn' ? 'warn' : ''}" style="width:${Math.min(100, it.pct)}%"></div>
+                  <div class="progress-fill ${budget.totalStatus === 'over' ? 'over' : budget.totalStatus === 'warn' ? 'warn' : ''}" style="width:${Math.min(100, budget.totalPct)}%"></div>
+                </div>
+                <div class="row-between muted">
+                  <span>已使用 ${budget.totalPct}%（≥80% 警示，≥100% 超支）</span>
+                  <span>剩餘 ${formatMoney(budget.totalRemaining, { hideBalance: hide })}</span>
                 </div>
               </div>`
-              )
-              .join('')}
-          </div>
-          ${sfHtml}
-        </div>
-
-        <div class="card stack-md">
-          <div class="row-between" style="flex-wrap:wrap;gap:8px">
-            <h2 class="section-title">未來 ${forecastDays} 日現金流與還款預測</h2>
-            <div class="row-gap">
-              <div class="seg-tabs" role="tablist" aria-label="現金流預測天數">
-                <button type="button" class="seg-tab ${forecastDays === 30 ? 'active' : ''}" data-forecast-days="30">30 日</button>
-                <button type="button" class="seg-tab ${forecastDays === 90 ? 'active' : ''}" data-forecast-days="90">90 日</button>
-              </div>
-              <span class="badge ${forecast.shortfallEvents.length > 0 ? 'danger' : 'positive'}">
-                ${forecast.shortfallEvents.length > 0 ? '資金不足預警' : '流動性充足'}
-              </span>
-            </div>
-          </div>
-          <div class="form-grid-2">
-            <div class="card" style="padding:12px;background:var(--bg-surface-muted)">
-              <div class="muted">現時流動資金</div>
-              <strong class="tabular-nums" style="font-size:16px">${formatMoney(forecast.startingLiquidHKD, { hideBalance: hide })}</strong>
-            </div>
-            <div class="card" style="padding:12px;background:var(--bg-surface-muted)">
-              <div class="muted">${forecastDays} 日後預估結餘</div>
-              <strong class="tabular-nums" style="font-size:16px;color:${forecast.endingLiquidHKD < 0 ? 'var(--danger)' : 'var(--positive)'}">${formatMoney(forecast.endingLiquidHKD, { hideBalance: hide })}</strong>
-            </div>
-          </div>
-          <div class="stack-sm">
-            ${
-              forecast.events.length === 0
-                ? `<div class="empty-inline">未來 ${forecastDays} 日暫無到期卡數、定期交易或分期扣款。</div>`
-                : forecast.events
-                    .slice(0, forecastDays === 90 ? 14 : 8)
-                    .map(
-                      (ev) => `
-                  <div class="row-between" style="font-size:13px;padding:6px 0;border-bottom:1px solid var(--border-subtle)">
-                    <div>
-                      <div style="font-weight:700">${escapeHtml(ev.label)}</div>
-                      <div class="muted">${escapeHtml(ev.date)}</div>
-                    </div>
-                    <div style="text-align:right">
-                      <div class="tabular-nums" style="font-weight:800;color:${ev.deltaHKD >= 0 ? 'var(--positive)' : 'var(--danger)'}">${formatMoney(ev.deltaHKD, { showSign: true, hideBalance: hide })}</div>
-                      <div class="muted tabular-nums">結餘 ${formatMoney(ev.projectedLiquidHKD, { hideBalance: hide })}</div>
-                    </div>
-                  </div>`
-                    )
-                    .join('')
+                : `<div class="empty-inline">尚未設定每月預算，點擊右上角「設定預算／儲備」開始追蹤。</div>`
             }
+            <div class="stack-sm">
+              ${budget.items
+                .map(
+                  (it) => `
+                <div class="stack-sm" style="gap:5px">
+                  <div class="row-between" style="font-size:13px">
+                    <span><strong>${escapeHtml(it.category)}</strong>${it.rolloverAdded > 0 ? ` <span class="badge accent">含上月結轉 +$${it.rolloverAdded.toFixed(0)}</span>` : ''}</span>
+                    <span class="tabular-nums">${formatMoney(it.spent, { hideBalance: hide })} / ${formatMoney(it.effectiveLimit, { hideBalance: hide })} (${it.pct}%)</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill ${it.status === 'over' ? 'over' : it.status === 'warn' ? 'warn' : ''}" style="width:${Math.min(100, it.pct)}%"></div>
+                  </div>
+                </div>`
+                )
+                .join('')}
+            </div>
+            ${sfHtml}
+          </div>
+
+          <div class="card stack-md">
+            <div class="row-between" style="flex-wrap:wrap;gap:8px">
+              <h2 class="section-title">未來 ${forecastDays} 日現金流與還款預測</h2>
+              <div class="row-gap">
+                <div class="seg-tabs" role="tablist" aria-label="現金流預測天數">
+                  <button type="button" class="seg-tab ${forecastDays === 30 ? 'active' : ''}" data-forecast-days="30">30 日</button>
+                  <button type="button" class="seg-tab ${forecastDays === 90 ? 'active' : ''}" data-forecast-days="90">90 日</button>
+                </div>
+                <span class="badge ${forecast.shortfallEvents.length > 0 ? 'danger' : 'positive'}">
+                  ${forecast.shortfallEvents.length > 0 ? '資金不足預警' : '流動性充足'}
+                </span>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="card" style="padding:12px;background:var(--bg-surface-muted)">
+                <div class="muted">現時流動資金</div>
+                <strong class="tabular-nums" style="font-size:16px">${formatMoney(forecast.startingLiquidHKD, { hideBalance: hide })}</strong>
+              </div>
+              <div class="card" style="padding:12px;background:var(--bg-surface-muted)">
+                <div class="muted">${forecastDays} 日後預估結餘</div>
+                <strong class="tabular-nums" style="font-size:16px;color:${forecast.endingLiquidHKD < 0 ? 'var(--danger)' : 'var(--positive)'}">${formatMoney(forecast.endingLiquidHKD, { hideBalance: hide })}</strong>
+              </div>
+            </div>
+            <div class="stack-sm">
+              ${
+                forecast.events.length === 0
+                  ? `<div class="empty-inline">未來 ${forecastDays} 日暫無到期卡數、定期交易或分期扣款。</div>`
+                  : forecast.events
+                      .slice(0, forecastDays === 90 ? 14 : 8)
+                      .map(
+                        (ev) => `
+                    <div class="row-between" style="font-size:13px;padding:6px 0;border-bottom:1px solid var(--border-subtle)">
+                      <div>
+                        <div style="font-weight:700">${escapeHtml(ev.label)}</div>
+                        <div class="muted">${escapeHtml(ev.date)}</div>
+                      </div>
+                      <div style="text-align:right">
+                        <div class="tabular-nums" style="font-weight:800;color:${ev.deltaHKD >= 0 ? 'var(--positive)' : 'var(--danger)'}">${formatMoney(ev.deltaHKD, { showSign: true, hideBalance: hide })}</div>
+                        <div class="muted tabular-nums">結餘 ${formatMoney(ev.projectedLiquidHKD, { hideBalance: hide })}</div>
+                      </div>
+                    </div>`
+                      )
+                      .join('')
+              }
+            </div>
           </div>
         </div>
+        ${burnRateHtml}
       </div>
     `;
   } else if (tab === 'breakdown') {
     bodyHtml = `
-      <div class="card stack-md">
-        <div class="row-between">
-          <h2 class="section-title">支出分類分佈（點擊扇區查看精確數值）</h2>
-          <div class="seg-tabs">
-            ${(['month', 'lastMonth', 'quarter', 'year', 'all'] as SummaryPeriod[])
-              .map(
-                (p) =>
-                  `<button type="button" class="seg-tab ${period === p ? 'active' : ''}" data-summary-period="${p}">${p === 'month' ? '本月' : p === 'lastMonth' ? '上月' : p === 'quarter' ? '近季' : p === 'year' ? '本年' : '全部'}</button>`
-              )
-              .join('')}
+      <div class="${mpfDepositEnabled && assetAlloc.items.length > 0 ? 'grid-2' : 'stack-md'}">
+        <div class="card stack-md">
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <h2 class="section-title">支出分類分佈（含多分類拆帳）</h2>
+            <div class="seg-tabs">
+              ${(['month', 'lastMonth', 'quarter', 'year', 'all'] as SummaryPeriod[])
+                .map(
+                  (p) =>
+                    `<button type="button" class="seg-tab ${period === p ? 'active' : ''}" data-summary-period="${p}">${p === 'month' ? '本月' : p === 'lastMonth' ? '上月' : p === 'quarter' ? '近季' : p === 'year' ? '本年' : '全部'}</button>`
+                )
+                .join('')}
+            </div>
           </div>
+          ${buildInteractiveDonutSvg(breakdown.items, breakdown.total, hide)}
+          <div class="chart-tooltip-bar" data-chart-tooltip>點擊或滑過上方圓餅圖扇區以顯示詳細分類金額</div>
         </div>
-        ${buildInteractiveDonutSvg(breakdown.items, breakdown.total, hide)}
-        <div class="chart-tooltip-bar" data-chart-tooltip>點擊或滑過上方圓餅圖扇區以顯示詳細分類金額</div>
+        ${
+          mpfDepositEnabled && assetAlloc.items.length > 0
+            ? `<div class="card stack-md">
+                <div class="row-between">
+                  <h2 class="section-title">總資產配置分佈（流動／定期／股票／MPF）</h2>
+                  <span class="badge accent tabular-nums">總負債 ${formatMoney(nw.totalDebtHKD, { hideBalance: hide })}</span>
+                </div>
+                ${buildInteractiveDonutSvg(assetAlloc.items, assetAlloc.totalGrossAssetsHKD, hide)}
+                <div class="chart-tooltip-bar" data-chart-tooltip>淨資產 ${formatMoney(nw.netWorthHKD, { hideBalance: hide })}（總資產 ${formatMoney(assetAlloc.totalGrossAssetsHKD, { hideBalance: hide })} − 負債 ${formatMoney(nw.totalDebtHKD, { hideBalance: hide })}）</div>
+              </div>`
+            : ''
+        }
       </div>
     `;
   } else if (tab === 'trend') {
@@ -231,15 +295,22 @@ export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 
 
   const lang = resolveLanguage(state.generalSettings.language);
   const analyticsTabs: Array<[AnalyticsSubTab, string]> = [
-    ...(budgetEnabled ? ([['budget', '預算與預測']] as Array<[AnalyticsSubTab, string]>) : []),
-    ['breakdown', '分類圓餅'],
-    ['trend', '收支與淨值'],
-    ...(tagsEnabled ? ([['tags', '標籤與報銷']] as Array<[AnalyticsSubTab, string]>) : []),
+    ...(budgetEnabled ? ([['budget', t(lang, 'analyticsTabBudget')]] as Array<[AnalyticsSubTab, string]>) : []),
+    ['breakdown', t(lang, 'analyticsTabBreakdown')],
+    ['trend', t(lang, 'analyticsTabTrend')],
+    ...(tagsEnabled ? ([['tags', t(lang, 'analyticsTabTags')]] as Array<[AnalyticsSubTab, string]>) : []),
   ];
   return `
     <div class="stack-md">
+      <div class="print-only-header">
+        <h1 style="margin:0;font-size:20px">LookUp$ 睇數 — 個人資產負債與收支財務報告</h1>
+        <p style="margin:4px 0 0;font-size:12px">列印日期：${getLocalDateStr()} · 淨資產：${formatMoney(nw.netWorthHKD, { hideBalance: false })}（流動 ${formatMoney(nw.liquidHKD, { hideBalance: false })} · 定期 ${formatMoney(nw.depositHKD, { hideBalance: false })} · 股票 ${formatMoney(nw.stockHKD, { hideBalance: false })} · MPF ${formatMoney(nw.mpfHKD, { hideBalance: false })} · 負債 ${formatMoney(nw.totalDebtHKD, { hideBalance: false })}） · ${escapeHtml(periodCashflow.periodLabel)}收入 ${formatMoney(periodCashflow.income, { hideBalance: false })} / 支出 ${formatMoney(periodCashflow.expense, { hideBalance: false })}</p>
+      </div>
       <div class="stack-sm">
-        <h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(t(lang, 'analyticsTitle'))}</h1>
+        <div class="row-between" style="flex-wrap:wrap;gap:8px">
+          <h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(t(lang, 'analyticsTitle'))}</h1>
+          ${pdfReportEnabled ? `<button type="button" class="btn btn-sm btn-secondary" data-action="print-pdf-report">${svgIcon('printer', 'xs')}<span>${escapeHtml(t(lang, 'printPdfBtn'))}</span></button>` : ''}
+        </div>
         <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="分析分頁">
           ${analyticsTabs
             .map(

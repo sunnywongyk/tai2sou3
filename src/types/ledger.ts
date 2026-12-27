@@ -1,4 +1,4 @@
-export type AccountType = 'bank' | 'wallet' | 'broker' | 'cash' | 'loan';
+export type AccountType = 'bank' | 'wallet' | 'broker' | 'cash' | 'loan' | 'deposit' | 'mpf';
 export type RewardUnit = '現金回贈' | '飛行里數';
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type PrimaryTab = 'dashboard' | 'analytics' | 'assets' | 'settings';
@@ -7,6 +7,12 @@ export type AnalyticsSubTab = 'budget' | 'breakdown' | 'trend' | 'tags';
 export type SummaryPeriod = 'month' | 'lastMonth' | 'quarter' | 'year' | 'all';
 export type RecurringFrequency = '每日' | '每週' | '每月' | '每年';
 export type RecurringEndMode = 'indefinite' | 'count' | 'date';
+
+export interface SplitCategoryItem {
+  category: string;
+  subcategory?: string;
+  amountHKD: number;
+}
 
 export type TransactionType =
   | 'expense'
@@ -32,6 +38,8 @@ export interface Account {
   groupId?: string;
   brokerId?: string;
   interestRateApr?: number;
+  maturityDate?: string;
+  mpfTrustee?: string;
   createdDate?: string;
 }
 
@@ -219,9 +227,11 @@ export interface Transaction {
   locked?: boolean;
   redeemedAmount?: number;
   redeemBreakdown?: { billedOffset: number; unbilledOffset: number };
-  // Metadata, reconciliation, reimbursement, soft-delete
+  // Metadata, reconciliation, reimbursement, split categories, receipt photo, soft-delete
   tags?: string[];
   note?: string;
+  splits?: SplitCategoryItem[];
+  receiptAttachmentId?: string;
   recurringId?: string | null;
   installmentId?: string | null;
   reconciled?: boolean;
@@ -332,6 +342,8 @@ export interface NetWorthPoint {
   date: string; // YYYY-MM-DD
   netWorthHKD: number;
   liquidHKD: number;
+  depositHKD?: number;
+  mpfHKD?: number;
   stockHKD: number;
   debtHKD: number;
 }
@@ -342,6 +354,7 @@ export interface SecuritySettings {
   pinSalt?: string;
   pinKdf?: 'sha256-v4' | 'pbkdf2-v5';
   biometricEnabled: boolean;
+  webAuthnCredentialId?: string;
   blurOnBackground: boolean;
   autoLockMinutes: number;
 }
@@ -351,6 +364,31 @@ export interface CloudSyncSettings {
   lastSyncAt?: string;
   lastVaultHash?: string;
   autoRemindDays: number;
+  unsyncedChangesCount?: number;
+}
+
+export interface FeatureToggles {
+  // Core & v4.6
+  tags: boolean;
+  notes: boolean;
+  stocks: boolean;
+  subscription: boolean;
+  budget: boolean;
+  calendarHoliday: boolean;
+  // Wave 1
+  cardAdvisor: boolean;
+  safeToSpend: boolean;
+  calendarView: boolean;
+  applePayShortcut: boolean;
+  // Wave 2
+  mpfAndDeposit: boolean;
+  splitCategory: boolean;
+  recurringBurnRate: boolean;
+  pdfReport: boolean;
+  syncReminder: boolean;
+  // Wave 3
+  receiptPhotos: boolean;
+  webAuthnUnlock: boolean;
 }
 
 export interface LedgerState {
@@ -384,14 +422,7 @@ export interface LedgerState {
   customCategories: Record<string, string[]>;
   customIncomeCategories: Record<string, string[]>;
   enabledCurrencies?: Record<string, boolean>;
-  featureToggles?: {
-    tags: boolean;
-    notes: boolean;
-    stocks: boolean;
-    subscription: boolean;
-    budget: boolean;
-    calendarHoliday: boolean;
-  };
+  featureToggles?: FeatureToggles;
   fxRates: Record<string, number>;
   fxManualOverrides: Record<string, number>;
   fxUpdatedAt?: string;

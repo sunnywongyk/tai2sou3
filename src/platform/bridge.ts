@@ -369,7 +369,61 @@ export async function scheduleCardDueReminder(
   }
 }
 
-export async function requestBiometricUnlock(reason = '解鎖睇數帳本'): Promise<{ available: boolean; verified: boolean }> {
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBytes(b64u: string): Uint8Array {
+  const padded = b64u.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64u.length + 3) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/**
+ * Registers a local platform authenticator (Face ID / Touch ID / Windows Hello) via WebAuthn
+ * for fast local-only PWA unlock without any backend server.
+ */
+export async function registerWebAuthnBiometric(): Promise<{ ok: boolean; credentialId?: string; error?: string }> {
+  if (typeof window === 'undefined' || !('PublicKeyCredential' in window) || !navigator.credentials?.create) {
+    return { ok: false, error: '此裝置或瀏覽器未支援 WebAuthn 生物辨識' };
+  }
+  try {
+    const challenge = new Uint8Array(32);
+    crypto.getRandomValues(challenge);
+    const userId = new Uint8Array(16);
+    crypto.getRandomValues(userId);
+    const cred = (await navigator.credentials.create({
+      publicKey: {
+        challenge,
+        rp: { name: 'LookUp$ 睇數' },
+        user: { id: userId, name: 'local-owner', displayName: 'LookUp$ 睇數本機用戶' },
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7 },
+          { type: 'public-key', alg: -257 },
+        ],
+        authenticatorSelection: {
+          authenticatorAttachment: 'platform',
+          userVerification: 'required',
+        },
+        timeout: 45_000,
+        attestation: 'none',
+      },
+    })) as PublicKeyCredential | null;
+    if (!cred?.rawId) return { ok: false, error: '已取消生物辨識登記' };
+    return { ok: true, credentialId: bytesToBase64Url(new Uint8Array(cred.rawId)) };
+  } catch (err) {
+    return { ok: false, error: (err as Error)?.message || '未能完成 Face ID／指紋登記' };
+  }
+}
+
+export async function requestBiometricUnlock(
+  reason = '解鎖 LookUp$ 睇數帳本',
+  webAuthnCredentialId?: string
+): Promise<{ available: boolean; verified: boolean }> {
   const win = typeof window !== 'undefined' ? (window as WindowWithPlatform) : null;
   const bio = win?.Capacitor?.Plugins?.BiometricAuth;
   if (win?.Capacitor?.isNativePlatform?.() && bio?.checkBiometry && bio?.authenticate) {
@@ -378,6 +432,33 @@ export async function requestBiometricUnlock(reason = '解鎖睇數帳本'): Pro
       if (!check.isAvailable) return { available: false, verified: false };
       await bio.authenticate({ reason });
       return { available: true, verified: true };
+    } catch {
+      return { available: true, verified: false };
+    }
+  }
+  if (
+    webAuthnCredentialId &&
+    typeof window !== 'undefined' &&
+    'PublicKeyCredential' in window &&
+    navigator.credentials?.get
+  ) {
+    try {
+      const challenge = new Uint8Array(32);
+      crypto.getRandomValues(challenge);
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge,
+          allowCredentials: [
+            {
+              type: 'public-key',
+              id: base64UrlToBytes(webAuthnCredentialId) as BufferSource,
+            },
+          ],
+          userVerification: 'required',
+          timeout: 45_000,
+        },
+      });
+      return { available: true, verified: Boolean(assertion) };
     } catch {
       return { available: true, verified: false };
     }

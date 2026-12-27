@@ -1,4 +1,4 @@
-import type { LedgerState, RecurringFrequency, Transaction } from '../../types/ledger.ts';
+import type { LedgerState, RecurringFrequency, SplitCategoryItem, Transaction } from '../../types/ledger.ts';
 import type { AppContext } from './sheetManager.ts';
 import {
   createUniqueId,
@@ -15,6 +15,7 @@ import { computeCardRebate } from '../../core/cards.ts';
 import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, normalizeTicker } from '../../core/stocks.ts';
 import { addRecurringDate, saveRecurringSchedule } from '../../core/recurring.ts';
 import { buildMerchantMemory, findMerchantMemory, settleSplitBillPeerShare } from '../../core/merchantMemory.ts';
+import { compressReceiptImageToWebP } from '../../core/storage.ts';
 import { triggerHapticLight } from '../../platform/bridge.ts';
 import { accountTypeTag, svgIcon } from '../icons.ts';
 import { openAddAccountSheet, openAddCardSheet } from './entitySheets.ts';
@@ -23,6 +24,10 @@ export interface AddTxInitialOptions {
   mode?: 'expense' | 'income' | 'transfer' | 'repay' | 'cashout' | 'stock';
   cardId?: string;
   accountId?: string;
+  amount?: number;
+  title?: string;
+  category?: string;
+  currency?: string;
 }
 
 export function openAddTxSheet(
@@ -34,7 +39,17 @@ export function openAddTxSheet(
   const stocksEnabled = isFeatureEnabled(state, 'stocks');
   const tagsEnabled = isFeatureEnabled(state, 'tags');
   const subEnabled = isFeatureEnabled(state, 'subscription');
+  const splitCatEnabled = isFeatureEnabled(state, 'splitCategory');
+  const receiptPhotosEnabled = isFeatureEnabled(state, 'receiptPhotos');
   const startMode = initialOpts?.mode || preset?.flowType || 'expense';
+  const initCurrency = (initialOpts?.currency || preset?.originalCurrency || 'HKD').toUpperCase();
+  const initAmount =
+    initialOpts?.amount != null && Number.isFinite(initialOpts.amount) && initialOpts.amount > 0
+      ? String(initialOpts.amount)
+      : preset
+      ? String(preset.amountOriginal)
+      : '';
+  const initTitle = initialOpts?.title ?? preset?.title ?? '';
 
   const accOpts = state.accounts
     .filter((a) => a.type !== 'loan')
@@ -52,8 +67,8 @@ export function openAddTxSheet(
     cashCards
       .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}（可用 $${c.rebateBalance.toFixed(2)}）</option>`)
       .join('');
-  const curOpts = getActiveCurrencies(state.enabledCurrencies, preset?.originalCurrency ? [preset.originalCurrency] : [])
-    .map((c) => `<option value="${c.code}" ${preset?.originalCurrency === c.code ? 'selected' : ''}>${c.code} ${c.name}</option>`)
+  const curOpts = getActiveCurrencies(state.enabledCurrencies, initCurrency ? [initCurrency] : [])
+    .map((c) => `<option value="${c.code}" ${initCurrency === c.code ? 'selected' : ''}>${c.code} ${c.name}</option>`)
     .join('');
   const presetTagChipsHtml =
     tagsEnabled && state.tags.length > 0
@@ -97,7 +112,7 @@ export function openAddTxSheet(
           <div class="form-grid-2">
             <label class="field">
               <span class="field-label">金額（點擊彈出計算機）</span>
-              <input class="input input-lg tabular-nums" name="amount" inputmode="none" placeholder="0.00" value="${preset ? preset.amountOriginal : ''}" data-open-calc required />
+              <input class="input input-lg tabular-nums" name="amount" inputmode="none" placeholder="0.00" value="${escapeHtml(initAmount)}" data-open-calc required />
             </label>
             <label class="field">
               <span class="field-label">交易貨幣</span>
@@ -140,7 +155,7 @@ export function openAddTxSheet(
           </div>
           <label class="field">
             <span class="field-label">商戶／描述（自動記憶常用分類與卡）</span>
-            <input class="input" name="title" list="tx-merchant-datalist" autocomplete="off" placeholder="例如：Starbucks、大家樂、港鐵、百佳" value="${escapeHtml(preset?.title || '')}" />
+            <input class="input" name="title" list="tx-merchant-datalist" autocomplete="off" placeholder="例如：Starbucks、大家樂、港鐵、百佳" value="${escapeHtml(initTitle)}" />
             <datalist id="tx-merchant-datalist"></datalist>
             <span class="muted hidden" data-merchant-hint style="color:var(--positive);font-size:11px"></span>
           </label>
@@ -161,6 +176,9 @@ export function openAddTxSheet(
           ${presetTagChipsHtml}
           <div class="chart-tooltip-bar" data-live-tx-preview>輸入金額以即時試算折算港幣、外幣費與信用卡回贈</div>
           <div class="row-gap" style="flex-wrap:wrap">
+            <label class="row-gap ${splitCatEnabled ? '' : 'hidden'}" style="font-size:13px;cursor:pointer" data-split-cat-toggle-wrap>
+              <input type="checkbox" name="enableSplitCat" /> <span>拆單多分類</span>
+            </label>
             <label class="row-gap" style="font-size:13px;cursor:pointer" data-aa-toggle-wrap>
               <input type="checkbox" name="enableAASplit" /> <span>AA 夾錢分帳</span>
             </label>
@@ -173,6 +191,14 @@ export function openAddTxSheet(
             <label class="row-gap" style="font-size:13px;cursor:pointer">
               <input type="checkbox" name="saveAsTemplate" /> <span>存為常用範本</span>
             </label>
+          </div>
+          <div data-split-cat-wrap class="stack-sm hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
+            <div class="row-between" style="flex-wrap:wrap;gap:6px">
+              <span class="field-label" style="margin:0">一筆交易拆帳至多個預算分類 (HKD)</span>
+              <button type="button" class="btn btn-sm btn-secondary" data-add-split-row>+ 新增分類</button>
+            </div>
+            <div data-split-cat-rows class="stack-sm" style="gap:6px"></div>
+            <div class="muted tabular-nums" data-split-cat-summary style="font-size:11.5px"></div>
           </div>
           <div data-aa-split-wrap class="form-grid-2 hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
             <label class="field">
@@ -199,6 +225,21 @@ export function openAddTxSheet(
               <input class="input tabular-nums" name="recTotalCount" type="number" min="0" value="0" />
             </label>
           </div>
+          ${
+            receiptPhotosEnabled
+              ? `<div data-receipt-wrap class="stack-sm" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
+                  <div class="row-between" style="flex-wrap:wrap;gap:6px">
+                    <span class="field-label" style="margin:0">收據相片附件（本機離線壓縮 WebP）</span>
+                    <div class="row-gap" style="gap:6px">
+                      <button type="button" class="btn btn-sm btn-secondary" data-pick-receipt>${svgIcon('camera', 'xs')}<span>拍照／選取收據</span></button>
+                      <button type="button" class="btn btn-sm btn-danger-soft hidden" data-clear-receipt>移除</button>
+                    </div>
+                  </div>
+                  <input type="file" accept="image/*" capture="environment" class="hidden" data-receipt-file />
+                  <img class="receipt-thumb hidden" data-receipt-preview alt="收據預覽" />
+                </div>`
+              : ''
+          }
         </div>
 
         <div data-pane="transfer" class="stack-sm hidden">
@@ -311,7 +352,8 @@ export function openAddTxSheet(
         const map = flow === 'income' ? s.customIncomeCategories : s.customCategories;
         const cats = Object.keys(map);
         catSel.innerHTML = cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
-        if (preset?.category && cats.includes(preset.category)) catSel.value = preset.category;
+        const targetCat = initialOpts?.category || preset?.category;
+        if (targetCat && cats.includes(targetCat)) catSel.value = targetCat;
         const fillSub = () => {
           const subs = map[catSel.value] || [];
           subSel.innerHTML =
@@ -451,6 +493,118 @@ export function openAddTxSheet(
       const aaOwnInput = form.querySelector<HTMLInputElement>('input[name="aaOwnShareHKD"]')!;
       const aaPeerPreview = panel.querySelector<HTMLElement>('[data-aa-peer-preview]')!;
 
+      // Wave 2: Split Category dynamic rows
+      const splitToggleWrap = panel.querySelector<HTMLElement>('[data-split-cat-toggle-wrap]');
+      const splitCb = form.querySelector<HTMLInputElement>('input[name="enableSplitCat"]');
+      const splitWrap = panel.querySelector<HTMLElement>('[data-split-cat-wrap]');
+      const splitRowsHost = panel.querySelector<HTMLElement>('[data-split-cat-rows]');
+      const splitSummaryEl = panel.querySelector<HTMLElement>('[data-split-cat-summary]');
+      const getCurrentEstimatedHKD = () => {
+        const s = ctx.getState();
+        const fd = new FormData(form);
+        const val = evalSafeAmountExpression(fd.get('amount'));
+        const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
+        const fx = getCurrencyRate(ccy, s.fxRates, s.fxManualOverrides) || 1;
+        const actualHKD = Number(fd.get('actualHKD') || 0);
+        const offsetAmt = fd.get('rebateOffsetCardId') ? Math.max(0, Number(fd.get('rebateOffsetAmt') || 0)) : 0;
+        const gross = Number.isFinite(val) && val > 0 ? (actualHKD > 0 ? financeMoney(actualHKD) : financeMoney(val * fx)) : 0;
+        return Math.max(0, financeMoney(gross - offsetAmt));
+      };
+      const readSplitRows = (): SplitCategoryItem[] => {
+        if (!splitRowsHost) return [];
+        const items: SplitCategoryItem[] = [];
+        splitRowsHost.querySelectorAll<HTMLElement>('[data-split-row]').forEach((row) => {
+          const cat = row.querySelector<HTMLSelectElement>('select[data-split-cat]')?.value || '';
+          const amt = financeMoney(Number(row.querySelector<HTMLInputElement>('input[data-split-amt]')?.value || 0));
+          if (cat && amt > 0) items.push({ category: cat, amountHKD: amt });
+        });
+        return items;
+      };
+      const updateSplitSummary = () => {
+        if (!splitSummaryEl) return;
+        const total = getCurrentEstimatedHKD();
+        const sum = financeMoney(readSplitRows().reduce((a, b) => a + b.amountHKD, 0));
+        const diff = financeMoney(total - sum);
+        splitSummaryEl.textContent =
+          total > 0
+            ? `已分配 $${sum.toFixed(2)} ／ 交易總額 $${total.toFixed(2)}${Math.abs(diff) <= 0.05 ? '（完全脗合）' : diff > 0 ? `（尚餘 $${diff.toFixed(2)} 未分配）` : `（超出 $${Math.abs(diff).toFixed(2)}）`}`
+            : `已分配 $${sum.toFixed(2)}`;
+      };
+      const addSplitRow = (initCat?: string, initAmt?: number) => {
+        if (!splitRowsHost) return;
+        const cats = Object.keys(ctx.getState().customCategories);
+        const row = document.createElement('div');
+        row.className = 'row-gap';
+        row.dataset.splitRow = '1';
+        row.innerHTML = `
+          <select class="select" data-split-cat style="flex:1">
+            ${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+          </select>
+          <input class="input tabular-nums" data-split-amt type="number" step="0.01" min="0" placeholder="金額 HKD" style="width:110px" value="${initAmt && initAmt > 0 ? initAmt.toFixed(2) : ''}" />
+          <button type="button" class="btn btn-sm btn-danger-soft" data-remove-split-row aria-label="移除">×</button>
+        `;
+        row.querySelector('[data-remove-split-row]')?.addEventListener('click', () => {
+          row.remove();
+          updateSplitSummary();
+        });
+        row.querySelector('[data-split-amt]')?.addEventListener('input', updateSplitSummary);
+        row.querySelector('[data-split-cat]')?.addEventListener('change', updateSplitSummary);
+        splitRowsHost.appendChild(row);
+        updateSplitSummary();
+      };
+      panel.querySelector('[data-add-split-row]')?.addEventListener('click', () => {
+        const total = getCurrentEstimatedHKD();
+        const used = financeMoney(readSplitRows().reduce((a, b) => a + b.amountHKD, 0));
+        const rem = Math.max(0, financeMoney(total - used));
+        const cats = Object.keys(ctx.getState().customCategories);
+        const usedCats = new Set(readSplitRows().map((r) => r.category));
+        const nextCat = cats.find((c) => !usedCats.has(c)) || cats[0];
+        addSplitRow(nextCat, rem > 0 ? rem : undefined);
+      });
+      splitCb?.addEventListener('change', () => {
+        splitWrap?.classList.toggle('hidden', !splitCb.checked);
+        if (splitCb.checked && splitRowsHost && splitRowsHost.children.length === 0) {
+          const total = getCurrentEstimatedHKD();
+          const half = total > 0 ? financeMoney(total / 2) : undefined;
+          const cats = Object.keys(ctx.getState().customCategories);
+          addSplitRow(catSel.value || cats[0], half);
+          addSplitRow(cats.find((c) => c !== catSel.value) || cats[0], total > 0 && half ? financeMoney(total - half) : undefined);
+        }
+        updateSplitSummary();
+      });
+
+      // Wave 3: Receipt Photo WebP compression & preview
+      let pendingReceiptDataUrl: string | null = null;
+      const receiptFileInput = panel.querySelector<HTMLInputElement>('[data-receipt-file]');
+      const receiptPreviewImg = panel.querySelector<HTMLImageElement>('[data-receipt-preview]');
+      const clearReceiptBtn = panel.querySelector<HTMLElement>('[data-clear-receipt]');
+      panel.querySelector('[data-pick-receipt]')?.addEventListener('click', () => receiptFileInput?.click());
+      clearReceiptBtn?.addEventListener('click', () => {
+        pendingReceiptDataUrl = null;
+        if (receiptFileInput) receiptFileInput.value = '';
+        if (receiptPreviewImg) {
+          receiptPreviewImg.src = '';
+          receiptPreviewImg.classList.add('hidden');
+        }
+        clearReceiptBtn.classList.add('hidden');
+      });
+      receiptFileInput?.addEventListener('change', async () => {
+        const file = receiptFileInput.files?.[0];
+        if (!file) return;
+        try {
+          pendingReceiptDataUrl = await compressReceiptImageToWebP(file);
+          if (receiptPreviewImg) {
+            receiptPreviewImg.src = pendingReceiptDataUrl;
+            receiptPreviewImg.classList.remove('hidden');
+          }
+          clearReceiptBtn?.classList.remove('hidden');
+          const kb = Math.round((pendingReceiptDataUrl.length * 0.75) / 1024);
+          ctx.showToast(`已本機離線壓縮收據相片（約 ${kb} KB）`);
+        } catch {
+          ctx.showToast('讀取或壓縮收據圖片失敗', { isError: true });
+        }
+      });
+
       let merchantMemory = buildMerchantMemory(ctx.getState(), preset?.flowType === 'income' ? 'income' : 'expense');
       const refreshMerchantDatalist = (flow: 'expense' | 'income') => {
         merchantMemory = buildMerchantMemory(ctx.getState(), flow);
@@ -460,13 +614,7 @@ export function openAddTxSheet(
           .join('');
       };
       const updateAAPreview = () => {
-        const s = ctx.getState();
-        const fd = new FormData(form);
-        const val = evalSafeAmountExpression(fd.get('amount'));
-        const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
-        const fx = getCurrencyRate(ccy, s.fxRates, s.fxManualOverrides) || 1;
-        const actualHKD = Number(fd.get('actualHKD') || 0);
-        const totalHKD = Number.isFinite(val) && val > 0 ? (actualHKD > 0 ? financeMoney(actualHKD) : financeMoney(val * fx)) : 0;
+        const totalHKD = getCurrentEstimatedHKD();
         const own = Math.max(0, financeMoney(Number(aaOwnInput.value || 0)));
         const peer = Math.max(0, financeMoney(totalHKD - own));
         aaPeerPreview.textContent = `$${peer.toFixed(2)}`;
@@ -487,9 +635,14 @@ export function openAddTxSheet(
         panel.querySelector('[data-pane="cashout"]')?.classList.toggle('hidden', mode !== 'cashout');
         panel.querySelector('[data-pane="stock"]')?.classList.toggle('hidden', mode !== 'stock');
         aaToggleWrap.classList.toggle('hidden', mode !== 'expense');
+        if (splitToggleWrap) {
+          splitToggleWrap.classList.toggle('hidden', !splitCatEnabled || mode !== 'expense');
+        }
         if (mode !== 'expense') {
           aaCb.checked = false;
           aaWrap.classList.add('hidden');
+          if (splitCb) splitCb.checked = false;
+          splitWrap?.classList.add('hidden');
         }
         amtInput.required = mode === 'expense' || mode === 'income';
         if (mode === 'expense' || mode === 'income') {
@@ -639,6 +792,7 @@ export function openAddTxSheet(
         if (modeInput.value === 'expense' || modeInput.value === 'income') {
           updateStandardPreview();
           if (aaCb.checked) updateAAPreview();
+          if (splitCb?.checked) updateSplitSummary();
         } else if (modeInput.value === 'transfer') updateXferPreview();
         else if (modeInput.value === 'stock') updateStockPreview();
       });
@@ -655,10 +809,12 @@ export function openAddTxSheet(
       amtInput.addEventListener('click', () => ctx.calc.open(amtInput, () => {
         updateStandardPreview();
         if (aaCb.checked) updateAAPreview();
+        if (splitCb?.checked) updateSplitSummary();
       }));
       amtInput.addEventListener('focus', () => ctx.calc.open(amtInput, () => {
         updateStandardPreview();
         if (aaCb.checked) updateAAPreview();
+        if (splitCb?.checked) updateSplitSummary();
       }));
 
       const doSubmit = async (keepOpen: boolean) => {
@@ -717,6 +873,20 @@ export function openAddTxSheet(
           }
 
           const amountHKD = Math.max(0, financeMoney(grossHKD - rebateOffset));
+
+          let splits: SplitCategoryItem[] | undefined;
+          if (mode === 'expense' && splitCb?.checked) {
+            const rows = readSplitRows();
+            if (rows.length > 0) {
+              const splitSum = financeMoney(rows.reduce((a, b) => a + b.amountHKD, 0));
+              if (Math.abs(splitSum - amountHKD) > 0.05) {
+                ctx.showToast(`拆單金額合計 $${splitSum.toFixed(2)} 與交易總額 $${amountHKD.toFixed(2)} 不符，請調整後儲存`, { isError: true });
+                return;
+              }
+              splits = rows;
+            }
+          }
+
           if (accRef.startsWith('card:') && mode === 'expense') {
             const card = s.creditCards.find((c) => c.id === accRef.slice(5))!;
             const rw = computeCardRebate(
@@ -733,6 +903,13 @@ export function openAddTxSheet(
             rebateUnit = rw.unit;
             rebateRuleId = rw.ruleId;
             rebateRuleName = rw.ruleName;
+          }
+
+          let receiptAttachmentId: string | undefined;
+          if (pendingReceiptDataUrl) {
+            const rcptId = createUniqueId('rcpt');
+            const saved = await ctx.storage.saveAttachment(rcptId, pendingReceiptDataUrl);
+            if (saved) receiptAttachmentId = rcptId;
           }
 
           const tags = String(fd.get('tags') || '')
@@ -771,6 +948,8 @@ export function openAddTxSheet(
             rebateOffsetCardId: rebateOffset > 0 ? rebateOffsetCardId : null,
             refundOfTxId,
             tags,
+            splits,
+            receiptAttachmentId,
             reimbursable: fd.get('reimbursable') === 'on' || splitPeerShareHKD > 0,
             splitTotalHKD: splitPeerShareHKD > 0 ? amountHKD : undefined,
             splitPeerShareHKD: splitPeerShareHKD > 0 ? splitPeerShareHKD : undefined,
@@ -779,6 +958,7 @@ export function openAddTxSheet(
           };
           const res = commitTransaction(s, tx);
           if (!res.ok) {
+            if (receiptAttachmentId) await ctx.storage.deleteAttachment(receiptAttachmentId);
             ctx.showToast(res.error || '記帳失敗', { isError: true });
             return;
           }
@@ -988,6 +1168,16 @@ export function openAddTxSheet(
         ctx.render();
         if (keepOpen) {
           amtInput.value = '';
+          pendingReceiptDataUrl = null;
+          if (receiptFileInput) receiptFileInput.value = '';
+          if (receiptPreviewImg) {
+            receiptPreviewImg.src = '';
+            receiptPreviewImg.classList.add('hidden');
+          }
+          clearReceiptBtn?.classList.add('hidden');
+          if (splitCb) splitCb.checked = false;
+          splitWrap?.classList.add('hidden');
+          if (splitRowsHost) splitRowsHost.innerHTML = '';
           updateStandardPreview();
           ctx.showToast('已儲存！可繼續記下一筆');
         } else {
@@ -1031,6 +1221,8 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
     (tx.type === 'expense' || tx.type === 'income') &&
     Boolean(tx.originalCurrency && tx.originalCurrency !== 'HKD');
   const canDuplicate = tx.type !== 'holding_adjustment' && tx.type !== 'statement_close';
+  const showSplitEditor = tx.type === 'expense' && (isFeatureEnabled(state, 'splitCategory') || Boolean(tx.splits && tx.splits.length > 0));
+  const showReceiptEditor = isFeatureEnabled(state, 'receiptPhotos') || Boolean(tx.receiptAttachmentId);
 
   ctx.openSheet(
     '編輯交易',
@@ -1098,6 +1290,21 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
             : ''
         }
         ${
+          showSplitEditor
+            ? `<div class="stack-sm" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
+                <div class="row-between" style="flex-wrap:wrap;gap:6px">
+                  <label class="row-gap" style="font-size:12.5px;font-weight:700;cursor:pointer">
+                    <input type="checkbox" name="editEnableSplit" ${tx.splits && tx.splits.length > 0 ? 'checked' : ''} />
+                    <span>拆單多分類</span>
+                  </label>
+                  <button type="button" class="btn btn-sm btn-secondary ${tx.splits && tx.splits.length > 0 ? '' : 'hidden'}" data-edit-add-split>+ 新增分類</button>
+                </div>
+                <div data-edit-split-rows class="stack-sm ${tx.splits && tx.splits.length > 0 ? '' : 'hidden'}" style="gap:6px"></div>
+                <div class="muted tabular-nums ${tx.splits && tx.splits.length > 0 ? '' : 'hidden'}" data-edit-split-summary style="font-size:11.5px"></div>
+              </div>`
+            : ''
+        }
+        ${
           isFeatureEnabled(state, 'tags')
             ? `<div class="field">
                 <span class="field-label">標籤（逗號分隔或點選下方膠囊）</span>
@@ -1122,6 +1329,21 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
                 <input class="input" name="note" value="${escapeHtml(tx.note || '')}" />
               </label>`
             : `<input type="hidden" name="note" value="${escapeHtml(tx.note || '')}" />`
+        }
+        ${
+          showReceiptEditor
+            ? `<div class="stack-sm" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
+                <div class="row-between" style="flex-wrap:wrap;gap:6px">
+                  <span class="field-label" style="margin:0">收據相片附件</span>
+                  <div class="row-gap" style="gap:6px">
+                    <button type="button" class="btn btn-sm btn-secondary" data-edit-pick-receipt>${svgIcon('camera', 'xs')}<span>${tx.receiptAttachmentId ? '更換收據' : '附加收據'}</span></button>
+                    <button type="button" class="btn btn-sm btn-danger-soft ${tx.receiptAttachmentId ? '' : 'hidden'}" data-edit-clear-receipt>移除</button>
+                  </div>
+                </div>
+                <input type="file" accept="image/*" capture="environment" class="hidden" data-edit-receipt-file />
+                <img class="receipt-thumb hidden" data-edit-receipt-preview alt="收據預覽" />
+              </div>`
+            : ''
         }
         <div class="row-gap">
           <label class="row-gap" style="font-size:13px"><input type="checkbox" name="reconciled" ${tx.reconciled ? 'checked' : ''} /> 已對帳核對</label>
@@ -1171,6 +1393,123 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           }
         });
       });
+
+      // Edit Split Category editor
+      const editSplitCb = form.querySelector<HTMLInputElement>('input[name="editEnableSplit"]');
+      const editSplitRowsHost = panel.querySelector<HTMLElement>('[data-edit-split-rows]');
+      const editSplitSummaryEl = panel.querySelector<HTMLElement>('[data-edit-split-summary]');
+      const editAddSplitBtn = panel.querySelector<HTMLElement>('[data-edit-add-split]');
+      const editHkdInput = form.querySelector<HTMLInputElement>('input[name="amountHKD"]');
+      const readEditSplits = (): SplitCategoryItem[] => {
+        if (!editSplitRowsHost) return [];
+        const list: SplitCategoryItem[] = [];
+        editSplitRowsHost.querySelectorAll<HTMLElement>('[data-edit-split-row]').forEach((row) => {
+          const cat = row.querySelector<HTMLSelectElement>('select')?.value || '';
+          const amt = financeMoney(Number(row.querySelector<HTMLInputElement>('input')?.value || 0));
+          if (cat && amt > 0) list.push({ category: cat, amountHKD: amt });
+        });
+        return list;
+      };
+      const updateEditSplitSummary = () => {
+        if (!editSplitSummaryEl) return;
+        const total = financeMoney(Number(editHkdInput?.value || tx.amountHKD));
+        const sum = financeMoney(readEditSplits().reduce((a, b) => a + b.amountHKD, 0));
+        const diff = financeMoney(total - sum);
+        editSplitSummaryEl.textContent = `已分配 $${sum.toFixed(2)} ／ 交易總額 $${total.toFixed(2)}${Math.abs(diff) <= 0.05 ? '（完全脗合）' : diff > 0 ? `（尚餘 $${diff.toFixed(2)}）` : `（超出 $${Math.abs(diff).toFixed(2)}）`}`;
+      };
+      const appendEditSplitRow = (initCat?: string, initAmt?: number) => {
+        if (!editSplitRowsHost) return;
+        const cats = Object.keys(ctx.getState().customCategories);
+        if (initCat && !cats.includes(initCat)) cats.unshift(initCat);
+        const row = document.createElement('div');
+        row.className = 'row-gap';
+        row.dataset.editSplitRow = '1';
+        row.innerHTML = `
+          <select class="select" style="flex:1">
+            ${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+          </select>
+          <input class="input tabular-nums" type="number" step="0.01" min="0" style="width:110px" value="${initAmt && initAmt > 0 ? initAmt.toFixed(2) : ''}" />
+          <button type="button" class="btn btn-sm btn-danger-soft" aria-label="移除">×</button>
+        `;
+        row.querySelector('button')?.addEventListener('click', () => {
+          row.remove();
+          updateEditSplitSummary();
+        });
+        row.querySelector('input')?.addEventListener('input', updateEditSplitSummary);
+        editSplitRowsHost.appendChild(row);
+        updateEditSplitSummary();
+      };
+      if (tx.splits && tx.splits.length > 0) {
+        for (const sp of tx.splits) appendEditSplitRow(sp.category, sp.amountHKD);
+      }
+      editAddSplitBtn?.addEventListener('click', () => {
+        const total = financeMoney(Number(editHkdInput?.value || tx.amountHKD));
+        const used = financeMoney(readEditSplits().reduce((a, b) => a + b.amountHKD, 0));
+        const rem = Math.max(0, financeMoney(total - used));
+        const cats = Object.keys(ctx.getState().customCategories);
+        appendEditSplitRow(cats[0], rem > 0 ? rem : undefined);
+      });
+      editSplitCb?.addEventListener('change', () => {
+        const on = editSplitCb.checked;
+        editSplitRowsHost?.classList.toggle('hidden', !on);
+        editSplitSummaryEl?.classList.toggle('hidden', !on);
+        editAddSplitBtn?.classList.toggle('hidden', !on);
+        if (on && editSplitRowsHost && editSplitRowsHost.children.length === 0) {
+          const total = financeMoney(Number(editHkdInput?.value || tx.amountHKD));
+          const half = financeMoney(total / 2);
+          const cats = Object.keys(ctx.getState().customCategories);
+          appendEditSplitRow(tx.category || cats[0], half);
+          appendEditSplitRow(cats.find((c) => c !== tx.category) || cats[0], financeMoney(total - half));
+        }
+        updateEditSplitSummary();
+      });
+      editHkdInput?.addEventListener('input', () => {
+        if (editSplitCb?.checked) updateEditSplitSummary();
+      });
+
+      // Edit Receipt Photo loader & picker
+      let editReceiptAction: 'keep' | 'replace' | 'remove' = 'keep';
+      let editNewReceiptDataUrl: string | null = null;
+      const editReceiptFile = panel.querySelector<HTMLInputElement>('[data-edit-receipt-file]');
+      const editReceiptPreview = panel.querySelector<HTMLImageElement>('[data-edit-receipt-preview]');
+      const editClearReceiptBtn = panel.querySelector<HTMLElement>('[data-edit-clear-receipt]');
+      if (tx.receiptAttachmentId && editReceiptPreview) {
+        void ctx.storage.loadAttachment(tx.receiptAttachmentId).then((url) => {
+          if (url && editReceiptAction === 'keep') {
+            editReceiptPreview.src = url;
+            editReceiptPreview.classList.remove('hidden');
+          }
+        });
+      }
+      panel.querySelector('[data-edit-pick-receipt]')?.addEventListener('click', () => editReceiptFile?.click());
+      editClearReceiptBtn?.addEventListener('click', () => {
+        editReceiptAction = 'remove';
+        editNewReceiptDataUrl = null;
+        if (editReceiptFile) editReceiptFile.value = '';
+        if (editReceiptPreview) {
+          editReceiptPreview.src = '';
+          editReceiptPreview.classList.add('hidden');
+        }
+        editClearReceiptBtn.classList.add('hidden');
+      });
+      editReceiptFile?.addEventListener('change', async () => {
+        const file = editReceiptFile.files?.[0];
+        if (!file) return;
+        try {
+          editNewReceiptDataUrl = await compressReceiptImageToWebP(file);
+          editReceiptAction = 'replace';
+          if (editReceiptPreview) {
+            editReceiptPreview.src = editNewReceiptDataUrl;
+            editReceiptPreview.classList.remove('hidden');
+          }
+          editClearReceiptBtn?.classList.remove('hidden');
+          const kb = Math.round((editNewReceiptDataUrl.length * 0.75) / 1024);
+          ctx.showToast(`已本機離線壓縮新收據（約 ${kb} KB）`);
+        } catch {
+          ctx.showToast('讀取或壓縮收據圖片失敗', { isError: true });
+        }
+      });
+
       if (isForeignStd) {
         const origInput = form.querySelector<HTMLInputElement>('input[name="originalAmount"]');
         const rateInput = form.querySelector<HTMLInputElement>('input[name="txFxRate"]');
@@ -1199,11 +1538,45 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(form);
+        const targetAmtHKD = Number(fd.get('amountHKD'));
+
+        let nextSplits: SplitCategoryItem[] | undefined = undefined;
+        if (editSplitCb) {
+          if (editSplitCb.checked) {
+            const rows = readEditSplits();
+            if (rows.length > 0) {
+              const splitSum = financeMoney(rows.reduce((a, b) => a + b.amountHKD, 0));
+              if (Math.abs(splitSum - targetAmtHKD) > 0.05) {
+                ctx.showToast(`拆單金額合計 $${splitSum.toFixed(2)} 與交易總額 $${targetAmtHKD.toFixed(2)} 不符`, { isError: true });
+                return;
+              }
+              nextSplits = rows;
+            } else {
+              nextSplits = [];
+            }
+          } else {
+            nextSplits = [];
+          }
+        }
+
+        let nextReceiptId: string | null | undefined = undefined;
+        if (editReceiptAction === 'replace' && editNewReceiptDataUrl) {
+          const rcptId = createUniqueId('rcpt');
+          const saved = await ctx.storage.saveAttachment(rcptId, editNewReceiptDataUrl);
+          if (saved) {
+            if (tx.receiptAttachmentId) await ctx.storage.deleteAttachment(tx.receiptAttachmentId);
+            nextReceiptId = rcptId;
+          }
+        } else if (editReceiptAction === 'remove') {
+          if (tx.receiptAttachmentId) await ctx.storage.deleteAttachment(tx.receiptAttachmentId);
+          nextReceiptId = null;
+        }
+
         const res = editTransaction(ctx.getState(), tx.id, {
           title: String(fd.get('title') || ''),
           date: String(fd.get('date') || ''),
           category: String(fd.get('category') || ''),
-          amountHKD: Number(fd.get('amountHKD')),
+          amountHKD: targetAmtHKD,
           originalAmount: fd.has('originalAmount') ? Number(fd.get('originalAmount')) : undefined,
           txFxRate: fd.has('txFxRate') ? Number(fd.get('txFxRate')) : undefined,
           accountRef: fd.has('accountRef') ? String(fd.get('accountRef') || '') : undefined,
@@ -1215,6 +1588,8 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           feeOrig: fd.has('feeOrig') ? Number(fd.get('feeOrig')) : undefined,
           tags: String(fd.get('tags') || '').split(/[,，]/),
           note: String(fd.get('note') || ''),
+          splits: nextSplits,
+          receiptAttachmentId: nextReceiptId,
           reconciled: fd.get('reconciled') === 'on',
           reimbursable: fd.get('reimbursable') === 'on',
           reimbursed: fd.get('reimbursed') === 'on',

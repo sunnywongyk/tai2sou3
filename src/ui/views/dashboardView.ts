@@ -2,7 +2,13 @@ import type { LedgerState, SummaryPeriod, Transaction } from '../../types/ledger
 import type { StorageHealthReport } from '../../core/storage.ts';
 import { computeNetWorthSummary, isFeatureEnabled } from '../../core/ledger.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
-import { computeBudgetSummary, computePeriodCashflowSummary, getPeriodRange } from '../../core/analytics.ts';
+import {
+  computeBudgetSummary,
+  computeMonthlyCalendarCells,
+  computePeriodCashflowSummary,
+  computeSafeToSpend,
+  getPeriodRange,
+} from '../../core/analytics.ts';
 import { resolveLanguage, t } from '../../core/i18n.ts';
 import { getPersonalExpenseHKD } from '../../core/merchantMemory.ts';
 import {
@@ -24,14 +30,16 @@ function isSubscriptionTx(tx: Transaction): boolean {
 export function filterDashboardTransactions(
   state: LedgerState,
   searchQuery: string,
-  periodSync = false
+  periodSync = false,
+  selectedDateISO = ''
 ): Transaction[] {
   const q = searchQuery.trim().toLowerCase();
   const range = periodSync ? getPeriodRange(state, state.summaryPeriod) : null;
   const typeFilter = state.txTypeFilter || 'all';
   return state.transactions.filter((tx) => {
+    const d = String(tx.date || '').slice(0, 10);
+    if (selectedDateISO && d !== selectedDateISO) return false;
     if (range) {
-      const d = String(tx.date || '').slice(0, 10);
       if (range.start && d < range.start) return false;
       if (range.end && d > range.end) return false;
     }
@@ -96,13 +104,14 @@ export function summarizeTransactionsSlice(
  */
 export function renderDashboardTxFeed(
   state: LedgerState,
-  opts: { searchQuery: string; pageSize: number; periodSync: boolean }
+  opts: { searchQuery: string; pageSize: number; periodSync: boolean; selectedDateISO?: string }
 ): { html: string; count: number } {
-  const filtered = filterDashboardTransactions(state, opts.searchQuery, opts.periodSync);
+  const filtered = filterDashboardTransactions(state, opts.searchQuery, opts.periodSync, opts.selectedDateISO || '');
   const typeFilter = state.txTypeFilter || 'all';
   const hasActiveFilter = Boolean(
     opts.searchQuery.trim() ||
       opts.periodSync ||
+      opts.selectedDateISO ||
       typeFilter !== 'all' ||
       state.txTagFilter ||
       state.txAccountFilter ||
@@ -111,6 +120,7 @@ export function renderDashboardTxFeed(
   const includeInvest = Boolean(state.generalSettings.includeInvestInExpense);
   const showTime = Boolean(state.generalSettings.showTxTime);
   const showTags = isFeatureEnabled(state, 'tags');
+  const showReceipts = isFeatureEnabled(state, 'receiptPhotos');
   const showHolidays =
     isFeatureEnabled(state, 'calendarHoliday') && state.generalSettings.showHkHolidays !== false;
 
@@ -158,6 +168,14 @@ export function renderDashboardTxFeed(
                   Number(tx.rebateEarned || 0) > 0
                     ? `<span class="badge warning">+${tx.rebateEarned}${tx.rebateUnit === '飛行里數' ? '里' : '回贈'}</span>`
                     : '';
+                const splitCatBadge =
+                  Array.isArray(tx.splits) && tx.splits.length > 0
+                    ? `<span class="badge accent">拆帳 ${tx.splits.length} 類</span>`
+                    : '';
+                const receiptBadge =
+                  showReceipts && tx.receiptAttachmentId
+                    ? `<span class="badge" title="已附收據相片">${svgIcon('camera', 'xs')}</span>`
+                    : '';
                 const splitBadge =
                   Number(tx.splitPeerShareHKD || 0) > 0
                     ? `<span class="badge ${tx.splitSettled ? 'positive' : 'info'}">${tx.splitSettled ? 'AA 已收齊' : `AA 待收 $${Number(tx.splitPeerShareHKD).toFixed(0)}`}</span>`
@@ -181,7 +199,7 @@ export function renderDashboardTxFeed(
                       <div class="tx-meta">
                         <span>${escapeHtml(tx.category)}${tx.subcategory ? ` · ${escapeHtml(tx.subcategory)}` : ''}</span>
                         ${tx.accountName ? `<span>· ${escapeHtml(tx.accountName)}</span>` : ''}
-                        ${timeBadge}${origBadge}${rebateBadge}${splitBadge}${reimbBadge}${tagsHtml}
+                        ${timeBadge}${origBadge}${rebateBadge}${splitCatBadge}${receiptBadge}${splitBadge}${reimbBadge}${tagsHtml}
                       </div>
                     </div>
                     <div class="tx-amt-col">
@@ -234,25 +252,51 @@ export function renderDashboardTxFeed(
 
 export function renderDashboardView(
   state: LedgerState,
-  opts: { searchQuery: string; pageSize: number; periodSync: boolean; health: StorageHealthReport | null }
+  opts: {
+    searchQuery: string;
+    pageSize: number;
+    periodSync: boolean;
+    health: StorageHealthReport | null;
+    txViewMode?: 'list' | 'calendar';
+    calYear?: number;
+    calMonthZero?: number;
+    selectedDateISO?: string;
+  }
 ): string {
   const nw = computeNetWorthSummary(state);
   const forecast = computeCashflowForecast(state, 30);
   const budget = computeBudgetSummary(state);
+  const safeSpend = computeSafeToSpend(state);
   const periodSummary = computePeriodCashflowSummary(state, state.summaryPeriod);
   const stockUnrealizedPnL = financeMoney(nw.stockPricePnLHKD + nw.stockFxPnLHKD);
   const hide = state.hideBalance;
+
   const stocksEnabled = isFeatureEnabled(state, 'stocks');
   const budgetEnabled = isFeatureEnabled(state, 'budget');
   const subscriptionEnabled = isFeatureEnabled(state, 'subscription');
+  const safeToSpendEnabled = isFeatureEnabled(state, 'safeToSpend');
+  const calendarViewEnabled = isFeatureEnabled(state, 'calendarView');
+  const mpfDepositEnabled = isFeatureEnabled(state, 'mpfAndDeposit');
+  const syncReminderEnabled = isFeatureEnabled(state, 'syncReminder');
+  const showHolidays =
+    isFeatureEnabled(state, 'calendarHoliday') && state.generalSettings.showHkHolidays !== false;
+
+  const txViewMode = calendarViewEnabled && opts.txViewMode === 'calendar' ? 'calendar' : 'list';
+  const now = new Date();
+  const calYear = opts.calYear ?? now.getFullYear();
+  const calMonthZero = opts.calMonthZero ?? now.getMonth();
+  const selectedDateISO = txViewMode === 'calendar' ? opts.selectedDateISO || '' : '';
 
   const feed = renderDashboardTxFeed(state, {
     searchQuery: opts.searchQuery,
     pageSize: opts.pageSize,
     periodSync: opts.periodSync,
+    selectedDateISO,
   });
 
-  // Alerts: Backup health + 30-day Cashflow shortfall
+  const lang = resolveLanguage(state.generalSettings.language);
+
+  // Alerts: Backup health + Unsynced changes + 30-day Cashflow shortfall
   const alerts: string[] = [];
   if (forecast.shortfallEvents.length > 0) {
     const first = forecast.shortfallEvents[0];
@@ -277,7 +321,18 @@ export function renderDashboardView(
     `);
   }
 
-  if (opts.health?.backupReminderDue) {
+  const unsyncedCount = Number(state.cloudSync?.unsyncedChangesCount || 0);
+  if (syncReminderEnabled && unsyncedCount >= 5) {
+    alerts.push(`
+      <div class="alert-banner warning">
+        <div>
+          <strong class="inline-icon-label">${svgIcon('keyLock', 'sm')}<span>尚有 ${unsyncedCount} ${escapeHtml(t(lang, 'unsyncedChangesBanner'))}</span></strong>
+          <div style="margin-top:2px">點一下立即匯出 AES-256 加密備份至 iCloud Drive / Google Drive，確保多裝置同步。</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="export-encrypted-vault">${escapeHtml(t(lang, 'syncNowBtn'))}</button>
+      </div>
+    `);
+  } else if (opts.health?.backupReminderDue) {
     const daysTxt = opts.health.daysSinceBackup == null ? '尚未匯出加密備份' : `距離上次備份已 ${opts.health.daysSinceBackup} 日`;
     alerts.push(`
       <div class="alert-banner warning">
@@ -290,7 +345,6 @@ export function renderDashboardView(
     `);
   }
 
-  const lang = resolveLanguage(state.generalSettings.language);
   const periodBtns: Array<[SummaryPeriod, string]> = [
     ['month', t(lang, 'periodMonth')],
     ['lastMonth', t(lang, 'periodLastMonth')],
@@ -299,13 +353,58 @@ export function renderDashboardView(
     ['all', t(lang, 'periodAll')],
   ];
   const typeTabs: Array<[NonNullable<LedgerState['txTypeFilter']>, string]> = [
-    ['all', '全部'],
-    ['expense', '收支'],
-    ...(subscriptionEnabled ? ([['subscription', '訂閱']] as Array<[NonNullable<LedgerState['txTypeFilter']>, string]>) : []),
-    ['cashout', '流轉'],
-    ...(stocksEnabled ? ([['stock', '股票']] as Array<[NonNullable<LedgerState['txTypeFilter']>, string]>) : []),
+    ['all', t(lang, 'filterAll')],
+    ['expense', t(lang, 'filterExpense')],
+    ...(subscriptionEnabled ? ([['subscription', t(lang, 'filterSubscription')]] as Array<[NonNullable<LedgerState['txTypeFilter']>, string]>) : []),
+    ['cashout', t(lang, 'filterCashout')],
+    ...(stocksEnabled ? ([['stock', t(lang, 'filterStock')]] as Array<[NonNullable<LedgerState['txTypeFilter']>, string]>) : []),
   ];
   const curTypeFilter = state.txTypeFilter || 'all';
+  const depositMpfTotal = financeMoney(nw.depositHKD + nw.mpfHKD);
+
+  let calendarHtml = '';
+  if (txViewMode === 'calendar') {
+    const cal = computeMonthlyCalendarCells(state, calYear, calMonthZero);
+    const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+    calendarHtml = `
+      <div class="card stack-sm" style="padding:12px">
+        <div class="row-between" style="flex-wrap:wrap;gap:6px">
+          <div class="row-gap" style="gap:6px">
+            <button type="button" class="btn btn-sm btn-secondary" data-cal-nav="-1" aria-label="上個月">‹</button>
+            <strong style="font-size:14px">${escapeHtml(cal.monthLabel)}</strong>
+            <button type="button" class="btn btn-sm btn-secondary" data-cal-nav="1" aria-label="下個月">›</button>
+          </div>
+          <div class="row-gap" style="gap:6px">
+            <span class="badge positive">${escapeHtml(t(lang, 'noSpendDay'))} ${cal.noSpendDaysCount} 日</span>
+            ${selectedDateISO ? `<button type="button" class="btn btn-sm btn-secondary" data-cal-select-date="">清除日期</button>` : ''}
+          </div>
+        </div>
+        <div class="cal-weekdays">${weekdays.map((w) => `<span>${w}</span>`).join('')}</div>
+        <div class="cal-grid">
+          ${cal.cells
+            .map((cell) => {
+              if (!cell.inMonth) return `<div class="cal-cell blank"></div>`;
+              const hol = showHolidays ? getHkPublicHolidayName(cell.dateISO) : null;
+              const cls = [
+                'cal-cell',
+                cell.isToday ? 'today' : '',
+                selectedDateISO === cell.dateISO ? 'selected' : '',
+                cell.isNoSpendDay ? 'no-spend' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
+              return `
+                <button type="button" class="${cls}" data-cal-select-date="${escapeHtml(cell.dateISO)}" title="${escapeHtml(cell.dateISO)}${hol ? ` ${hol}` : ''}">
+                  <span class="cal-day-num">${cell.day}${hol ? '·' : ''}</span>
+                  ${cell.expenseHKD > 0 ? `<span class="cal-amt-exp tabular-nums">-${Math.round(cell.expenseHKD)}</span>` : ''}
+                  ${cell.incomeHKD > 0 ? `<span class="cal-amt-inc tabular-nums">+${Math.round(cell.incomeHKD)}</span>` : ''}
+                  ${cell.isNoSpendDay && cell.incomeHKD === 0 ? `<span class="cal-nospend-dot">${escapeHtml(t(lang, 'noSpendDay'))}</span>` : ''}
+                </button>`;
+            })
+            .join('')}
+        </div>
+      </div>`;
+  }
 
   return `
     <div class="stack-md">
@@ -327,11 +426,11 @@ export function renderDashboardView(
               <div class="hero-metric-val tabular-nums">${formatMoney(nw.liquidHKD, { hideBalance: hide })}</div>
             </div>
             <div>
-              <div class="hero-metric-label">${escapeHtml(t(lang, 'stockValue'))}</div>
-              <div class="hero-metric-val stock tabular-nums">${formatMoney(nw.stockHKD, { hideBalance: hide })}</div>
+              <div class="hero-metric-label">${stocksEnabled ? escapeHtml(t(lang, 'stockValue')) : escapeHtml(t(lang, 'depositAndMpf'))}</div>
+              <div class="hero-metric-val stock tabular-nums">${formatMoney(stocksEnabled ? nw.stockHKD : depositMpfTotal, { hideBalance: hide })}</div>
             </div>
             <div>
-              <div class="hero-metric-label">${nw.loanDebtHKD > 0 ? '卡數及貸款' : escapeHtml(t(lang, 'cardDebt'))}</div>
+              <div class="hero-metric-label">${nw.loanDebtHKD > 0 ? escapeHtml(t(lang, 'cardAndLoanDebt')) : escapeHtml(t(lang, 'cardDebt'))}</div>
               <div class="hero-metric-val debt tabular-nums">${nw.totalDebtHKD > 0 ? '-' : ''}${formatMoney(nw.totalDebtHKD, { hideBalance: hide })}</div>
             </div>
           </div>
@@ -348,14 +447,23 @@ export function renderDashboardView(
 
         <div class="hero-flow-grid">
           <div class="hero-flow-box">
-            <div class="hero-flow-label">${escapeHtml(periodSummary.periodLabel)}收入</div>
+            <div class="hero-flow-label">${escapeHtml(periodSummary.periodLabel)}${escapeHtml(t(lang, 'incomeSuffix'))}</div>
             <div class="hero-flow-val income tabular-nums">${formatMoney(periodSummary.income, { hideBalance: hide })}</div>
           </div>
           <div class="hero-flow-box">
-            <div class="hero-flow-label">${escapeHtml(periodSummary.periodLabel)}支出（已扣卡退款）</div>
+            <div class="hero-flow-label">${escapeHtml(periodSummary.periodLabel)}${escapeHtml(t(lang, 'expenseSuffix'))}</div>
             <div class="hero-flow-val expense tabular-nums">${formatMoney(periodSummary.expense, { hideBalance: hide })}</div>
           </div>
         </div>
+
+        ${
+          mpfDepositEnabled && depositMpfTotal > 0
+            ? `<div class="hero-pnl-strip">
+                <span>定期存款 ${formatMoney(nw.depositHKD, { hideBalance: hide })} · MPF 強積金 ${formatMoney(nw.mpfHKD, { hideBalance: hide })}</span>
+                <strong class="tabular-nums" style="color:#38bdf8">${formatMoney(depositMpfTotal, { hideBalance: hide })}</strong>
+              </div>`
+            : ''
+        }
 
         ${
           stocksEnabled && state.holdings.length > 0
@@ -374,7 +482,7 @@ export function renderDashboardView(
           ? `
         <section class="card stack-sm" aria-label="本月預算摘要">
           <div class="row-between">
-            <h2 class="section-title">本月消費預算</h2>
+            <h2 class="section-title">${escapeHtml(t(lang, 'monthlyBudgetTitle'))}</h2>
             <span class="badge ${budget.totalStatus === 'over' ? 'danger' : budget.totalStatus === 'warn' ? 'warning' : 'positive'} tabular-nums">
               ${budget.totalPct}% · 餘額 ${formatMoney(budget.totalRemaining, { hideBalance: hide })}
             </span>
@@ -382,7 +490,20 @@ export function renderDashboardView(
           <div class="progress-track">
             <div class="progress-fill ${budget.totalStatus === 'over' ? 'over' : budget.totalStatus === 'warn' ? 'warn' : ''}" style="width:${Math.min(100, budget.totalPct)}%"></div>
           </div>
+          ${
+            safeToSpendEnabled
+              ? `<div class="safe-spend-strip tabular-nums">
+                  <span>${escapeHtml(t(lang, 'daysToPayday'))} <strong>${safeSpend.daysRemaining}</strong> 日 · ${escapeHtml(t(lang, 'safeToSpendPrefix'))} <strong>${formatMoney(safeSpend.dailySafeHKD, { hideBalance: hide })}</strong></span>
+                  <span class="badge positive">${escapeHtml(t(lang, 'noSpendDay'))} ${safeSpend.noSpendDaysThisCycle} 日</span>
+                </div>`
+              : ''
+          }
         </section>`
+          : safeToSpendEnabled && safeSpend.noSpendDaysThisCycle > 0
+          ? `<div class="safe-spend-strip tabular-nums">
+              <span>本週期已達成 <strong>${safeSpend.noSpendDaysThisCycle}</strong> 個無消費日 · 距下月糧期 ${safeSpend.daysRemaining} 日</span>
+              ${budgetEnabled ? `<button type="button" class="btn btn-sm btn-secondary" data-action="open-budget-sheet">設定月度預算</button>` : ''}
+            </div>`
           : ''
       }
 
@@ -391,14 +512,14 @@ export function renderDashboardView(
           ? `
         <section class="stack-sm" aria-label="常用快速記帳範本">
           <div class="row-between">
-            <span class="muted inline-icon-label" style="font-weight:700">${svgIcon('bolt', 'xs')}<span>常用範本（一鍵記帳）</span></span>
-            <button type="button" class="btn btn-sm btn-secondary" data-action="open-add-tx">自訂記帳</button>
+            <span class="muted inline-icon-label" style="font-weight:700">${svgIcon('bolt', 'xs')}<span>${escapeHtml(t(lang, 'quickTemplatesTitle'))}</span></span>
+            <button type="button" class="btn btn-sm btn-secondary" data-action="open-add-tx">${escapeHtml(t(lang, 'customAddBtn'))}</button>
           </div>
           <div class="template-strip">
             ${state.quickTemplates
               .map(
-                (t) =>
-                  `<button type="button" class="template-chip" data-use-template="${escapeHtml(t.id)}">${escapeHtml(t.name)} · $${t.amountOriginal}</button>`
+                (tpl) =>
+                  `<button type="button" class="template-chip" data-use-template="${escapeHtml(tpl.id)}">${escapeHtml(tpl.name)} · $${tpl.amountOriginal}</button>`
               )
               .join('')}
           </div>
@@ -407,15 +528,27 @@ export function renderDashboardView(
       }
 
       <section class="stack-sm" aria-label="交易流水帳">
-        <div class="row-between" style="flex-wrap:wrap">
+        <div class="row-between" style="flex-wrap:wrap;gap:8px">
           <div class="row-gap">
-            <h2 class="section-title">交易流水（共 <span data-tx-count>${feed.count}</span> 筆）</h2>
+            <h2 class="section-title">${escapeHtml(t(lang, 'txListTitle'))}（共 <span data-tx-count>${feed.count}</span> 筆）</h2>
             <button type="button" class="btn btn-sm ${opts.periodSync ? 'btn-primary' : 'btn-secondary'}" data-action="toggle-tx-period-sync" title="切換流水帳是否跟隨上方期間篩選">
-              ${opts.periodSync ? `僅看${escapeHtml(periodSummary.periodLabel)}` : '顯示全期'}
+              ${opts.periodSync ? `僅看${escapeHtml(periodSummary.periodLabel)}` : escapeHtml(t(lang, 'syncPeriodAll'))}
             </button>
           </div>
-          ${state.transactions.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">${svgIcon('download', 'xs')}<span>匯出 CSV</span></button>` : ''}
+          <div class="row-gap" style="gap:6px">
+            ${
+              calendarViewEnabled
+                ? `<div class="seg-tabs" role="tablist" aria-label="切換清單或月曆視圖">
+                    <button type="button" class="seg-tab ${txViewMode === 'list' ? 'active' : ''}" data-tx-view-mode="list">${svgIcon('list', 'xs')} ${escapeHtml(t(lang, 'txListMode'))}</button>
+                    <button type="button" class="seg-tab ${txViewMode === 'calendar' ? 'active' : ''}" data-tx-view-mode="calendar">${svgIcon('calendar', 'xs')} ${escapeHtml(t(lang, 'txCalendarMode'))}</button>
+                  </div>`
+                : ''
+            }
+            ${state.transactions.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">${svgIcon('download', 'xs')}<span>${escapeHtml(t(lang, 'exportCsvBtn'))}</span></button>` : ''}
+          </div>
         </div>
+
+        ${calendarHtml}
 
         <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="交易類型篩選">
           ${typeTabs
@@ -430,13 +563,13 @@ export function renderDashboardView(
           ${(['all', 'unreconciled', 'reconciled'] as const)
             .map(
               (mode) =>
-                `<button type="button" class="seg-tab ${state.txReconcileFilter === mode ? 'active' : ''}" data-reconcile-filter="${mode}">${mode === 'all' ? '全部狀態' : mode === 'unreconciled' ? '未對帳' : '已核對'}</button>`
+                `<button type="button" class="seg-tab ${state.txReconcileFilter === mode ? 'active' : ''}" data-reconcile-filter="${mode}">${mode === 'all' ? t(lang, 'reconcileAll') : mode === 'unreconciled' ? t(lang, 'reconcilePending') : t(lang, 'reconcileDone')}</button>`
             )
             .join('')}
         </div>
 
         <div class="row-gap">
-          <input id="dash-search" class="input" type="search" placeholder="搜尋商戶、分類、標籤、代號或備註..." value="${escapeHtml(opts.searchQuery)}" aria-label="搜尋交易紀錄" style="flex:1;min-width:200px" />
+          <input id="dash-search" class="input" type="search" placeholder="${escapeHtml(t(lang, 'searchPlaceholder'))}" value="${escapeHtml(opts.searchQuery)}" aria-label="搜尋交易紀錄" style="flex:1;min-width:200px" />
           ${state.txTagFilter ? `<button type="button" class="btn btn-sm btn-secondary" data-clear-tag><span>標籤：#${escapeHtml(state.txTagFilter)}</span>${svgIcon('close', 'xs')}</button>` : ''}
           ${
             state.txAccountFilter

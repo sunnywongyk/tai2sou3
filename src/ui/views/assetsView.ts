@@ -10,6 +10,7 @@ import { accountTypeIcon, svgIcon } from '../icons.ts';
 export function renderAssetsView(state: LedgerState): string {
   const hide = state.hideBalance;
   const stocksEnabled = isFeatureEnabled(state, 'stocks');
+  const cardAdvisorEnabled = isFeatureEnabled(state, 'cardAdvisor');
   const sub: AssetsSubTab = !stocksEnabled && state.assetsSubTab === 'stocks' ? 'accounts' : state.assetsSubTab;
 
   let content = '';
@@ -24,6 +25,26 @@ export function renderAssetsView(state: LedgerState): string {
                 const fx = getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides);
                 const hkdVal = a.balance * (fx || 0);
                 const rec = computeReconcileSummary(state, `acc:${a.id}`);
+                const typeLabel =
+                  a.type === 'loan'
+                    ? '貸款負債'
+                    : a.type === 'broker'
+                    ? '證券戶口'
+                    : a.type === 'wallet'
+                    ? '電子錢包'
+                    : a.type === 'cash'
+                    ? '現金'
+                    : a.type === 'deposit'
+                    ? '定期存款'
+                    : a.type === 'mpf'
+                    ? 'MPF 強積金'
+                    : '銀行戶口';
+                const extraMeta =
+                  a.type === 'deposit'
+                    ? `${a.interestRateApr ? ` · ${a.interestRateApr}% APR` : ''}${a.maturityDate ? ` · 到期 ${a.maturityDate}` : ''}`
+                    : a.type === 'mpf' && a.mpfTrustee
+                    ? ` · ${escapeHtml(a.mpfTrustee)}`
+                    : '';
                 return `
                   <div class="card stack-sm">
                     <div class="row-between">
@@ -31,7 +52,7 @@ export function renderAssetsView(state: LedgerState): string {
                         <span class="acc-icon-badge" aria-hidden="true">${accountTypeIcon(a.type, 'md')}</span>
                         <div>
                           <div style="font-weight:800;font-size:14.5px">${escapeHtml(a.name)}</div>
-                          <div class="muted">${a.type === 'loan' ? '貸款負債' : a.type === 'broker' ? '證券戶口' : a.type === 'wallet' ? '電子錢包' : a.type === 'cash' ? '現金' : '銀行戶口'} · ${escapeHtml(ccy)}</div>
+                          <div class="muted">${typeLabel} · ${escapeHtml(ccy)}${extraMeta}</div>
                         </div>
                       </div>
                       <div style="text-align:right">
@@ -56,7 +77,7 @@ export function renderAssetsView(state: LedgerState): string {
 
     content = `
       <div class="row-between">
-        <h2 class="section-title">戶口、電子錢包及貸款（${state.accounts.length}）</h2>
+        <h2 class="section-title">戶口、定期、MPF 與貸款（${state.accounts.length}）</h2>
         <button type="button" class="btn btn-sm btn-primary" data-action="open-add-account">+ 新增戶口</button>
       </div>
       ${accCards}
@@ -153,9 +174,10 @@ export function renderAssetsView(state: LedgerState): string {
         </div>`;
 
     content = `
-      <div class="row-between" style="flex-wrap:wrap">
+      <div class="row-between" style="flex-wrap:wrap;gap:8px">
         <h2 class="section-title">香港信用卡與分期（${state.creditCards.length}）</h2>
-        <div class="row-gap">
+        <div class="row-gap" style="flex-wrap:wrap;gap:6px">
+          ${cardAdvisorEnabled && state.creditCards.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="open-card-advisor">${svgIcon('award', 'xs')}<span>精明揀卡</span></button>` : ''}
           <button type="button" class="btn btn-sm btn-secondary" data-action="open-add-installment">+ 新增免息分期</button>
           <button type="button" class="btn btn-sm btn-primary" data-action="open-add-card">+ 新增信用卡</button>
         </div>

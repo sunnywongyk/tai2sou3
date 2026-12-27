@@ -11,6 +11,7 @@ import {
   commitTransaction,
   createEmptyState,
   hydrateAndMigrateState,
+  isFeatureEnabled,
   manualStatementRollover,
   rebuildFinanceState,
   restoreDeletedTransaction,
@@ -18,16 +19,23 @@ import {
 import { processDueCardStatements, processDueSchedules } from '../core/recurring.ts';
 import { exportTransactionsCsv } from '../core/reconcile.ts';
 import { buildHongKongDemoState } from '../core/demo.ts';
-import { createUniqueId, escapeHtml, financeMoney, getLocalDateStr } from '../core/money.ts';
+import { createUniqueId, escapeHtml, financeMoney, getCurrencyRate, getLocalDateStr } from '../core/money.ts';
 import { resolveLanguage, t } from '../core/i18n.ts';
-import { exportFileCrossPlatform, initBoundVaultHandle, openVaultFromPersonalCloud, scheduleCardDueReminder, triggerHapticLight } from '../platform/bridge.ts';
+import {
+  exportFileCrossPlatform,
+  initBoundVaultHandle,
+  openVaultFromPersonalCloud,
+  registerWebAuthnBiometric,
+  scheduleCardDueReminder,
+  triggerHapticLight,
+} from '../platform/bridge.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
 import { mountLockScreen } from './lockScreen.ts';
 import { applyOnboardingForm, renderOnboardingView } from './onboarding.ts';
 import { filterDashboardTransactions, renderDashboardTxFeed, renderDashboardView } from './views/dashboardView.ts';
 import { renderAnalyticsView } from './views/analyticsView.ts';
-import { computeNextDueDateISO } from '../core/cards.ts';
+import { computeCardRebate, computeNextDueDateISO } from '../core/cards.ts';
 import { renderAssetsView } from './views/assetsView.ts';
 import { renderSettingsView } from './views/settingsView.ts';
 import { SheetManager, type AppContext } from './sheets/sheetManager.ts';
@@ -37,6 +45,7 @@ import {
   openAddCardSheet,
   openAddInstallmentSheet,
   openBatchHoldingPricesSheet,
+  openCardAdvisorSheet,
   openCardRulesSheet,
   openEarlySettleInstallmentSheet,
   openEditAccountSheet,
@@ -49,6 +58,7 @@ import {
 } from './sheets/entitySheets.ts';
 import {
   handleVaultFileImport,
+  openApplePayShortcutSheet,
   openBrokersFeeSheet,
   openBudgetAndSinkingSheet,
   openCategoriesManagerSheet,
@@ -77,9 +87,14 @@ export class Tai2Sou3App {
   private state: LedgerState = createEmptyState();
   private calc = new PopupCalculator();
   private sheets: SheetManager;
+  private shellMounted = false;
   private searchQuery = '';
   private pageSize = 60;
   private txPeriodSync = false;
+  private txViewMode: 'list' | 'calendar' = 'list';
+  private calYear = new Date().getFullYear();
+  private calMonthZero = new Date().getMonth();
+  private selectedDateISO = '';
   private isComposingSearch = false;
   private forecastDays: 30 | 90 = 30;
   private health: StorageHealthReport | null = null;
@@ -131,7 +146,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '4.6.0 PWA';
+        this.state.appVersion = '5.0.0 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -152,7 +167,7 @@ export class Tai2Sou3App {
         try {
           const activeTab = this.state.activeTab;
           this.state = hydrateAndMigrateState(fresh.raw);
-          this.state.appVersion = '4.6.0 PWA';
+          this.state.appVersion = '5.0.0 PWA';
           this.state.activeTab = activeTab;
           rebuildFinanceState(this.state);
           this.applyTheme(this.state.generalSettings.theme);
@@ -180,18 +195,135 @@ export class Tai2Sou3App {
     await this.refreshStorageMeta();
     this.render();
 
+    const triggerUrlAction = () => {
+      void this.handleDeepLink(params);
+    };
+
     if (this.state.security.pinEnabled && this.state.security.pinHash) {
-      this.lockApp(() => {
-        if (params.get('action') === 'add' && this.state.onboardingCompleted) {
-          openAddTxSheet(this.ctx);
-        }
-      });
-    } else if (params.get('action') === 'add' && this.state.onboardingCompleted) {
-      openAddTxSheet(this.ctx);
+      this.lockApp(triggerUrlAction);
+    } else {
+      triggerUrlAction();
     }
 
     if (schedRes.posted > 0) {
       this.showToast(`已自動入帳 ${schedRes.posted} 筆到期定期／分期交易`);
+    }
+  }
+
+  private async handleDeepLink(params: URLSearchParams): Promise<void> {
+    const action = params.get('action');
+    if (!action || !this.state.onboardingCompleted) return;
+
+    const cleanUrl = () => {
+      try {
+        window.history.replaceState({}, '', window.location.pathname);
+      } catch {
+        // Ignore in restricted history contexts
+      }
+    };
+
+    if (action === 'add') {
+      cleanUrl();
+      openAddTxSheet(this.ctx);
+      return;
+    }
+
+    if (action === 'quick-add') {
+      cleanUrl();
+      if (!isFeatureEnabled(this.state, 'applePayShortcut')) {
+        openAddTxSheet(this.ctx);
+        return;
+      }
+
+      const rawAmt = Number(String(params.get('amount') || '').replace(/[^0-9.]/g, ''));
+      const amount = Number.isFinite(rawAmt) && rawAmt > 0 ? financeMoney(rawAmt) : 0;
+      const title = String(params.get('title') || '').trim();
+      const currency = String(params.get('currency') || 'HKD').trim().toUpperCase();
+      const category = String(params.get('category') || '').trim();
+      const sourceQuery = String(params.get('source') || '').trim();
+      const autoCommit = params.get('auto') === '1';
+
+      // Resolve source against cards then accounts (by ID or fuzzy name)
+      let matchedCard = this.state.creditCards.find(
+        (c) => c.id === sourceQuery || `card:${c.id}` === sourceQuery
+      );
+      if (!matchedCard && sourceQuery) {
+        const q = sourceQuery.toLowerCase();
+        matchedCard = this.state.creditCards.find((c) => c.name.toLowerCase().includes(q) || c.bank.toLowerCase().includes(q));
+      }
+      let matchedAcc = !matchedCard
+        ? this.state.accounts.find((a) => a.id === sourceQuery || `acc:${a.id}` === sourceQuery)
+        : undefined;
+      if (!matchedCard && !matchedAcc && sourceQuery) {
+        const q = sourceQuery.toLowerCase();
+        matchedAcc = this.state.accounts.find((a) => a.type !== 'loan' && a.name.toLowerCase().includes(q));
+      }
+
+      if (autoCommit && amount > 0 && (matchedCard || matchedAcc || this.state.creditCards[0] || this.state.accounts.find((a) => a.type !== 'loan'))) {
+        const card = matchedCard || (!matchedAcc ? this.state.creditCards[0] : undefined);
+        const acc = !card ? matchedAcc || this.state.accounts.find((a) => a.type !== 'loan') : undefined;
+        const fx = getCurrencyRate(currency, this.state.fxRates, this.state.fxManualOverrides) || 1;
+        let grossHKD = financeMoney(amount * fx);
+        let fxFeeHKD = 0;
+        if (card && currency !== 'HKD' && Number(card.fxFeeRate || 0) > 0) {
+          fxFeeHKD = financeMoney(grossHKD * Number(card.fxFeeRate));
+          grossHKD = financeMoney(grossHKD + fxFeeHKD);
+        }
+        const date = getLocalDateStr();
+        const cat = category && this.state.customCategories[category] ? category : Object.keys(this.state.customCategories)[0] || '餐飲';
+        const txTitle = title || 'Apple Pay 消費';
+        let rebateEarned = 0;
+        let rebateUnit = null;
+        let rebateRuleId = null;
+        let rebateRuleName = null;
+        if (card) {
+          const rw = computeCardRebate(card, grossHKD, cat, txTitle, date, this.state.transactions, undefined, fxFeeHKD);
+          rebateEarned = rw.rebate;
+          rebateUnit = rw.unit;
+          rebateRuleId = rw.ruleId;
+          rebateRuleName = rw.ruleName;
+        }
+        const res = commitTransaction(this.state, {
+          id: createUniqueId('tx'),
+          date,
+          type: 'expense',
+          title: txTitle,
+          merchant: txTitle,
+          category: cat,
+          amountHKD: grossHKD,
+          grossAmountHKD: grossHKD,
+          originalCurrency: currency,
+          originalAmount: amount,
+          txFxRate: currency === 'HKD' ? 1 : Number((grossHKD / amount).toFixed(6)),
+          fxFeeHKD,
+          accountRef: card ? `card:${card.id}` : `acc:${acc!.id}`,
+          accountName: card ? card.name : acc!.name,
+          isCard: Boolean(card),
+          rebateEarned,
+          rebateUnit,
+          rebateRuleId,
+          rebateRuleName,
+          tags: ['ApplePay'],
+          updatedAt: new Date().toISOString(),
+        });
+        if (res.ok) {
+          triggerHapticLight();
+          await this.persist();
+          this.render();
+          this.showToast(`已自動記帳：${txTitle} $${grossHKD.toFixed(2)}（${card ? card.name : acc!.name}）`);
+          return;
+        }
+      }
+
+      openAddTxSheet(this.ctx, undefined, {
+        mode: 'expense',
+        cardId: matchedCard?.id,
+        accountId: matchedAcc?.id,
+        amount: amount > 0 ? amount : undefined,
+        title: title || undefined,
+        category: category || undefined,
+        currency,
+      });
     }
   }
 
@@ -330,6 +462,7 @@ export class Tai2Sou3App {
       searchQuery: this.searchQuery,
       pageSize: this.pageSize,
       periodSync: this.txPeriodSync,
+      selectedDateISO: this.txViewMode === 'calendar' ? this.selectedDateISO : '',
     });
     container.innerHTML = feed.html;
     const countEl = this.root.querySelector<HTMLElement>('[data-tx-count]');
@@ -413,7 +546,7 @@ export class Tai2Sou3App {
       applyOnboardingForm(this.state, form);
       await this.persist('完成初次開帳設定');
       this.render();
-      this.showToast('帳本已準備就緒，歡迎使用睇數 v4.4！');
+      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.0！');
     }
   }
 
@@ -477,6 +610,32 @@ export class Tai2Sou3App {
     const period = target.closest<HTMLElement>('[data-summary-period]')?.dataset.summaryPeriod as SummaryPeriod | undefined;
     if (period) {
       this.state.summaryPeriod = period;
+      this.render();
+      return;
+    }
+
+    const txViewMode = target.closest<HTMLElement>('[data-tx-view-mode]')?.dataset.txViewMode as 'list' | 'calendar' | undefined;
+    if (txViewMode) {
+      this.txViewMode = txViewMode;
+      if (txViewMode === 'list') this.selectedDateISO = '';
+      this.render();
+      return;
+    }
+
+    const calNav = target.closest<HTMLElement>('[data-cal-nav]')?.dataset.calNav;
+    if (calNav === '-1' || calNav === '1') {
+      const next = new Date(this.calYear, this.calMonthZero + Number(calNav), 1);
+      this.calYear = next.getFullYear();
+      this.calMonthZero = next.getMonth();
+      this.selectedDateISO = '';
+      this.render();
+      return;
+    }
+
+    const calDateEl = target.closest<HTMLElement>('[data-cal-select-date]');
+    if (calDateEl) {
+      const picked = calDateEl.dataset.calSelectDate || '';
+      this.selectedDateISO = this.selectedDateISO === picked ? '' : picked;
       this.render();
       return;
     }
@@ -858,13 +1017,18 @@ export class Tai2Sou3App {
         this.render();
         break;
       case 'export-filtered-csv': {
-        const rows = filterDashboardTransactions(this.state, this.searchQuery, this.txPeriodSync);
+        const rows = filterDashboardTransactions(
+          this.state,
+          this.searchQuery,
+          this.txPeriodSync,
+          this.txViewMode === 'calendar' ? this.selectedDateISO : ''
+        );
         if (rows.length === 0) {
           this.showToast('目前篩選條件沒有可匯出的交易紀錄', { isError: true });
           break;
         }
         const csv = exportTransactionsCsv(rows);
-        this.downloadTextFile(`tai2sou3_filtered_${getLocalDateStr()}.csv`, csv, 'text/csv;charset=utf-8');
+        this.downloadTextFile(`lookup_filtered_${getLocalDateStr()}.csv`, csv, 'text/csv;charset=utf-8');
         this.showToast(`已匯出 ${rows.length} 筆篩選流水 CSV（UTF-8 BOM，兼容 Excel）`);
         break;
       }
@@ -874,13 +1038,13 @@ export class Tai2Sou3App {
           break;
         }
         const csv = exportTransactionsCsv(this.state.transactions);
-        this.downloadTextFile(`tai2sou3_all_transactions_${getLocalDateStr()}.csv`, csv, 'text/csv;charset=utf-8');
+        this.downloadTextFile(`lookup_all_transactions_${getLocalDateStr()}.csv`, csv, 'text/csv;charset=utf-8');
         this.showToast(`已匯出全部 ${this.state.transactions.length} 筆流水 CSV（UTF-8 BOM）`);
         break;
       }
       case 'load-demo':
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '4.6.0 PWA';
+        this.state.appVersion = '5.0.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本');
@@ -890,6 +1054,49 @@ export class Tai2Sou3App {
         this.state.activeTab = 'settings';
         this.render(true);
         break;
+      case 'open-card-advisor':
+        openCardAdvisorSheet(this.ctx, (cardId, amountOrig, currency, category, merchant) => {
+          openAddTxSheet(this.ctx, undefined, {
+            mode: 'expense',
+            cardId,
+            amount: amountOrig,
+            currency,
+            category,
+            title: merchant,
+          });
+        });
+        break;
+      case 'open-apple-pay-sheet':
+        openApplePayShortcutSheet(this.ctx);
+        break;
+      case 'print-pdf-report':
+        window.print();
+        break;
+      case 'toggle-webauthn': {
+        if (!this.state.security.pinEnabled) {
+          this.showToast('請先設定 6 位數字密碼鎖，再啟用 Face ID／指紋解鎖', { isError: true });
+          break;
+        }
+        if (this.state.security.biometricEnabled) {
+          this.state.security.biometricEnabled = false;
+          this.state.security.webAuthnCredentialId = undefined;
+          await this.persist();
+          this.render();
+          this.showToast('已停用本機 Face ID／指紋解鎖');
+        } else {
+          const res = await registerWebAuthnBiometric();
+          if (res.ok && res.credentialId) {
+            this.state.security.biometricEnabled = true;
+            this.state.security.webAuthnCredentialId = res.credentialId;
+            await this.persist();
+            this.render();
+            this.showToast('已成功綁定本機 Face ID／指紋生物辨識解鎖');
+          } else {
+            this.showToast(res.error || '未能啟用生物辨識解鎖', { isError: true });
+          }
+        }
+        break;
+      }
       case 'open-add-account':
         openAddAccountSheet(this.ctx);
         break;
@@ -951,15 +1158,23 @@ export class Tai2Sou3App {
         openExportEncryptedVaultSheet(this.ctx, true);
         break;
       case 'export-plain-json': {
-        const payload = JSON.stringify(
-          { schemaVersion: this.state.schemaVersion, appVersion: this.state.appVersion, exportedAt: new Date().toISOString(), state: this.state },
-          null,
-          2
-        );
-        this.state.lastBackupAt = new Date().toISOString();
-        await this.persist();
-        this.downloadTextFile(`tai2sou3_backup_${getLocalDateStr()}.json`, payload, 'application/json');
-        this.showToast('已匯出 JSON 備份檔案');
+        this.sheets.openConfirm({
+          title: '匯出未加密明文 JSON？',
+          message:
+            '明文 JSON 包含完整財務明細且未經加密，請勿直接上載至公開雲端或通訊軟件。若用於 iCloud Drive／Google Drive 同步，強烈建議改用「匯出加密 Vault (.t2s.enc)」。',
+          confirmLabel: '明白，仍要匯出明文 JSON',
+          onConfirm: async () => {
+            const payload = JSON.stringify(
+              { schemaVersion: this.state.schemaVersion, appVersion: this.state.appVersion, exportedAt: new Date().toISOString(), state: this.state },
+              null,
+              2
+            );
+            this.state.lastBackupAt = new Date().toISOString();
+            await this.persist();
+            this.downloadTextFile(`lookup_emergency_${getLocalDateStr()}.json`, payload, 'application/json');
+            this.showToast('已匯出緊急明文 JSON 備份檔案');
+          },
+        });
         break;
       }
       case 'trigger-import-vault': {
@@ -1026,6 +1241,50 @@ export class Tai2Sou3App {
     });
   }
 
+  private ensurePersistentShell(): void {
+    if (this.shellMounted && this.root.querySelector('.app-shell')) return;
+    this.root.innerHTML = `
+      <div class="app-shell">
+        <aside class="desktop-sidebar" aria-label="主導覽列">
+          <div class="brand-lockup">
+            <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
+            <div>
+              <div class="brand-title" data-shell-sidebar-title></div>
+              <div class="brand-sub" data-shell-sidebar-sub></div>
+            </div>
+          </div>
+
+          <button type="button" class="btn btn-block sidebar-cta" data-action="open-add-tx" data-shell-sidebar-cta></button>
+
+          <nav class="sidebar-nav" aria-label="桌面分頁切換" data-shell-sidebar-nav></nav>
+
+          <div class="sidebar-footer">
+            <div>IndexedDB v3 本機優先 · 零追蹤</div>
+            <div style="margin-top:3px">AES-256 端對端加密 · 離線 PWA</div>
+          </div>
+        </aside>
+
+        <div class="app-main-wrap">
+          <header class="top-header">
+            <div class="brand-lockup">
+              <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
+              <div>
+                <div class="brand-title" data-shell-header-title></div>
+                <div class="brand-sub" data-shell-header-sub></div>
+              </div>
+            </div>
+            <div class="header-actions" data-shell-header-actions></div>
+          </header>
+
+          <main class="main-content" data-shell-main></main>
+        </div>
+
+        <nav class="bottom-nav" aria-label="手機底部導覽" data-shell-bottom-nav></nav>
+      </div>
+    `;
+    this.shellMounted = true;
+  }
+
   render(resetScroll = false): void {
     const savedScrollY = resetScroll ? 0 : window.scrollY;
     const showOnboarding = !this.state.onboardingCompleted && this.state.accounts.length === 0 && this.state.transactions.length === 0;
@@ -1039,6 +1298,10 @@ export class Tai2Sou3App {
           pageSize: this.pageSize,
           periodSync: this.txPeriodSync,
           health: this.health,
+          txViewMode: this.txViewMode,
+          calYear: this.calYear,
+          calMonthZero: this.calMonthZero,
+          selectedDateISO: this.selectedDateISO,
         })
       : tab === 'analytics'
       ? renderAnalyticsView(this.state, this.forecastDays)
@@ -1061,10 +1324,15 @@ export class Tai2Sou3App {
       : '';
 
     const isDark = this.getResolvedTheme() === 'dark';
+    const cardAdvisorEnabled = isFeatureEnabled(this.state, 'cardAdvisor');
+    const showSyncDot =
+      isFeatureEnabled(this.state, 'syncReminder') && Number(this.state.cloudSync?.unsyncedChangesCount || 0) >= 5;
+
     const iconHome = svgIcon('home', 'lg');
     const iconAnalytics = svgIcon('analytics', 'lg');
     const iconAssets = svgIcon('card', 'lg');
     const iconSettings = svgIcon('settings', 'lg');
+    const iconAdvisor = svgIcon('award', 'sm');
     const iconEye = svgIcon(this.state.hideBalance ? 'eyeOff' : 'eye', 'sm');
     const iconTheme = svgIcon(isDark ? 'sun' : 'moon', 'sm');
     const iconLock = svgIcon('lock', 'sm');
@@ -1076,67 +1344,63 @@ export class Tai2Sou3App {
       ['settings', t(lang, 'navSettingsLong'), iconSettings],
     ];
 
-    this.root.innerHTML = `
-      <div class="app-shell">
-        <aside class="desktop-sidebar" aria-label="主導覽列">
-          <div class="brand-lockup">
-            <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
-            <div>
-              <div class="brand-title">${escapeHtml(t(lang, 'brandTitle'))}</div>
-              <div class="brand-sub">${escapeHtml(t(lang, 'brandSub'))} · v4.6</div>
-            </div>
-          </div>
+    this.ensurePersistentShell();
 
-          <button type="button" class="btn btn-block sidebar-cta" data-action="open-add-tx">${escapeHtml(t(lang, 'quickAdd'))}</button>
+    const sidebarTitle = this.root.querySelector<HTMLElement>('[data-shell-sidebar-title]');
+    const sidebarSub = this.root.querySelector<HTMLElement>('[data-shell-sidebar-sub]');
+    const sidebarCta = this.root.querySelector<HTMLElement>('[data-shell-sidebar-cta]');
+    const sidebarNav = this.root.querySelector<HTMLElement>('[data-shell-sidebar-nav]');
+    const headerTitle = this.root.querySelector<HTMLElement>('[data-shell-header-title]');
+    const headerSub = this.root.querySelector<HTMLElement>('[data-shell-header-sub]');
+    const headerActions = this.root.querySelector<HTMLElement>('[data-shell-header-actions]');
+    const mainEl = this.root.querySelector<HTMLElement>('[data-shell-main]');
+    const bottomNav = this.root.querySelector<HTMLElement>('[data-shell-bottom-nav]');
 
-          <nav class="sidebar-nav" aria-label="桌面分頁切換">
-            ${navItems
-              .map(
-                ([k, label, icon]) =>
-                  `<button type="button" class="sidebar-btn ${tab === k ? 'active' : ''}" data-goto-tab="${k}" aria-current="${tab === k ? 'page' : 'false'}">${icon}<span>${escapeHtml(label)}</span></button>`
-              )
-              .join('')}
-          </nav>
+    if (sidebarTitle) sidebarTitle.textContent = t(lang, 'brandTitle');
+    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.0`;
+    if (sidebarCta) sidebarCta.textContent = t(lang, 'quickAdd');
+    if (headerTitle) headerTitle.textContent = t(lang, 'brandTitle');
+    if (headerSub) headerSub.textContent = t(lang, 'brandSub');
 
-          <div class="sidebar-footer">
-            <div>IndexedDB v2 本機優先 · 零追蹤</div>
-            <div style="margin-top:3px">AES-256 端對端加密 · 離線 PWA</div>
-          </div>
-        </aside>
+    if (sidebarNav) {
+      sidebarNav.innerHTML = navItems
+        .map(
+          ([k, label, icon]) =>
+            `<button type="button" class="sidebar-btn ${tab === k ? 'active' : ''}" data-goto-tab="${k}" aria-current="${tab === k ? 'page' : 'false'}" style="position:relative">${icon}<span>${escapeHtml(label)}</span>${k === 'settings' && showSyncDot ? '<span class="nav-dot-badge" aria-label="有未同步變更"></span>' : ''}</button>`
+        )
+        .join('');
+    }
 
-        <div class="app-main-wrap">
-          <header class="top-header">
-            <div class="brand-lockup">
-              <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
-              <div>
-                <div class="brand-title">${escapeHtml(t(lang, 'brandTitle'))}</div>
-                <div class="brand-sub">${escapeHtml(t(lang, 'brandSub'))}</div>
-              </div>
-            </div>
-            <div class="header-actions">
-              <button type="button" class="icon-btn emerald-pill" data-goto-tab="analytics" title="報表與預算" aria-label="前往報表與預算">${iconAnalytics}</button>
-              <button type="button" class="icon-btn ${this.state.hideBalance ? 'active' : ''}" data-action="toggle-privacy" title="隱藏或顯示資產金額" aria-label="切換資產隱私模式">${iconEye}</button>
-              <button type="button" class="icon-btn" data-set-theme="${isDark ? 'light' : 'dark'}" title="切換深淺色模式" aria-label="切換深淺色主題">${iconTheme}</button>
-              ${
-                this.state.security.pinEnabled
-                  ? `<button type="button" class="icon-btn" data-action="lock-now" title="立即上鎖" aria-label="立即鎖定帳本">${iconLock}</button>`
-                  : ''
-              }
-            </div>
-          </header>
+    if (headerActions) {
+      headerActions.innerHTML = `
+        ${
+          cardAdvisorEnabled
+            ? `<button type="button" class="icon-btn emerald-pill" data-action="open-card-advisor" title="${escapeHtml(t(lang, 'cardAdvisorBtn'))}" aria-label="${escapeHtml(t(lang, 'cardAdvisorBtn'))}">${iconAdvisor}</button>`
+            : ''
+        }
+        <button type="button" class="icon-btn ${this.state.hideBalance ? 'active' : ''}" data-action="toggle-privacy" title="隱藏或顯示資產金額" aria-label="切換資產隱私模式">${iconEye}</button>
+        <button type="button" class="icon-btn" data-set-theme="${isDark ? 'light' : 'dark'}" title="切換深淺色模式" aria-label="切換深淺色主題">${iconTheme}</button>
+        ${
+          this.state.security.pinEnabled
+            ? `<button type="button" class="icon-btn" data-action="lock-now" title="立即上鎖" aria-label="立即鎖定帳本">${iconLock}</button>`
+            : ''
+        }
+      `;
+    }
 
-          <main class="main-content">${swUpdateBanner}${mainHtml}</main>
-        </div>
+    if (bottomNav) {
+      bottomNav.innerHTML = `
+        <button type="button" class="nav-item ${tab === 'dashboard' ? 'active' : ''}" data-goto-tab="dashboard" aria-label="總覽與流水">${iconHome}<span>${escapeHtml(t(lang, 'navDashboard'))}</span></button>
+        <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="報表與預算">${iconAnalytics}<span>${escapeHtml(t(lang, 'navAnalytics'))}</span></button>
+        <button type="button" class="nav-fab" data-action="open-add-tx" aria-label="新增記帳">+</button>
+        <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="資產與卡股">${iconAssets}<span>${escapeHtml(t(lang, 'navAssets'))}</span></button>
+        <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="設定與安全" style="position:relative">${iconSettings}<span>${escapeHtml(t(lang, 'navSettings'))}</span>${showSyncDot ? '<span class="nav-dot-badge" aria-label="有未同步變更"></span>' : ''}</button>
+      `;
+    }
 
-        <nav class="bottom-nav" aria-label="手機底部導覽">
-          <button type="button" class="nav-item ${tab === 'dashboard' ? 'active' : ''}" data-goto-tab="dashboard" aria-label="總覽與流水">${iconHome}<span>${escapeHtml(t(lang, 'navDashboard'))}</span></button>
-          <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="報表與預算">${iconAnalytics}<span>${escapeHtml(t(lang, 'navAnalytics'))}</span></button>
-          <button type="button" class="nav-fab" data-action="open-add-tx" aria-label="新增記帳">+</button>
-          <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="資產與卡股">${iconAssets}<span>${escapeHtml(t(lang, 'navAssets'))}</span></button>
-          <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="設定與安全">${iconSettings}<span>${escapeHtml(t(lang, 'navSettings'))}</span></button>
-        </nav>
-      </div>
-    `;
+    if (mainEl) {
+      mainEl.innerHTML = `${swUpdateBanner}${mainHtml}`;
+    }
 
     window.scrollTo(0, savedScrollY);
   }

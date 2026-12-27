@@ -7,7 +7,7 @@ import { computeNextDueDateISO } from './cards.ts';
 export interface ForecastEvent {
   date: string;
   label: string;
-  kind: 'income' | 'expense' | 'card_due' | 'installment';
+  kind: 'income' | 'expense' | 'card_due' | 'installment' | 'deposit_maturity';
   deltaHKD: number; // positive = inflow, negative = outflow
   projectedLiquidHKD: number;
 }
@@ -49,6 +49,8 @@ function dueDateForCardCharge(card: CreditCard, chargeISO: string): string {
 
 /**
  * Predicts upcoming 30 or 90 days of liquid bank/wallet cashflow accurately:
+ * - Excludes loan, MPF, and locked Time Deposit from starting liquid cash.
+ * - Maturing Time Deposits automatically return principal + estimated interest on maturityDate.
  * - Current `billedAmount` leaves the bank on the card's immediately upcoming dueDate.
  * - Current `unbilledAmount` leaves the bank on the NEXT billing cycle's dueDate (not double-counted today).
  * - Credit-card recurring expenses & installment slices accumulate onto their corresponding future card dueDate
@@ -64,14 +66,35 @@ export function computeCashflowForecast(
   const endISO = getLocalDateStr(endDt);
 
   let startingLiquidHKD = 0;
+  const rawEvents: Array<{ date: string; label: string; kind: ForecastEvent['kind']; deltaHKD: number }> = [];
+
   for (const a of state.accounts) {
-    if (a.type === 'loan') continue;
+    if (a.type === 'loan' || a.type === 'mpf') continue;
     const fx = getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides);
-    startingLiquidHKD += financeMoney(a.balance * (fx || 0));
+    const valHKD = financeMoney(a.balance * (fx || 0));
+    if (a.type === 'deposit') {
+      const mat = a.maturityDate ? safeDateISO(a.maturityDate, '') : '';
+      if (mat && mat >= todayISO && mat <= endISO && valHKD > 0) {
+        const startISO = a.createdDate ? safeDateISO(a.createdDate, todayISO) : todayISO;
+        const termDays = Math.max(
+          1,
+          Math.round((new Date(mat).getTime() - new Date(startISO).getTime()) / 86_400_000) || 90
+        );
+        const apr = Math.max(0, Number(a.interestRateApr || 0));
+        const estInterestHKD = apr > 0 ? financeMoney(valHKD * (apr / 100) * (termDays / 365)) : 0;
+        rawEvents.push({
+          date: mat,
+          label: `定期到期回流：${a.name}${estInterestHKD > 0 ? `（含息約 $${estInterestHKD.toFixed(0)}）` : ''}`,
+          kind: 'deposit_maturity',
+          deltaHKD: financeMoney(valHKD + estInterestHKD),
+        });
+      }
+      continue;
+    }
+    startingLiquidHKD += valHKD;
   }
   startingLiquidHKD = financeMoney(startingLiquidHKD);
 
-  const rawEvents: Array<{ date: string; label: string; kind: ForecastEvent['kind']; deltaHKD: number }> = [];
   // Bucket future credit-card bill outflows by `${cardId}|${dueDate}` so all charges due on the same date combine cleanly
   const cardDueBuckets = new Map<string, { cardName: string; date: string; amountHKD: number }>();
   const addCardDue = (card: CreditCard, dueDate: string, amountHKD: number) => {

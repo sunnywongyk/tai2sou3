@@ -1,10 +1,11 @@
 import type { LedgerState } from '../types/ledger.ts';
 
 export const IDB_DB_NAME = 'tai2sou3_v4_primary_db';
-export const IDB_DB_VERSION = 2;
+export const IDB_DB_VERSION = 3;
 export const IDB_STORE_LEDGER = 'ledger';
 export const IDB_STORE_SNAPSHOTS = 'snapshots';
 export const IDB_STORE_HANDLES = 'handles';
+export const IDB_STORE_ATTACHMENTS = 'attachments';
 export const IDB_PRIMARY_KEY = 'primary_v4';
 export const IDB_VAULT_HANDLE_KEY = 'bound_vault_handle';
 export const LEGACY_V3_STORAGE_KEY = 'hk_ledger_v3_state';
@@ -46,6 +47,9 @@ function openPrimaryDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(IDB_STORE_HANDLES)) {
         db.createObjectStore(IDB_STORE_HANDLES);
+      }
+      if (!db.objectStoreNames.contains(IDB_STORE_ATTACHMENTS)) {
+        db.createObjectStore(IDB_STORE_ATTACHMENTS);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -237,14 +241,68 @@ export class LedgerStorage {
     }
   }
 
+  async saveAttachment(id: string, dataUrl: string): Promise<boolean> {
+    if (!id || !dataUrl) return false;
+    try {
+      const db = await openPrimaryDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_ATTACHMENTS, 'readwrite');
+        tx.objectStore(IDB_STORE_ATTACHMENTS).put({ id, dataUrl, savedAt: new Date().toISOString() }, id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async loadAttachment(id: string): Promise<string | null> {
+    if (!id) return null;
+    try {
+      const db = await openPrimaryDb();
+      const rec = await new Promise<{ dataUrl?: string } | undefined>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_ATTACHMENTS, 'readonly');
+        const req = tx.objectStore(IDB_STORE_ATTACHMENTS).get(id);
+        req.onsuccess = () => resolve(req.result as { dataUrl?: string } | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      return rec?.dataUrl ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async deleteAttachment(id: string): Promise<boolean> {
+    if (!id) return false;
+    try {
+      const db = await openPrimaryDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_ATTACHMENTS, 'readwrite');
+        tx.objectStore(IDB_STORE_ATTACHMENTS).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async clearAllLocalData(): Promise<void> {
     try {
       const db = await openPrimaryDb();
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction([IDB_STORE_LEDGER, IDB_STORE_SNAPSHOTS, IDB_STORE_HANDLES], 'readwrite');
-        tx.objectStore(IDB_STORE_LEDGER).clear();
-        tx.objectStore(IDB_STORE_SNAPSHOTS).clear();
-        tx.objectStore(IDB_STORE_HANDLES).clear();
+        const stores = [IDB_STORE_LEDGER, IDB_STORE_SNAPSHOTS, IDB_STORE_HANDLES, IDB_STORE_ATTACHMENTS].filter(
+          (name) => db.objectStoreNames.contains(name)
+        );
+        const tx = db.transaction(stores, 'readwrite');
+        for (const name of stores) {
+          tx.objectStore(name).clear();
+        }
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
@@ -340,4 +398,62 @@ export class LedgerStorage {
       backupReminderDue,
     };
   }
+}
+
+/**
+ * Compress a user-selected receipt image offline using an offscreen Canvas to WebP (with JPEG fallback),
+ * capping the longest edge at 1080px and targeting under ~120KB so IndexedDB stays fast and compact.
+ */
+export async function compressReceiptImageToWebP(file: File, maxDimension = 1080, targetMaxBytes = 120 * 1024): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('無法讀取圖片檔案'));
+    reader.readAsDataURL(file);
+  });
+
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return dataUrl;
+  }
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let w = img.naturalWidth || img.width || 1;
+        let h = img.naturalHeight || img.height || 1;
+        if (w > maxDimension || h > maxDimension) {
+          const scale = maxDimension / Math.max(w, h);
+          w = Math.max(1, Math.round(w * scale));
+          h = Math.max(1, Math.round(h * scale));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+
+        let out = canvas.toDataURL('image/webp', 0.72);
+        if (!out.startsWith('data:image/webp')) {
+          out = canvas.toDataURL('image/jpeg', 0.72);
+        }
+        // Step down quality once if still over target size
+        if (out.length * 0.75 > targetMaxBytes) {
+          const fallback = out.startsWith('data:image/webp')
+            ? canvas.toDataURL('image/webp', 0.48)
+            : canvas.toDataURL('image/jpeg', 0.48);
+          if (fallback.length < out.length) out = fallback;
+        }
+        resolve(out);
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
 }

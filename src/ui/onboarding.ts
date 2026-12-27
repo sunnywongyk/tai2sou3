@@ -1,7 +1,7 @@
 import type { LedgerState } from '../types/ledger.ts';
 import { HK_CARD_CATALOG } from '../core/cards.ts';
 import { createUniqueId, escapeHtml, financeMoney } from '../core/money.ts';
-import { registerBaseAccount, registerBaseCard } from '../core/ledger.ts';
+import { applyFeatureTogglePreset, registerBaseAccount, registerBaseCard } from '../core/ledger.ts';
 
 export function renderOnboardingView(state: LedgerState): string {
   return `
@@ -10,7 +10,7 @@ export function renderOnboardingView(state: LedgerState): string {
         <div class="row-gap" style="margin-bottom:8px">
           <div class="brand-mark" style="width:42px;height:42px;border-radius:11px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
           <div>
-            <div class="hero-label">歡迎使用 LookUp$ 睇數 v4.5</div>
+            <div class="hero-label">歡迎使用 LookUp$ 睇數 v5.0</div>
             <div style="font-size:11.5px;color:var(--text-on-hero-muted)">記賬．卡數．股票．個人理財．睇實自己盤數</div>
           </div>
         </div>
@@ -19,7 +19,32 @@ export function renderOnboardingView(state: LedgerState): string {
       </div>
 
       <form id="onboarding-form" class="card stack-md">
-        <h2 class="section-title">第一步：建立主力戶口與期初餘額</h2>
+        <h2 class="section-title">第一步：選擇使用模式（日後可隨時於設定微調）</h2>
+        <div class="stack-sm">
+          <label class="card" style="padding:10px 12px;display:flex;align-items:flex-start;gap:10px;cursor:pointer">
+            <input type="radio" name="featurePreset" value="lite" style="margin-top:3px" />
+            <div>
+              <div style="font-size:13px;font-weight:700">精簡記帳（新手試用）</div>
+              <div class="muted">專注日常收支、餘額與預算，隱藏股票、MPF、拆單與進階報表，介面零負擔</div>
+            </div>
+          </label>
+          <label class="card" style="padding:10px 12px;display:flex;align-items:flex-start;gap:10px;cursor:pointer">
+            <input type="radio" name="featurePreset" value="standard" checked style="margin-top:3px" />
+            <div>
+              <div style="font-size:13px;font-weight:700">標準理財（推薦）</div>
+              <div class="muted">開啟精明揀卡、今日可花額度、月曆視圖、定期訂閱與個人雲端備份提醒</div>
+            </div>
+          </label>
+          <label class="card" style="padding:10px 12px;display:flex;align-items:flex-start;gap:10px;cursor:pointer">
+            <input type="radio" name="featurePreset" value="full" style="margin-top:3px" />
+            <div>
+              <div style="font-size:13px;font-weight:700">全功能專業版</div>
+              <div class="muted">一次啟用全部 17 項模組（含港美歐股持倉、定期存款／MPF、拆單多分類、收據相片與 PDF 報表）</div>
+            </div>
+          </label>
+        </div>
+
+        <h2 class="section-title" style="margin-top:6px">第二步：建立主力戶口與期初餘額</h2>
         <div class="form-grid-2">
           <label class="field">
             <span class="field-label">主力銀行戶口名稱</span>
@@ -35,7 +60,7 @@ export function renderOnboardingView(state: LedgerState): string {
           <input class="input tabular-nums" name="octopusBalance" type="number" step="0.01" value="500" />
         </label>
 
-        <h2 class="section-title" style="margin-top:6px">第二步：勾選常用香港信用卡（可複選）</h2>
+        <h2 class="section-title" style="margin-top:6px">第三步：勾選常用香港信用卡（可複選）</h2>
         <div class="grid-2">
           ${HK_CARD_CATALOG.slice(0, 4)
             .map(
@@ -51,7 +76,7 @@ export function renderOnboardingView(state: LedgerState): string {
             .join('')}
         </div>
 
-        <h2 class="section-title" style="margin-top:6px">第三步：設定每月總消費預算（選填）</h2>
+        <h2 class="section-title" style="margin-top:6px">第四步：設定每月總消費預算（選填）</h2>
         <label class="field">
           <span class="field-label">每月總預算上限 (HKD)</span>
           <input class="input tabular-nums" name="monthlyBudget" type="number" step="100" value="15000" />
@@ -69,6 +94,10 @@ export function renderOnboardingView(state: LedgerState): string {
 
 export function applyOnboardingForm(state: LedgerState, form: HTMLFormElement): void {
   const fd = new FormData(form);
+  const presetVal = String(fd.get('featurePreset') || 'standard');
+  if (presetVal === 'lite' || presetVal === 'standard' || presetVal === 'full') {
+    applyFeatureTogglePreset(state, presetVal);
+  }
   const bankName = String(fd.get('bankName') || '主力銀行戶口').trim();
   const bankBalance = financeMoney(Number(fd.get('bankBalance') || 0));
   const bankAcc = {

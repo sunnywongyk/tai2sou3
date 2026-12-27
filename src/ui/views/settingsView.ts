@@ -126,9 +126,14 @@ export function renderSettingsView(
             <h2 class="section-title">App 安全密碼鎖（PBKDF2-SHA256）</h2>
             <span class="badge ${state.security.pinEnabled ? 'positive' : 'warning'}">${state.security.pinEnabled ? `已啟用（閒置 ${state.security.autoLockMinutes} 分鐘鎖）` : '未啟用'}</span>
           </div>
-          <p class="muted" style="margin:0">為本機帳本加上 6 位數字密碼鎖、5 次錯誤防暴力冷卻與閒置自動上鎖（封裝 Capacitor 後無縫對接 Face ID／Touch ID）。</p>
-          <div class="row-gap">
+          <p class="muted" style="margin:0">為本機帳本加上 6 位數字密碼鎖、5 次錯誤防暴力冷卻與閒置自動上鎖；支援本機 WebAuthn Face ID／指紋解鎖。</p>
+          <div class="row-gap" style="flex-wrap:wrap">
             <button type="button" class="btn btn-primary btn-sm" data-action="open-pin-setup">${state.security.pinEnabled ? '更改密碼／閒置時間' : '設定 6 位密碼鎖'}</button>
+            ${
+              state.security.pinEnabled && isFeatureEnabled(state, 'webAuthnUnlock') && caps.supportsWebAuthn
+                ? `<button type="button" class="btn btn-secondary btn-sm" data-action="toggle-webauthn">${svgIcon('fingerprint', 'xs')}<span>${state.security.biometricEnabled ? '已啟用 Face ID／指紋' : '啟用 Face ID／指紋'}</span></button>`
+                : ''
+            }
             ${state.security.pinEnabled ? `<button type="button" class="btn btn-danger-soft btn-sm" data-action="disable-pin">停用密碼鎖</button>` : ''}
             ${state.security.pinEnabled ? `<button type="button" class="btn btn-secondary btn-sm" data-action="lock-now">${svgIcon('lock', 'xs')}<span>立即上鎖</span></button>` : ''}
           </div>
@@ -138,16 +143,19 @@ export function renderSettingsView(
         <section class="card stack-sm">
           <div class="row-between">
             <h2 class="section-title">個人雲端端對端加密同步（iCloud / Drive）</h2>
-            <span class="badge accent">AES-GCM 256</span>
+            <div class="row-gap" style="gap:6px">
+              ${isFeatureEnabled(state, 'syncReminder') && Number(state.cloudSync?.unsyncedChangesCount || 0) > 0 ? `<span class="badge warning">未同步 ${state.cloudSync.unsyncedChangesCount} 筆</span>` : ''}
+              <span class="badge accent">AES-GCM 256</span>
+            </div>
           </div>
           <p class="muted" style="margin:0">
             零後端伺服器、零月費。把帳本加密成 <code>.t2s.enc</code> Vault 存至 iCloud Drive 或 Google Drive；支援 File System Access API 持久綁定同一檔案並兼容 v3.0 舊備份。
           </p>
           <div class="muted">
-            主儲存：IndexedDB v2（${kb} KB · ${health?.persisted ? '持久儲存已獲准' : '標準本機儲存'}） · 上次備份：${state.lastBackupAt ? state.lastBackupAt.slice(0, 10) : '未有紀錄'}
+            主儲存：IndexedDB v3（${kb} KB · ${health?.persisted ? '持久儲存已獲准' : '標準本機儲存'}） · 上次備份：${state.lastBackupAt ? state.lastBackupAt.slice(0, 10) : '未有紀錄'}
             ${hasBoundVaultHandle() ? `<br/>已持久綁定同步檔：<strong>${escapeHtml(boundName || '')}</strong>` : ''}
           </div>
-          <div class="row-gap" style="margin-top:4px">
+          <div class="row-gap" style="margin-top:4px;flex-wrap:wrap">
             <button type="button" class="btn btn-primary btn-sm" data-action="export-encrypted-vault">${svgIcon('keyLock', 'xs')}<span>${hasBoundVaultHandle() ? '一鍵加密同步' : '匯出加密 Vault'}</span></button>
             ${hasBoundVaultHandle() ? `<button type="button" class="btn btn-secondary btn-sm" data-action="rebind-encrypted-vault">更改同步檔</button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-action="export-plain-json">明文 JSON</button>
@@ -156,17 +164,20 @@ export function renderSettingsView(
           </div>
         </section>
 
-        <!-- Personalization: Categories, Tags, Templates, Brokers, Currencies, Feature Toggles, Duplicate Check, CSV -->
+        <!-- Personalization: Feature Toggles, Categories, Tags, Templates, Brokers, Currencies, Apple Pay, Duplicate Check, CSV -->
         <section class="card stack-sm">
-          <h2 class="section-title">個人化設定、模組開關與資料工具</h2>
-          <p class="muted" style="margin:0">管理分類／子分類、常用標籤、啟用貨幣、功能模組開關、自訂券商、重複戶口檢查，以及銀行 CSV 匯入匯出。</p>
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <h2 class="section-title">個人化設定、模組開關與資料工具</h2>
+            <button type="button" class="btn btn-primary btn-sm" data-action="open-feature-toggles-sheet">${svgIcon('sliders', 'xs')}<span>${escapeHtml(t(lang, 'featureTogglesBtn'))}</span></button>
+          </div>
+          <p class="muted" style="margin:0">所有進階功能均可於「功能模組開關」自由啟閉（支援一鍵「精簡記帳」新手試用模式）。</p>
           <div class="row-gap" style="margin-top:4px;flex-wrap:wrap">
             <button type="button" class="btn btn-secondary btn-sm" data-action="open-categories-sheet">${svgIcon('tag', 'xs')}<span>分類與子分類</span></button>
             ${tagsEnabled ? `<button type="button" class="btn btn-secondary btn-sm" data-action="open-tags-sheet">${svgIcon('tag', 'xs')}<span>常用標籤 (${state.tags.length})</span></button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-action="open-templates-sheet">${svgIcon('bolt', 'xs')}<span>常用範本 (${state.quickTemplates.length})</span></button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-brokers-sheet">${svgIcon('broker', 'xs')}<span>券商費率 (${state.brokers.length})</span></button>
+            ${isFeatureEnabled(state, 'stocks') ? `<button type="button" class="btn btn-secondary btn-sm" data-action="open-brokers-sheet">${svgIcon('broker', 'xs')}<span>券商費率 (${state.brokers.length})</span></button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-action="open-currencies-sheet">${svgIcon('globe', 'xs')}<span>啟用貨幣 (${activeCurrenciesCount}/${ALL_CURRENCIES.length})</span></button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-feature-toggles-sheet">${svgIcon('sliders', 'xs')}<span>功能模組開關</span></button>
+            ${isFeatureEnabled(state, 'applePayShortcut') ? `<button type="button" class="btn btn-secondary btn-sm" data-action="open-apple-pay-sheet">${svgIcon('smartphone', 'xs')}<span>${escapeHtml(t(lang, 'applePayBtn'))}</span></button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-action="open-duplicate-accounts-sheet">${svgIcon('check', 'xs')}<span>檢查重複戶口${dupCount > 0 ? ` (${dupCount})` : ''}</span></button>
             <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-csv-import">${svgIcon('file', 'xs')}<span>CSV 匯入</span></button>
             <button type="button" class="btn btn-secondary btn-sm" data-action="export-all-csv">${svgIcon('table', 'xs')}<span>匯出全部流水 CSV</span></button>
