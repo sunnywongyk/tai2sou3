@@ -13,6 +13,8 @@ import {
 import { commitTransaction, duplicateTransaction, editTransaction, isFeatureEnabled, softDeleteTransaction } from '../../core/ledger.ts';
 import { computeCardRebate } from '../../core/cards.ts';
 import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, lookupStockName, normalizeTicker, rememberStockName } from '../../core/stocks.ts';
+import { sortAccountsByType } from '../../core/accountCatalog.ts';
+import { fetchLiveStockQuote } from '../../core/liveQuotes.ts';
 import { addRecurringDate, saveRecurringSchedule } from '../../core/recurring.ts';
 import { buildMerchantMemory, findMerchantMemory, settleSplitBillPeerShare } from '../../core/merchantMemory.ts';
 import { compressReceiptImageToWebP } from '../../core/storage.ts';
@@ -75,20 +77,23 @@ export function openAddTxSheet(
   const initAmount =
     initialOpts?.amount != null && Number.isFinite(initialOpts.amount) && initialOpts.amount > 0
       ? String(initialOpts.amount)
-      : preset
+      : preset && Number(preset.amountOriginal) > 0
       ? String(preset.amountOriginal)
       : '';
   const initTitle = initialOpts?.title ?? preset?.title ?? '';
 
-  const accOpts = state.accounts
+  const sortedAccounts = sortAccountsByType(state.accounts);
+  const accLabel = (a: LedgerState['accounts'][number]) =>
+    `${escapeHtml(a.name)}${a.note ? `（${escapeHtml(a.note)}）` : ''}`;
+  const accOpts = sortedAccounts
     .filter((a) => a.type !== 'loan')
-    .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${escapeHtml(a.name)} (${a.currency})</option>`)
+    .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${a.currency})</option>`)
     .join('');
   const cardOpts = state.creditCards
     .map((c) => `<option value="card:${escapeHtml(c.id)}">[信用卡] ${escapeHtml(c.name)}</option>`)
     .join('');
-  const allAccOpts = state.accounts
-    .map((a) => `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${escapeHtml(a.name)} (${a.currency}${a.type === 'loan' ? ' · 貸款' : ''})</option>`)
+  const allAccOpts = sortedAccounts
+    .map((a) => `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${a.currency}${a.type === 'loan' ? ' · 貸款' : ''})</option>`)
     .join('');
   const cashCards = state.creditCards.filter((c) => c.rewardUnit !== '飛行里數' && c.rebateBalance > 0);
   const rebateOffsetOpts =
@@ -140,8 +145,8 @@ export function openAddTxSheet(
         <div data-pane="standard" class="stack-sm">
           <div class="form-grid-2">
             <label class="field">
-              <span class="field-label">金額（點擊彈出計算機）</span>
-              <input class="input input-lg tabular-nums" name="amount" inputmode="none" placeholder="0.00" value="${escapeHtml(initAmount)}" data-open-calc required />
+              <span class="field-label">金額</span>
+              <input class="input input-lg tabular-nums" name="amount" type="text" inputmode="none" placeholder="0.00" value="${escapeHtml(initAmount)}" data-open-calc required />
             </label>
             <label class="field">
               <span class="field-label">交易貨幣</span>
@@ -179,7 +184,7 @@ export function openAddTxSheet(
             </label>
             <label class="field">
               <span class="field-label">抵銷金額 (HKD)</span>
-              <input class="input tabular-nums" name="rebateOffsetAmt" type="number" step="0.01" min="0" value="0" />
+              <input class="input tabular-nums" name="rebateOffsetAmt" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" />
             </label>
           </div>
           <label class="field">
@@ -199,7 +204,7 @@ export function openAddTxSheet(
             }
             <label class="field">
               <span class="field-label">結單實扣港幣（選填，外幣用）</span>
-              <input class="input tabular-nums" name="actualHKD" type="number" step="0.01" placeholder="留空按匯率換算" />
+              <input class="input tabular-nums" name="actualHKD" type="text" inputmode="none" data-open-calc placeholder="留空按匯率換算" />
             </label>
           </div>
           ${presetTagChipsHtml}
@@ -240,7 +245,7 @@ export function openAddTxSheet(
           <div data-aa-split-wrap class="form-grid-2 hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
             <label class="field">
               <span class="field-label">我的個人份額 (HKD)</span>
-              <input class="input tabular-nums" name="aaOwnShareHKD" type="number" step="0.01" min="0" placeholder="例如總數 ÷ 人數" />
+              <input class="input tabular-nums" name="aaOwnShareHKD" type="text" inputmode="none" data-open-calc placeholder="例如總數 ÷ 人數" />
             </label>
             <div class="field" style="justify-content:center">
               <span class="field-label">待朋友 PayMe/FPS 歸還</span>
@@ -258,8 +263,8 @@ export function openAddTxSheet(
               </select>
             </label>
             <label class="field">
-              <span class="field-label">重覆次數（0 = 無限期）</span>
-              <input class="input tabular-nums" name="recTotalCount" type="number" min="0" value="0" />
+              <span class="field-label">重覆次數（留空 = 無限期）</span>
+              <input class="input tabular-nums" name="recTotalCount" type="number" min="0" value="" placeholder="無限期" />
             </label>
           </div>
           ${
@@ -289,10 +294,10 @@ export function openAddTxSheet(
             <label class="field"><span class="field-label">轉入戶口（可選貸款）</span><select class="select" name="toAcc">${allAccOpts}</select></label>
           </div>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">轉出金額（按轉出幣種）</span><input class="input tabular-nums" name="xferFromAmt" type="number" step="0.01" placeholder="0.00" /></label>
-            <label class="field"><span class="field-label">實際到帳（跨幣種選填）</span><input class="input tabular-nums" name="xferToAmt" type="number" step="0.01" placeholder="留空自動換算" /></label>
+            <label class="field"><span class="field-label">轉出金額（按轉出幣種）</span><input class="input tabular-nums" name="xferFromAmt" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
+            <label class="field"><span class="field-label">實際到帳（跨幣種選填）</span><input class="input tabular-nums" name="xferToAmt" type="text" inputmode="none" data-open-calc placeholder="留空自動換算" /></label>
           </div>
-          <label class="field"><span class="field-label">其中貸款利息（HKD · 還貸款選填）</span><input class="input tabular-nums" name="loanInterest" type="number" step="0.01" value="0" /></label>
+          <label class="field"><span class="field-label">其中貸款利息（HKD · 還貸款選填）</span><input class="input tabular-nums" name="loanInterest" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
           <div class="chart-tooltip-bar" data-live-xfer-preview>跨幣轉帳可輸入實際到帳金額以統一檢視隱含匯率</div>
         </div>
 
@@ -316,7 +321,7 @@ export function openAddTxSheet(
                 <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-fill-card-debt="total">填入全部欠款</button>
               </div>
             </div>
-            <input class="input tabular-nums" name="repayAmt" type="number" step="0.01" placeholder="0.00" />
+            <input class="input tabular-nums" name="repayAmt" type="text" inputmode="none" data-open-calc placeholder="0.00" />
             <span class="muted tabular-nums" data-repay-debt-hint style="font-size:11px"></span>
           </div>
         </div>
@@ -327,8 +332,8 @@ export function openAddTxSheet(
             <label class="field"><span class="field-label">入帳銀行／錢包</span><select class="select" name="coDest">${allAccOpts}</select></label>
           </div>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">套現總額 (HKD)</span><input class="input tabular-nums" name="coGross" type="number" step="0.01" placeholder="0.00" /></label>
-            <label class="field"><span class="field-label">手續費 (HKD)</span><input class="input tabular-nums" name="coFee" type="number" step="0.01" value="0" /></label>
+            <label class="field"><span class="field-label">套現總額 (HKD)</span><input class="input tabular-nums" name="coGross" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
+            <label class="field"><span class="field-label">手續費 (HKD)</span><input class="input tabular-nums" name="coFee" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
           </div>
         </div>
 
@@ -342,23 +347,23 @@ export function openAddTxSheet(
                 <option value="dividend">記錄股息</option>
               </select>
             </label>
-            <label class="field"><span class="field-label">代號（如 2800.HK / NVDA / NESN.SW）</span><input class="input mono" name="ticker" placeholder="2800.HK" /></label>
+            <label class="field"><span class="field-label">股票代號（如 2800.HK / NVDA）</span><input class="input mono" name="ticker" placeholder="2800.HK" /></label>
           </div>
           <label class="field">
-            <span class="field-label">股票名稱（自動識別港美歐常見股，可自訂）</span>
-            <input class="input" name="stockName" placeholder="輸入代號後自動帶出（如：盈富基金、騰訊控股）" />
+            <span class="field-label">股票名稱</span>
+            <input class="input" name="stockName" placeholder="如：盈富基金、騰訊控股、NVIDIA" />
           </label>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">股數（股息免填）</span><input class="input tabular-nums" name="shares" type="number" step="0.0001" placeholder="100" /></label>
-            <label class="field"><span class="field-label">成交價／股息總額（原幣）</span><input class="input tabular-nums" name="price" type="number" step="0.0001" placeholder="0.00" /></label>
+            <label class="field"><span class="field-label">股數（股息免填）</span><input class="input tabular-nums" name="shares" type="text" inputmode="none" data-open-calc placeholder="100" /></label>
+            <label class="field"><span class="field-label">成交價／股息總額（原幣）</span><input class="input tabular-nums" name="price" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
           </div>
           <div class="form-grid-2">
             <label class="field"><span class="field-label">扣款／入帳券商戶口</span><select class="select" name="stockAcc">${allAccOpts}</select></label>
             <label class="field"><span class="field-label">券商費率範本</span><select class="select" name="brokerId">${state.brokers.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('')}</select></label>
           </div>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">實際手續費覆寫（原幣，留空自動計）</span><input class="input tabular-nums" name="customFeeOrig" type="number" step="0.01" placeholder="自動套用券商費率" /></label>
-            <label class="field"><span class="field-label">股息預扣稅（原幣）</span><input class="input tabular-nums" name="taxOrig" type="number" step="0.01" value="0" /></label>
+            <label class="field"><span class="field-label">實際手續費覆寫（原幣，留空自動計）</span><input class="input tabular-nums" name="customFeeOrig" type="text" inputmode="none" data-open-calc placeholder="自動套用券商費率" /></label>
+            <label class="field"><span class="field-label">股息預扣稅（原幣）</span><input class="input tabular-nums" name="taxOrig" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
           </div>
           <div class="row-between">
             <div class="chart-tooltip-bar" data-live-stock-preview style="flex:1;margin-top:0">輸入代號、股數與成交價以預覽費用（ETF 自動 0% 印花稅）</div>
@@ -581,7 +586,7 @@ export function openAddTxSheet(
           <select class="select" data-split-cat style="flex:1">
             ${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
           </select>
-          <input class="input tabular-nums" data-split-amt type="number" step="0.01" min="0" placeholder="金額 HKD" style="width:110px" value="${initAmt && initAmt > 0 ? initAmt.toFixed(2) : ''}" />
+          <input class="input tabular-nums" data-split-amt type="text" inputmode="none" data-open-calc placeholder="金額 HKD" style="width:110px" value="${initAmt && initAmt > 0 ? initAmt.toFixed(2) : ''}" />
           <button type="button" class="btn btn-sm btn-danger-soft" data-remove-split-row aria-label="移除">×</button>
         `;
         row.querySelector('[data-remove-split-row]')?.addEventListener('click', () => {
@@ -651,15 +656,46 @@ export function openAddTxSheet(
 
       const tickerInput = form.querySelector<HTMLInputElement>('input[name="ticker"]');
       const stockNameInput = form.querySelector<HTMLInputElement>('input[name="stockName"]');
+      const stockPriceInput = form.querySelector<HTMLInputElement>('input[name="price"]');
+      const stockActionSel = form.querySelector<HTMLSelectElement>('select[name="stockAction"]');
+      let stockLookupSeq = 0;
+
+      const lookupTickerMetaAndQuote = (rawTicker: string, fetchOnline: boolean) => {
+        const trimmed = rawTicker.trim();
+        if (!trimmed) return;
+        const norm = normalizeTicker(trimmed);
+        const localName = lookupStockName(ctx.getState(), norm);
+        if (stockNameInput && stockNameInput.dataset.userEdited !== '1' && localName) {
+          stockNameInput.value = localName;
+        }
+        if (!fetchOnline) return;
+        const seq = ++stockLookupSeq;
+        void fetchLiveStockQuote(norm).then((quote) => {
+          if (seq !== stockLookupSeq || !quote) return;
+          if (stockNameInput && stockNameInput.dataset.userEdited !== '1' && !localName && quote.name) {
+            stockNameInput.value = quote.name;
+          }
+          if (
+            stockPriceInput &&
+            stockActionSel?.value !== 'dividend' &&
+            !stockPriceInput.value.trim() &&
+            quote.price > 0
+          ) {
+            stockPriceInput.value = String(quote.price);
+            updateStockPreview();
+          }
+        });
+      };
+
       tickerInput?.addEventListener('change', () => {
-        if (!stockNameInput) return;
-        const found = lookupStockName(ctx.getState(), tickerInput.value);
-        if (found) stockNameInput.value = found;
+        const raw = tickerInput.value.trim();
+        if (!raw) return;
+        const norm = normalizeTicker(raw);
+        tickerInput.value = norm;
+        lookupTickerMetaAndQuote(norm, true);
       });
       tickerInput?.addEventListener('input', () => {
-        if (!stockNameInput || stockNameInput.dataset.userEdited === '1') return;
-        const found = lookupStockName(ctx.getState(), tickerInput.value);
-        if (found) stockNameInput.value = found;
+        lookupTickerMetaAndQuote(tickerInput.value, false);
       });
       stockNameInput?.addEventListener('input', () => {
         stockNameInput.dataset.userEdited = stockNameInput.value.trim() ? '1' : '';
@@ -865,17 +901,6 @@ export function openAddTxSheet(
           updateStockPreview();
         }
       });
-
-      amtInput.addEventListener('click', () => ctx.calc.open(amtInput, () => {
-        updateStandardPreview();
-        if (aaCb.checked) updateAAPreview();
-        if (splitCb?.checked) updateSplitSummary();
-      }));
-      amtInput.addEventListener('focus', () => ctx.calc.open(amtInput, () => {
-        updateStandardPreview();
-        if (aaCb.checked) updateAAPreview();
-        if (splitCb?.checked) updateSplitSummary();
-      }));
 
       const doSubmit = async (keepOpen: boolean) => {
         const s = ctx.getState();
@@ -1309,7 +1334,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
             ? `<div class="form-grid-2">
                 <label class="field">
                   <span class="field-label">原幣金額 (${escapeHtml(tx.originalCurrency || '')})</span>
-                  <input class="input tabular-nums" name="originalAmount" type="number" step="0.01" min="0.01" value="${Number(tx.originalAmount || 0)}" required />
+                  <input class="input tabular-nums" name="originalAmount" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${Number(tx.originalAmount || 0) > 0 ? Number(tx.originalAmount) : ''}" required />
                 </label>
                 <label class="field">
                   <span class="field-label">折算匯率 (1 ${escapeHtml(tx.originalCurrency || '')} → HKD)</span>
@@ -1321,7 +1346,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         <div class="form-grid-2">
           <label class="field">
             <span class="field-label">金額 (HKD)</span>
-            <input class="input tabular-nums" name="amountHKD" type="number" step="0.01" value="${tx.amountHKD}" ${tx.type === 'holding_adjustment' || tx.type === 'stock' ? 'readonly' : ''} />
+            <input class="input tabular-nums" name="amountHKD" type="text" inputmode="none" ${tx.type === 'holding_adjustment' || tx.type === 'stock' ? 'readonly' : 'data-open-calc'} placeholder="0.00" value="${Number(tx.amountHKD || 0) > 0 ? tx.amountHKD : ''}" />
           </label>
           <label class="field">
             <span class="field-label">分類</span>
@@ -1335,24 +1360,24 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         }
         ${
           tx.rebateOffsetCardId
-            ? `<label class="field"><span class="field-label">回贈抵銷金額 (HKD)</span><input class="input tabular-nums" name="rebateOffset" type="number" step="0.01" min="0" value="${Number(tx.rebateOffset || 0)}" /></label>`
+            ? `<label class="field"><span class="field-label">回贈抵銷金額 (HKD)</span><input class="input tabular-nums" name="rebateOffset" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${Number(tx.rebateOffset || 0) > 0 ? Number(tx.rebateOffset) : ''}" /></label>`
             : ''
         }
         ${
           tx.type === 'transfer'
             ? `<div class="form-grid-2">
-                <label class="field"><span class="field-label">實際到帳金額（轉入幣種）</span><input class="input tabular-nums" name="toAmount" type="number" step="0.01" value="${tx.toAmount ?? ''}" /></label>
-                <label class="field"><span class="field-label">其中貸款利息 (HKD)</span><input class="input tabular-nums" name="loanInterestHKD" type="number" step="0.01" value="${tx.loanInterestHKD ?? 0}" /></label>
+                <label class="field"><span class="field-label">實際到帳金額（轉入幣種）</span><input class="input tabular-nums" name="toAmount" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.toAmount && tx.toAmount > 0 ? tx.toAmount : ''}" /></label>
+                <label class="field"><span class="field-label">其中貸款利息 (HKD)</span><input class="input tabular-nums" name="loanInterestHKD" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.loanInterestHKD && tx.loanInterestHKD > 0 ? tx.loanInterestHKD : ''}" /></label>
               </div>`
             : ''
         }
         ${
           tx.type === 'stock'
             ? `<div class="form-grid-2">
-                <label class="field"><span class="field-label">股數</span><input class="input tabular-nums" name="shares" type="number" step="0.0001" value="${tx.shares ?? ''}" /></label>
-                <label class="field"><span class="field-label">成交價（原幣）</span><input class="input tabular-nums" name="price" type="number" step="0.0001" value="${tx.price ?? ''}" /></label>
+                <label class="field"><span class="field-label">股數</span><input class="input tabular-nums" name="shares" type="text" inputmode="none" data-open-calc placeholder="100" value="${tx.shares && tx.shares > 0 ? tx.shares : ''}" /></label>
+                <label class="field"><span class="field-label">成交價（原幣）</span><input class="input tabular-nums" name="price" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.price && tx.price > 0 ? tx.price : ''}" /></label>
               </div>
-              <label class="field"><span class="field-label">手續費（原幣）</span><input class="input tabular-nums" name="feeOrig" type="number" step="0.01" value="${tx.feeOrig ?? 0}" /></label>`
+              <label class="field"><span class="field-label">手續費（原幣）</span><input class="input tabular-nums" name="feeOrig" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.feeOrig && tx.feeOrig > 0 ? tx.feeOrig : ''}" /></label>`
             : ''
         }
         ${
@@ -1494,7 +1519,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           <select class="select" style="flex:1">
             ${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
           </select>
-          <input class="input tabular-nums" type="number" step="0.01" min="0" style="width:110px" value="${initAmt && initAmt > 0 ? initAmt.toFixed(2) : ''}" />
+          <input class="input tabular-nums" type="text" inputmode="none" data-open-calc placeholder="0.00" style="width:110px" value="${initAmt && initAmt > 0 ? initAmt.toFixed(2) : ''}" />
           <button type="button" class="btn btn-sm btn-danger-soft" aria-label="移除">×</button>
         `;
         row.querySelector('button')?.addEventListener('click', () => {

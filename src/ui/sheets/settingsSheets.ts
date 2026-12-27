@@ -29,7 +29,7 @@ export function openBudgetAndSinkingSheet(ctx: AppContext): void {
         <form id="sheet-budget-form" class="stack-sm">
           <label class="field">
             <span class="field-label">每月總消費預算 (HKD)</span>
-            <input class="input tabular-nums" name="monthlyTotal" type="number" step="100" value="${s.budgets.monthlyTotal || 0}" />
+            <input class="input tabular-nums" name="monthlyTotal" type="text" inputmode="none" data-open-calc value="${s.budgets.monthlyTotal > 0 ? s.budgets.monthlyTotal : ''}" placeholder="0.00" />
           </label>
           <div class="stack-sm">
             ${cats
@@ -38,7 +38,7 @@ export function openBudgetAndSinkingSheet(ctx: AppContext): void {
                 (c) => `
               <div class="row-between" style="gap:10px">
                 <span style="font-size:13px;font-weight:700;min-width:68px">${escapeHtml(c)}</span>
-                <input class="input tabular-nums" style="flex:1" name="cat_${escapeHtml(c)}" type="number" step="50" value="${s.budgets.categories[c] || ''}" placeholder="不設限" />
+                <input class="input tabular-nums" style="flex:1" name="cat_${escapeHtml(c)}" type="text" inputmode="none" data-open-calc value="${s.budgets.categories[c] || ''}" placeholder="不設限" />
                 <label style="font-size:11px;display:flex;align-items:center;gap:4px"><input type="checkbox" name="roll_${escapeHtml(c)}" ${s.budgets.rolloverCategories?.[c] ? 'checked' : ''} /> 結轉</label>
               </div>`
               )
@@ -64,11 +64,11 @@ export function openBudgetAndSinkingSheet(ctx: AppContext): void {
           <form id="sheet-add-sf" class="stack-sm">
             <input class="input" name="name" required placeholder="目標名稱（如：2027 交稅儲備）" />
             <div class="form-grid-2">
-              <input class="input tabular-nums" name="target" type="number" step="100" required placeholder="目標金額 HKD" />
-              <input class="input tabular-nums" name="saved" type="number" step="100" value="0" placeholder="現已儲備 HKD" />
+              <input class="input tabular-nums" name="target" type="text" inputmode="none" data-open-calc required placeholder="目標金額 HKD" />
+              <input class="input tabular-nums" name="saved" type="text" inputmode="none" data-open-calc value="" placeholder="現已儲備 HKD（選填）" />
             </div>
             <div class="form-grid-2">
-              <input class="input tabular-nums" name="monthly" type="number" step="50" required placeholder="每月預留 HKD" />
+              <input class="input tabular-nums" name="monthly" type="text" inputmode="none" data-open-calc required placeholder="每月預留 HKD" />
               <input class="input" name="targetDate" type="date" value="2027-01-31" required />
             </div>
             <button type="submit" class="btn btn-secondary btn-block">+ 新增年度儲備目標</button>
@@ -140,7 +140,7 @@ export function openRecurringSheet(ctx: AppContext, editItem?: RecurringTransact
       <form id="sheet-rec-form" class="stack-sm">
         <label class="field"><span class="field-label">名稱</span><input class="input" name="title" required value="${escapeHtml(editItem?.title || '')}" placeholder="例如：屋租、Netflix、每日咖啡" /></label>
         <div class="form-grid-2">
-          <label class="field"><span class="field-label">金額 (HKD)</span><input class="input tabular-nums" name="amount" type="number" step="0.01" required value="${editItem ? editItem.amountOriginal : ''}" /></label>
+          <label class="field"><span class="field-label">金額 (HKD)</span><input class="input tabular-nums" name="amount" type="text" inputmode="none" data-open-calc placeholder="0.00" required value="${editItem && editItem.amountOriginal > 0 ? editItem.amountOriginal : ''}" /></label>
           <label class="field">
             <span class="field-label">重複頻率</span>
             <select class="select" name="frequency">
@@ -420,7 +420,7 @@ export function openTemplatesManagerSheet(ctx: AppContext): void {
           <strong style="font-size:13px">+ 新增常用範本</strong>
           <div class="form-grid-2">
             <input class="input" name="name" required placeholder="按鈕短名（如：早餐咖啡）" />
-            <input class="input tabular-nums" name="amount" type="number" step="0.01" required placeholder="預設金額 HKD" />
+            <input class="input tabular-nums" name="amount" type="text" inputmode="none" data-open-calc required placeholder="預設金額 HKD" />
           </div>
           <div class="form-grid-2">
             <input class="input" name="title" required placeholder="商戶／描述" />
@@ -475,8 +475,8 @@ export function openBrokersFeeSheet(ctx: AppContext): void {
             <input class="input" name="newBrokerName" required placeholder="例如：輝立證券 Phillip / uSMART 盈立 / Charles Schwab" />
           </label>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">港股平台費 (HKD)</span><input class="input tabular-nums" name="newHkPlat" type="number" step="0.01" min="0" value="15" /></label>
-            <label class="field"><span class="field-label">港股最低佣金 (HKD)</span><input class="input tabular-nums" name="newHkMinComm" type="number" step="0.01" min="0" value="0" /></label>
+            <label class="field"><span class="field-label">港股平台費 (HKD)</span><input class="input tabular-nums" name="newHkPlat" type="text" inputmode="none" data-open-calc value="15" placeholder="15" /></label>
+            <label class="field"><span class="field-label">港股最低佣金 (HKD)</span><input class="input tabular-nums" name="newHkMinComm" type="text" inputmode="none" data-open-calc value="" placeholder="0" /></label>
           </div>
           <div class="form-grid-2">
             <label class="field"><span class="field-label">美股每股佣金 (USD)</span><input class="input tabular-nums" name="newUsShare" type="number" step="0.0001" min="0" value="0.0049" /></label>

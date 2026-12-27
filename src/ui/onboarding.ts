@@ -10,7 +10,7 @@ export function renderOnboardingView(state: LedgerState): string {
         <div class="row-gap" style="margin-bottom:8px">
           <div class="brand-mark" style="width:42px;height:42px;border-radius:11px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
           <div>
-            <div class="hero-label">歡迎使用 LookUp$ 睇數 v5.3</div>
+            <div class="hero-label">歡迎使用 LookUp$ 睇數 v5.4</div>
             <div style="font-size:11.5px;color:var(--text-on-hero-muted)">記賬．卡數．股票．個人理財．睇實自己盤數</div>
           </div>
         </div>
@@ -52,12 +52,12 @@ export function renderOnboardingView(state: LedgerState): string {
           </label>
           <label class="field">
             <span class="field-label">現時結餘 (HKD)</span>
-            <input class="input tabular-nums" name="bankBalance" type="number" step="0.01" value="50000" required />
+            <input class="input tabular-nums" name="bankBalance" type="text" inputmode="none" data-open-calc placeholder="例如：50000" value="50000" required />
           </label>
         </div>
         <label class="field">
           <span class="field-label">八達通／常用錢包結餘 (HKD，留空略過)</span>
-          <input class="input tabular-nums" name="octopusBalance" type="number" step="0.01" value="500" />
+          <input class="input tabular-nums" name="octopusBalance" type="text" inputmode="none" data-open-calc placeholder="例如：500" value="500" />
         </label>
 
         <h2 class="section-title" style="margin-top:6px">第三步：勾選常用香港信用卡（可複選）</h2>
@@ -79,7 +79,7 @@ export function renderOnboardingView(state: LedgerState): string {
         <h2 class="section-title" style="margin-top:6px">第四步：設定每月總消費預算（選填）</h2>
         <label class="field">
           <span class="field-label">每月總預算上限 (HKD)</span>
-          <input class="input tabular-nums" name="monthlyBudget" type="number" step="100" value="15000" />
+          <input class="input tabular-nums" name="monthlyBudget" type="text" inputmode="none" data-open-calc placeholder="例如：15000" value="15000" />
         </label>
 
         <div class="row-gap" style="margin-top:6px">

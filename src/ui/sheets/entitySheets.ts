@@ -25,22 +25,23 @@ import {
   HK_ACCOUNT_PRESET_GROUPS,
   addInitialHoldingsToBrokerAccount,
   findAccountPresetById,
-  lookupCommonStockName,
+  sortAccountsByType,
   type InitialHoldingInput,
 } from '../../core/accountCatalog.ts';
-import { getTickerInfo, normalizeTicker, rememberStockName } from '../../core/stocks.ts';
+import { getTickerInfo, lookupStockName, normalizeTicker, rememberStockName } from '../../core/stocks.ts';
+import { fetchLiveStockQuote, fetchLiveStockQuotes } from '../../core/liveQuotes.ts';
 import { computeReconcileSummary, createCalibrationTransaction } from '../../core/reconcile.ts';
 import { processDueSchedules } from '../../core/recurring.ts';
 import { svgIcon } from '../icons.ts';
 
-function createInitialStockRowElement(): HTMLElement {
+function createInitialStockRowElement(state: LedgerState): HTMLElement {
   const row = document.createElement('div');
   row.className = 'card stack-sm';
   row.style.padding = '10px';
   row.setAttribute('data-init-stock-row', '1');
   row.innerHTML = `
     <div class="row-between" style="gap:6px">
-      <span class="muted" data-stock-market-badge style="font-weight:700">輸入代號自動識別市場與幣種</span>
+      <span class="muted" data-stock-market-badge style="font-weight:700">輸入代號自動識別市場與現價</span>
       <button type="button" class="icon-btn" data-remove-stock-row aria-label="移除此股票" style="width:26px;height:26px">${svgIcon('close', 'xs')}</button>
     </div>
     <div class="form-grid-2">
@@ -49,40 +50,80 @@ function createInitialStockRowElement(): HTMLElement {
         <input class="input mono" data-st-ticker placeholder="2800.HK / NVDA" required />
       </label>
       <label class="field">
-        <span class="field-label">股票名稱（自動帶出）</span>
-        <input class="input" data-st-name placeholder="選填" />
+        <span class="field-label">股票名稱</span>
+        <input class="input" data-st-name placeholder="如：盈富基金、NVIDIA" />
       </label>
     </div>
     <div class="form-grid-2">
       <label class="field">
         <span class="field-label">現持股數</span>
-        <input class="input tabular-nums" data-st-shares type="number" step="0.0001" min="0.0001" placeholder="100" required />
+        <input class="input tabular-nums" data-st-shares type="text" inputmode="none" data-open-calc placeholder="100" required />
       </label>
       <label class="field">
         <span class="field-label">平均成本價（原幣）</span>
-        <input class="input tabular-nums" data-st-avg type="number" step="0.0001" min="0.0001" placeholder="0.00" required />
+        <input class="input tabular-nums" data-st-avg type="text" inputmode="none" data-open-calc placeholder="0.00" required />
       </label>
     </div>
     <label class="field">
       <span class="field-label">現時市價（原幣，留空則同成本價）</span>
-      <input class="input tabular-nums" data-st-price type="number" step="0.0001" min="0.0001" placeholder="留空自動套用成本價" />
+      <input class="input tabular-nums" data-st-price type="text" inputmode="none" data-open-calc placeholder="輸入代號自動獲取或手動輸入" />
     </label>
   `;
 
   const tickerEl = row.querySelector<HTMLInputElement>('[data-st-ticker]')!;
   const nameEl = row.querySelector<HTMLInputElement>('[data-st-name]')!;
+  const priceEl = row.querySelector<HTMLInputElement>('[data-st-price]')!;
   const badgeEl = row.querySelector<HTMLElement>('[data-stock-market-badge]')!;
+  let lookupSeq = 0;
+
+  nameEl.addEventListener('input', () => {
+    nameEl.dataset.userEdited = nameEl.value.trim() ? '1' : '';
+  });
+  priceEl.addEventListener('input', () => {
+    priceEl.dataset.userEdited = priceEl.value.trim() ? '1' : '';
+  });
+
+  const applyTickerLookup = (raw: string, fetchOnline: boolean) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      badgeEl.textContent = '輸入代號自動識別市場與現價';
+      return;
+    }
+    const norm = normalizeTicker(trimmed);
+    const info = getTickerInfo(norm);
+    const localName = lookupStockName(state, norm);
+    if (nameEl.dataset.userEdited !== '1') {
+      nameEl.value = localName || '';
+    }
+    badgeEl.textContent = fetchOnline ? `${info.label} · ${info.currency} · 查詢現價中…` : `${info.label} · ${info.currency}`;
+
+    if (!fetchOnline) return;
+    const seq = ++lookupSeq;
+    void fetchLiveStockQuote(norm).then((quote) => {
+      if (seq !== lookupSeq || !row.isConnected) return;
+      if (quote) {
+        if (nameEl.dataset.userEdited !== '1' && !localName && quote.name) {
+          nameEl.value = quote.name;
+        }
+        if (priceEl.dataset.userEdited !== '1' && quote.price > 0) {
+          priceEl.value = String(quote.price);
+        }
+        badgeEl.textContent = `${info.label} · ${info.currency} · 現價 ${quote.price}`;
+      } else {
+        badgeEl.textContent = `${info.label} · ${info.currency}`;
+      }
+    });
+  };
+
+  tickerEl.addEventListener('input', () => {
+    applyTickerLookup(tickerEl.value, false);
+  });
   tickerEl.addEventListener('change', () => {
     const raw = tickerEl.value.trim();
     if (!raw) return;
     const norm = normalizeTicker(raw);
     tickerEl.value = norm;
-    const info = getTickerInfo(norm);
-    badgeEl.textContent = `${info.label} · ${info.currency}`;
-    if (!nameEl.value.trim()) {
-      const autoName = lookupCommonStockName(norm);
-      if (autoName !== norm) nameEl.value = autoName;
-    }
+    applyTickerLookup(norm, true);
   });
   row.querySelector('[data-remove-stock-row]')?.addEventListener('click', () => row.remove());
   return row;
@@ -137,9 +178,9 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
           <span class="field-label">自訂戶口名稱</span>
           <input class="input" name="customName" placeholder="例如：Wise 英鎊戶口、宏利 MPF、ZA 3個月定期" />
         </label>
-        <label class="field" data-suffix-wrap>
-          <span class="field-label">戶口備註／子稱呼（選填，區分同機構多戶口）</span>
-          <input class="input" name="nameSuffix" placeholder="例如：出糧戶口、儲蓄、美股 USD 倉" />
+        <label class="field">
+          <span class="field-label">戶口備註（選填，將以細字顯示於戶口下方）</span>
+          <input class="input" name="note" placeholder="例如：出糧戶口、儲蓄、美股 USD 倉" />
         </label>
         <div class="form-grid-2">
           <label class="field">
@@ -161,13 +202,13 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         </div>
         <label class="field">
           <span class="field-label">期初現金結餘／本金／結欠（按所選幣種）</span>
-          <input class="input tabular-nums" name="balance" type="number" step="0.01" value="0" required />
+          <input class="input tabular-nums" name="balance" type="text" inputmode="none" data-open-calc value="" placeholder="0.00" />
         </label>
 
         <div data-deposit-section class="card stack-sm hidden" style="background:var(--bg-surface-muted);padding:12px">
           <strong style="font-size:13px">定期存款設定（到期自動回流現金流預測）</strong>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">年利率 APR (%)</span><input class="input tabular-nums" name="depositApr" type="number" step="0.01" min="0" placeholder="例如：3.80" /></label>
+            <label class="field"><span class="field-label">年利率 APR (%)</span><input class="input tabular-nums" name="depositApr" type="text" inputmode="none" data-open-calc placeholder="例如：3.80" /></label>
             <label class="field"><span class="field-label">到期日</span><input class="input" name="maturityDate" type="date" /></label>
           </div>
         </div>
@@ -200,8 +241,7 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
       const presetSel = form.querySelector<HTMLSelectElement>('select[name="presetId"]')!;
       const customWrap = panel.querySelector<HTMLElement>('[data-custom-name-wrap]')!;
       const customInput = form.querySelector<HTMLInputElement>('input[name="customName"]')!;
-      const suffixWrap = panel.querySelector<HTMLElement>('[data-suffix-wrap]')!;
-      const suffixInput = form.querySelector<HTMLInputElement>('input[name="nameSuffix"]')!;
+      const noteInput = form.querySelector<HTMLInputElement>('input[name="note"]')!;
       const typeSel = form.querySelector<HTMLSelectElement>('select[name="type"]')!;
       const ccySel = form.querySelector<HTMLSelectElement>('select[name="currency"]')!;
       const brokerSection = panel.querySelector<HTMLElement>('[data-broker-section]')!;
@@ -224,7 +264,6 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         const val = presetSel.value;
         const isCustom = val === '__custom__';
         customWrap.classList.toggle('hidden', !isCustom);
-        suffixWrap.classList.toggle('hidden', isCustom);
         customInput.required = isCustom;
         if (!isCustom) {
           const preset = findAccountPresetById(val);
@@ -244,7 +283,7 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
       presetSel.addEventListener('change', syncPresetSelection);
       typeSel.addEventListener('change', syncTypeVisibility);
       panel.querySelector('[data-add-init-stock]')?.addEventListener('click', () => {
-        stocksList.appendChild(createInitialStockRowElement());
+        stocksList.appendChild(createInitialStockRowElement(ctx.getState()));
       });
 
       syncPresetSelection();
@@ -255,14 +294,8 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         const presetId = String(fd.get('presetId') || '');
         const isCustom = presetId === '__custom__';
         const preset = isCustom ? undefined : findAccountPresetById(presetId);
-        const suffix = suffixInput.value.trim();
-        const resolvedName = isCustom
-          ? customInput.value.trim()
-          : preset
-          ? suffix
-            ? `${preset.name} · ${suffix}`
-            : preset.name
-          : '';
+        const note = noteInput.value.trim();
+        const resolvedName = isCustom ? customInput.value.trim() : preset ? preset.name : '';
 
         if (!resolvedName) {
           ctx.showToast('請輸入戶口名稱', { isError: true });
@@ -276,6 +309,7 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         const acc = {
           id: createUniqueId('acc'),
           name: resolvedName,
+          note: note || undefined,
           type,
           currency: String(fd.get('currency') || 'HKD'),
           balance: financeMoney(Number(fd.get('balance') || 0)),
@@ -334,6 +368,10 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
           <label class="field"><span class="field-label">戶口名稱</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
           <label class="field"><span class="field-label">幣種</span><input class="input" value="${escapeHtml(acc.currency)}" readonly /></label>
         </div>
+        <label class="field">
+          <span class="field-label">戶口備註（選填，以細字顯示於戶口下方）</span>
+          <input class="input" name="note" value="${escapeHtml(acc.note || '')}" placeholder="例如：出糧戶口、儲蓄、美股 USD 倉" />
+        </label>
         ${
           groupOptsHtml
             ? `<label class="field"><span class="field-label">戶口自訂群組</span><select class="select" name="groupId"><option value="">（依戶口類型預設）</option>${groupOptsHtml}</select></label>`
@@ -342,7 +380,7 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
         ${
           isDeposit
             ? `<div class="form-grid-2">
-                <label class="field"><span class="field-label">定期年利率 APR (%)</span><input class="input tabular-nums" name="depositApr" type="number" step="0.01" min="0" value="${acc.interestRateApr ?? ''}" /></label>
+                <label class="field"><span class="field-label">定期年利率 APR (%)</span><input class="input tabular-nums" name="depositApr" type="text" inputmode="none" data-open-calc value="${acc.interestRateApr ?? ''}" placeholder="例如：3.80" /></label>
                 <label class="field"><span class="field-label">到期日</span><input class="input" name="maturityDate" type="date" value="${escapeHtml(acc.maturityDate || '')}" /></label>
               </div>`
             : ''
@@ -377,13 +415,15 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
     (panel) => {
       const stocksList = panel.querySelector<HTMLElement>('[data-edit-init-stocks-list]');
       panel.querySelector('[data-add-edit-init-stock]')?.addEventListener('click', () => {
-        stocksList?.appendChild(createInitialStockRowElement());
+        stocksList?.appendChild(createInitialStockRowElement(ctx.getState()));
       });
 
       panel.querySelector<HTMLFormElement>('#sheet-edit-acc')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
         acc.name = String(fd.get('name') || acc.name).trim();
+        const noteVal = String(fd.get('note') || '').trim();
+        acc.note = noteVal || undefined;
         const gid = String(fd.get('groupId') || '').trim();
         if (gid) acc.groupId = gid;
         else delete acc.groupId;
@@ -491,8 +531,8 @@ export function openAddCardSheet(ctx: AppContext, onCreated?: (cardId: string) =
         </div>
 
         <div class="form-grid-2">
-          <label class="field"><span class="field-label">卡尾 4 位</span><input class="input" name="last4" maxlength="4" value="0000" /></label>
-          <label class="field"><span class="field-label">信用額 (HKD)</span><input class="input tabular-nums" name="limit" type="number" value="50000" /></label>
+          <label class="field"><span class="field-label">卡尾 4 位</span><input class="input" name="last4" maxlength="4" value="" placeholder="0000" /></label>
+          <label class="field"><span class="field-label">信用額 (HKD)</span><input class="input tabular-nums" name="limit" type="text" inputmode="none" data-open-calc placeholder="50000" value="50000" /></label>
         </div>
         <div class="form-grid-2">
           <label class="field"><span class="field-label">截數日</span><input class="input" name="stmtDay" type="number" min="1" max="28" value="18" /></label>
@@ -603,7 +643,7 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
           <label class="field"><span class="field-label">卡尾 4 位</span><input class="input" name="last4" maxlength="4" value="${escapeHtml(c.last4)}" /></label>
         </div>
         <div class="form-grid-2">
-          <label class="field"><span class="field-label">信用額 (HKD)</span><input class="input tabular-nums" name="limit" type="number" step="100" value="${c.limit}" /></label>
+          <label class="field"><span class="field-label">信用額 (HKD)</span><input class="input tabular-nums" name="limit" type="text" inputmode="none" data-open-calc value="${c.limit > 0 ? c.limit : ''}" placeholder="50000" /></label>
           <label class="field"><span class="field-label">外幣簽帳手續費 (%)</span><input class="input tabular-nums" name="fxFeePct" type="number" step="0.01" min="0" value="${((c.fxFeeRate || 0) * 100).toFixed(2)}" /></label>
         </div>
         <div class="form-grid-2">
@@ -773,6 +813,7 @@ export function openCardRulesSheet(ctx: AppContext, cardId: string): void {
 export function openRedeemRebateSheet(ctx: AppContext, cardId: string): void {
   const c = ctx.getState().creditCards.find((x) => x.id === cardId);
   if (!c) return;
+  const defaultRedeem = Math.min(c.rebateBalance, c.billedAmount + c.unbilledAmount);
   ctx.openSheet(
     `兌換現金回贈 · ${c.name}`,
     `
@@ -780,7 +821,7 @@ export function openRedeemRebateSheet(ctx: AppContext, cardId: string): void {
         <div class="muted">可用回贈：<strong>$${c.rebateBalance.toFixed(2)}</strong> · 總卡數欠款：<strong>$${(c.billedAmount + c.unbilledAmount).toFixed(2)}</strong></div>
         <label class="field">
           <span class="field-label">兌換抵銷卡數金額 (HKD)</span>
-          <input class="input tabular-nums" name="amt" type="number" step="0.01" min="0.01" max="${c.rebateBalance}" value="${Math.min(c.rebateBalance, c.billedAmount + c.unbilledAmount).toFixed(2)}" required />
+          <input class="input tabular-nums" name="amt" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${defaultRedeem > 0 ? defaultRedeem.toFixed(2) : ''}" required />
         </label>
         <button type="submit" class="btn btn-primary btn-block">確認兌換抵銷卡數</button>
       </form>
@@ -825,7 +866,7 @@ export function openAddInstallmentSheet(ctx: AppContext): void {
         <label class="field"><span class="field-label">信用卡</span><select class="select" name="cardId">${s.creditCards.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('')}</select></label>
         <label class="field"><span class="field-label">項目名稱</span><input class="input" name="title" required placeholder="例如：iPhone 17 Pro 12期免息" /></label>
         <div class="form-grid-2">
-          <label class="field"><span class="field-label">分期總額 (HKD)</span><input class="input tabular-nums" name="total" type="number" step="0.01" required /></label>
+          <label class="field"><span class="field-label">分期總額 (HKD)</span><input class="input tabular-nums" name="total" type="text" inputmode="none" data-open-calc placeholder="0.00" required /></label>
           <label class="field"><span class="field-label">總期數（月）</span><input class="input tabular-nums" name="months" type="number" min="2" max="60" value="12" required /></label>
         </div>
         <label class="field"><span class="field-label">首期扣款日期</span><input class="input" name="startDate" type="date" value="${getLocalDateStr()}" required /></label>
@@ -917,17 +958,17 @@ export function openEditHoldingSheet(ctx: AppContext, ticker: string, accountId:
         <div class="form-grid-2">
           <label class="field">
             <span class="field-label">持股數量</span>
-            <input class="input tabular-nums" name="shares" type="number" step="0.0001" min="0" value="${h.shares}" required />
+            <input class="input tabular-nums" name="shares" type="text" inputmode="none" data-open-calc placeholder="100" value="${h.shares > 0 ? h.shares : ''}" required />
           </label>
           <label class="field">
             <span class="field-label">每股平均成本（${escapeHtml(h.currency)}）</span>
-            <input class="input tabular-nums" name="avgCost" type="number" step="0.0001" min="0" value="${h.weightedAvgCost ?? h.avgCost}" required />
+            <input class="input tabular-nums" name="avgCost" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${(h.weightedAvgCost ?? h.avgCost) > 0 ? (h.weightedAvgCost ?? h.avgCost) : ''}" required />
           </label>
         </div>
         <div class="form-grid-2">
           <label class="field">
             <span class="field-label">現價（${escapeHtml(h.currency)}）</span>
-            <input class="input tabular-nums" name="currentPrice" type="number" step="0.0001" min="0.0001" value="${h.currentPrice}" required />
+            <input class="input tabular-nums" name="currentPrice" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${h.currentPrice > 0 ? h.currentPrice : ''}" required />
           </label>
           <label class="field">
             <span class="field-label">購入時匯率（HKD / ${escapeHtml(h.currency)}）</span>
@@ -994,14 +1035,31 @@ export function openUpdateHoldingPriceSheet(ctx: AppContext, ticker: string, acc
     `更新現價 · ${h.name} (${h.ticker})`,
     `
       <form id="sheet-price-form" class="stack-md">
-        <label class="field">
-          <span class="field-label">最新市價（${escapeHtml(h.currency)}）</span>
-          <input class="input input-lg tabular-nums" name="price" type="number" step="0.0001" min="0.0001" value="${h.currentPrice}" required />
-        </label>
+        <div class="field">
+          <div class="row-between" style="gap:6px">
+            <span class="field-label">最新市價（${escapeHtml(h.currency)}）</span>
+            <button type="button" class="btn btn-sm btn-secondary" data-fetch-single-quote>${svgIcon('refresh', 'xs')}<span>自動抓取現價</span></button>
+          </div>
+          <input class="input input-lg tabular-nums" name="price" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${h.currentPrice > 0 ? h.currentPrice : ''}" required />
+        </div>
         <button type="submit" class="btn btn-primary btn-block">更新市價與浮盈</button>
       </form>
     `,
     (panel) => {
+      const priceInput = panel.querySelector<HTMLInputElement>('input[name="price"]')!;
+      panel.querySelector<HTMLButtonElement>('[data-fetch-single-quote]')?.addEventListener('click', async (ev) => {
+        const btn = ev.currentTarget as HTMLButtonElement;
+        btn.disabled = true;
+        const quote = await fetchLiveStockQuote(h.ticker);
+        btn.disabled = false;
+        if (quote && quote.price > 0) {
+          priceInput.value = String(quote.price);
+          ctx.showToast(`已抓取 ${h.ticker} 最新市價：${h.currency} ${quote.price}`);
+        } else {
+          ctx.showToast(`未能自動抓取 ${h.ticker} 報價，請手動輸入`, { isError: true });
+        }
+      });
+
       panel.querySelector<HTMLFormElement>('#sheet-price-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const price = Number(new FormData(ev.target as HTMLFormElement).get('price') || 0);
@@ -1026,7 +1084,7 @@ export function openStockSplitSheet(ctx: AppContext, ticker: string, accountId: 
       <form id="sheet-split-form" class="stack-md">
         <label class="field">
           <span class="field-label">拆股倍數（例：1 拆 10 填 10；10 合 1 填 0.1）</span>
-          <input class="input tabular-nums" name="ratio" type="number" step="0.0001" min="0.0001" value="10" required />
+          <input class="input tabular-nums" name="ratio" type="text" inputmode="none" data-open-calc placeholder="10" value="10" required />
         </label>
         <label class="field">
           <span class="field-label">生效日期</span>
@@ -1077,7 +1135,10 @@ export function openBatchHoldingPricesSheet(ctx: AppContext): void {
     `批次更新全部持股現價（${active.length} 隻）`,
     `
       <form id="sheet-batch-prices-form" class="stack-md">
-        <p class="muted" style="margin:0">一次過輸入各隻持股最新市價，儲存後即時重算總淨值、浮盈及匯兌損益。</p>
+        <div class="row-between" style="flex-wrap:wrap;gap:8px">
+          <p class="muted" style="margin:0;flex:1">可一鍵自動抓取港／美／A 股最新市價，或逐隻微調後儲存。</p>
+          <button type="button" class="btn btn-sm btn-secondary" data-batch-auto-fetch>${svgIcon('refresh', 'xs')}<span>自動抓取現價</span></button>
+        </div>
         <div class="stack-sm">
           ${active
             .map(
@@ -1087,15 +1148,46 @@ export function openBatchHoldingPricesSheet(ctx: AppContext): void {
                 <strong style="font-size:13px">${escapeHtml(h.ticker)}</strong>
                 <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(h.name)} · ${h.shares} 股 (${escapeHtml(h.currency)})</div>
               </div>
-              <input class="input tabular-nums" style="width:120px" name="hp_${idx}" type="number" step="0.0001" min="0.0001" value="${h.currentPrice}" required />
+              <input class="input tabular-nums" style="width:120px" name="hp_${idx}" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${h.currentPrice > 0 ? h.currentPrice : ''}" required />
             </div>`
             )
             .join('')}
         </div>
-        <button type="submit" class="btn btn-primary btn-block">一鍵更新全部市價</button>
+        <button type="submit" class="btn btn-primary btn-block">確認更新全部市價</button>
       </form>
     `,
     (panel) => {
+      panel.querySelector<HTMLButtonElement>('[data-batch-auto-fetch]')?.addEventListener('click', async (ev) => {
+        const btn = ev.currentTarget as HTMLButtonElement;
+        btn.disabled = true;
+        ctx.showToast('正在抓取全部持股最新市價…');
+        const res = await fetchLiveStockQuotes(
+          active.map((h) => h.ticker),
+          globalThis.fetch,
+          { bypassCache: true }
+        );
+        btn.disabled = false;
+        let filled = 0;
+        active.forEach((h, idx) => {
+          const norm = normalizeTicker(h.ticker);
+          const q = res.quotes.get(norm);
+          const inp = panel.querySelector<HTMLInputElement>(`input[name="hp_${idx}"]`);
+          if (q && q.price > 0 && inp) {
+            inp.value = String(q.price);
+            filled++;
+          }
+        });
+        if (filled > 0) {
+          ctx.showToast(
+            res.unsupported.length > 0
+              ? `已填入 ${filled} 隻最新市價（${res.unsupported.join('、')} 請手動輸入），按下方確認儲存`
+              : `已自動填入 ${filled} 隻最新市價，請按下方「確認更新全部市價」儲存`
+          );
+        } else {
+          ctx.showToast(res.networkError || '未能自動取得報價，請手動輸入', { isError: true });
+        }
+      });
+
       panel.querySelector<HTMLFormElement>('#sheet-batch-prices-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
@@ -1107,6 +1199,9 @@ export function openBatchHoldingPricesSheet(ctx: AppContext): void {
             if (res.ok) updated++;
           }
         });
+        if (updated > 0) {
+          ctx.getState().stockQuotesUpdatedAt = new Date().toISOString();
+        }
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
@@ -1171,7 +1266,7 @@ export function openReconcileSheet(ctx: AppContext, accountRef: string): void {
         <form id="sheet-reconcile-form" class="stack-sm">
           <label class="field">
             <span class="field-label">銀行／信用卡月結單實際餘額 (${escapeHtml(ccy)})</span>
-            <input class="input tabular-nums" name="stmtBalance" type="number" step="0.01" required placeholder="${rec.bookBalanceHKD.toFixed(2)}" />
+            <input class="input tabular-nums" name="stmtBalance" type="text" inputmode="none" data-open-calc required placeholder="${rec.bookBalanceHKD.toFixed(2)}" />
           </label>
           <p class="muted" style="margin:0">儲存後會按原幣 (${escapeHtml(ccy)}) 自動建立「對帳餘額校準」紀錄並標記已核對，令帳面與結單完全吻合，且不會污染本月支出與預算統計。</p>
           <button type="submit" class="btn btn-primary btn-block">確認校準餘額</button>
@@ -1252,7 +1347,7 @@ export function openCardAdvisorSheet(
           <div class="form-grid-2">
             <label class="field">
               <span class="field-label">預計消費金額</span>
-              <input class="input tabular-nums" data-adv-amt type="number" step="0.01" min="1" value="500" />
+              <input class="input tabular-nums" data-adv-amt type="text" inputmode="none" data-open-calc placeholder="500" value="500" />
             </label>
             <label class="field">
               <span class="field-label">簽帳幣種</span>
@@ -1354,7 +1449,7 @@ export function openSettleDepositSheet(ctx: AppContext, depositAccountId: string
   const s = ctx.getState();
   const dep = s.accounts.find((a) => a.id === depositAccountId && a.type === 'deposit');
   if (!dep) return;
-  const destAccounts = s.accounts.filter((a) => a.id !== dep.id && a.type !== 'loan' && a.type !== 'mpf');
+  const destAccounts = sortAccountsByType(s.accounts.filter((a) => a.id !== dep.id && a.type !== 'loan' && a.type !== 'mpf'));
   if (destAccounts.length === 0) {
     ctx.showToast('請先建立至少一個收款銀行／現金戶口', { isError: true });
     return;
@@ -1382,17 +1477,17 @@ export function openSettleDepositSheet(ctx: AppContext, depositAccountId: string
         <label class="field">
           <span class="field-label">本息收款銀行／現金戶口</span>
           <select class="select" name="destId" required>
-            ${destAccounts.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)} (${escapeHtml(a.currency)})</option>`).join('')}
+            ${destAccounts.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}${a.note ? `（${escapeHtml(a.note)}）` : ''} (${escapeHtml(a.currency)})</option>`).join('')}
           </select>
         </label>
         <div class="form-grid-2">
           <label class="field">
             <span class="field-label">轉回本金 (${escapeHtml(dep.currency)})</span>
-            <input class="input tabular-nums" name="principalOrig" type="number" step="0.01" min="0" max="${dep.balance}" value="${dep.balance.toFixed(2)}" required />
+            <input class="input tabular-nums" name="principalOrig" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${dep.balance > 0 ? dep.balance.toFixed(2) : ''}" required />
           </label>
           <label class="field">
             <span class="field-label">實收定期利息 (${escapeHtml(dep.currency)})</span>
-            <input class="input tabular-nums" name="interestOrig" type="number" step="0.01" min="0" value="${estInterest.toFixed(2)}" required />
+            <input class="input tabular-nums" name="interestOrig" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${estInterest > 0 ? estInterest.toFixed(2) : ''}" />
           </label>
         </div>
         <label class="field">

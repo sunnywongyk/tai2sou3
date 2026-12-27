@@ -1,11 +1,31 @@
-import type { AssetsSubTab, LedgerState } from '../../types/ledger.ts';
+import type { AccountType, AssetsSubTab, LedgerState } from '../../types/ledger.ts';
 import { accountCurrency, computeNetWorthSummary, isFeatureEnabled } from '../../core/ledger.ts';
+import { ACCOUNT_TYPE_ORDER, sortAccountsByType } from '../../core/accountCatalog.ts';
 import { getCardAvailableLimitHKD, getCardInstallmentReservedHKD } from '../../core/cards.ts';
 import { evaluateHoldingPnL, getTickerInfo, isHKStampExemptETF, mergeHoldingsByTicker } from '../../core/stocks.ts';
 import { computeReconcileSummary } from '../../core/reconcile.ts';
 import { escapeHtml, financeMoney, formatMoney, getCurrencyRate, getLocalDateStr } from '../../core/money.ts';
 import { resolveLanguage, t, tr } from '../../core/i18n.ts';
 import { accountTypeIcon, svgIcon } from '../icons.ts';
+
+function accountTypeDisplayLabel(type: AccountType, lang: 'zh-HK' | 'en'): string {
+  switch (type) {
+    case 'loan':
+      return tr(lang, '貸款負債', 'Loan');
+    case 'broker':
+      return tr(lang, '證券戶口', 'Brokerage');
+    case 'wallet':
+      return tr(lang, '電子錢包', 'E-Wallet');
+    case 'cash':
+      return tr(lang, '現金', 'Cash');
+    case 'deposit':
+      return tr(lang, '定期存款', 'Fixed Deposit');
+    case 'mpf':
+      return tr(lang, 'MPF 強積金', 'MPF');
+    default:
+      return tr(lang, '銀行戶口', 'Bank');
+  }
+}
 
 export function renderAssetsView(state: LedgerState): string {
   const hide = state.hideBalance;
@@ -18,32 +38,21 @@ export function renderAssetsView(state: LedgerState): string {
 
   let content = '';
   if (sub === 'accounts') {
-    const visibleAccounts = state.accounts.filter((a) => {
-      if (!mpfDepositEnabled && (a.type === 'deposit' || a.type === 'mpf') && Math.abs(Number(a.balance || 0)) < 0.01) {
-        return false;
-      }
-      return true;
-    });
+    const visibleAccounts = sortAccountsByType(
+      state.accounts.filter((a) => {
+        if (!mpfDepositEnabled && (a.type === 'deposit' || a.type === 'mpf') && Math.abs(Number(a.balance || 0)) < 0.01) {
+          return false;
+        }
+        return true;
+      })
+    );
 
     const renderAccountCard = (a: LedgerState['accounts'][number]) => {
       const ccy = accountCurrency(a);
       const fx = getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides);
       const hkdVal = a.balance * (fx || 0);
       const rec = computeReconcileSummary(state, `acc:${a.id}`);
-      const typeLabel =
-        a.type === 'loan'
-          ? tr(lang, '貸款負債', 'Loan')
-          : a.type === 'broker'
-          ? tr(lang, '證券戶口', 'Brokerage')
-          : a.type === 'wallet'
-          ? tr(lang, '電子錢包', 'E-Wallet')
-          : a.type === 'cash'
-          ? tr(lang, '現金', 'Cash')
-          : a.type === 'deposit'
-          ? tr(lang, '定期存款', 'Fixed Deposit')
-          : a.type === 'mpf'
-          ? tr(lang, 'MPF 強積金', 'MPF')
-          : tr(lang, '銀行戶口', 'Bank');
+      const typeLabel = accountTypeDisplayLabel(a.type, lang);
       const isMaturedDeposit =
         a.type === 'deposit' && a.balance > 0 && Boolean(a.maturityDate && a.maturityDate <= todayISO);
       const extraMeta =
@@ -62,6 +71,7 @@ export function renderAssetsView(state: LedgerState): string {
                   <span style="font-weight:800;font-size:14.5px">${escapeHtml(a.name)}</span>
                   ${isMaturedDeposit ? `<span class="badge warning">${tr(lang, '已到期', 'Matured')}</span>` : ''}
                 </div>
+                ${a.note ? `<div class="muted" style="font-size:11.5px;margin-top:2px;line-height:1.35">${escapeHtml(a.note)}</div>` : ''}
                 <div class="muted">${typeLabel} · ${escapeHtml(ccy)}${extraMeta}</div>
               </div>
             </div>
@@ -88,6 +98,14 @@ export function renderAssetsView(state: LedgerState): string {
         </div>`;
     };
 
+    const calcGroupTotalHKD = (members: LedgerState['accounts']) =>
+      financeMoney(
+        members.reduce((sum, a) => {
+          const fx = getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides) || 0;
+          return sum + (a.type === 'loan' ? -Math.abs(a.balance * fx) : a.balance * fx);
+        }, 0)
+      );
+
     const hasCustomGroups =
       (state.accountGroups || []).length > 0 && visibleAccounts.some((a) => Boolean(a.groupId));
     let accCards = '';
@@ -103,15 +121,10 @@ export function renderAssetsView(state: LedgerState): string {
       const groupedSections: string[] = [];
       const usedIds = new Set<string>();
       for (const grp of state.accountGroups) {
-        const members = visibleAccounts.filter((a) => a.groupId === grp.id);
+        const members = sortAccountsByType(visibleAccounts.filter((a) => a.groupId === grp.id));
         if (members.length === 0) continue;
         members.forEach((m) => usedIds.add(m.id));
-        const grpTotalHKD = financeMoney(
-          members.reduce((sum, a) => {
-            const fx = getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides) || 0;
-            return sum + (a.type === 'loan' ? -Math.abs(a.balance * fx) : a.balance * fx);
-          }, 0)
-        );
+        const grpTotalHKD = calcGroupTotalHKD(members);
         groupedSections.push(`
           <div class="stack-sm">
             <div class="row-between" style="padding:2px 2px">
@@ -121,17 +134,34 @@ export function renderAssetsView(state: LedgerState): string {
             <div class="grid-2">${members.map(renderAccountCard).join('')}</div>
           </div>`);
       }
-      const ungrouped = visibleAccounts.filter((a) => !usedIds.has(a.id));
+      const ungrouped = sortAccountsByType(visibleAccounts.filter((a) => !usedIds.has(a.id)));
       if (ungrouped.length > 0) {
         groupedSections.push(`
           <div class="stack-sm">
-            <strong style="font-size:13px;color:var(--text-secondary)">${tr(lang, '其他戶口', 'Other Accounts')}（${ungrouped.length}）</strong>
+            <div class="row-between" style="padding:2px 2px">
+              <strong style="font-size:13px;color:var(--text-secondary)">${tr(lang, '其他戶口', 'Other Accounts')}（${ungrouped.length}）</strong>
+              <span class="muted tabular-nums" style="font-size:12px">${formatMoney(calcGroupTotalHKD(ungrouped), { hideBalance: hide })}</span>
+            </div>
             <div class="grid-2">${ungrouped.map(renderAccountCard).join('')}</div>
           </div>`);
       }
       accCards = `<div class="stack-md">${groupedSections.join('')}</div>`;
     } else {
-      accCards = `<div class="grid-2">${visibleAccounts.map(renderAccountCard).join('')}</div>`;
+      const typeSections: string[] = [];
+      for (const accType of ACCOUNT_TYPE_ORDER) {
+        const members = visibleAccounts.filter((a) => a.type === accType);
+        if (members.length === 0) continue;
+        const secTotalHKD = calcGroupTotalHKD(members);
+        typeSections.push(`
+          <div class="stack-sm">
+            <div class="row-between" style="padding:2px 2px">
+              <strong style="font-size:13px;color:var(--text-secondary)">${accountTypeDisplayLabel(accType, lang)}（${members.length}）</strong>
+              <span class="muted tabular-nums" style="font-size:12px">${formatMoney(secTotalHKD, { hideBalance: hide })}</span>
+            </div>
+            <div class="grid-2">${members.map(renderAccountCard).join('')}</div>
+          </div>`);
+      }
+      accCards = `<div class="stack-md">${typeSections.join('')}</div>`;
     }
 
     content = `
@@ -368,12 +398,25 @@ export function renderAssetsView(state: LedgerState): string {
               .join('')}
           </div>`;
 
+    const hasActiveHoldings = state.holdings.some((h) => h.shares > 0);
+    const quoteUpdatedLabel = state.stockQuotesUpdatedAt
+      ? tr(
+          lang,
+          `市價更新：${state.stockQuotesUpdatedAt.replace('T', ' ').slice(5, 16)}`,
+          `Quotes: ${state.stockQuotesUpdatedAt.replace('T', ' ').slice(5, 16)}`
+        )
+      : '';
+
     content = `
       <div class="row-between" style="flex-wrap:wrap;gap:8px">
-        <h2 class="section-title">${tr(lang, `多券商證券持倉（${costMethod === 'diluted' ? '攤薄成本法' : '移動平均法'}）`, `Multi-Broker Equities (${costMethod === 'diluted' ? 'Diluted' : 'Weighted Avg'})`)}</h2>
+        <div>
+          <h2 class="section-title">${tr(lang, `多券商證券持倉（${costMethod === 'diluted' ? '攤薄成本法' : '移動平均法'}）`, `Multi-Broker Equities (${costMethod === 'diluted' ? 'Diluted' : 'Weighted Avg'})`)}</h2>
+          ${quoteUpdatedLabel ? `<div class="muted" style="font-size:11px;margin-top:2px">${escapeHtml(quoteUpdatedLabel)}</div>` : ''}
+        </div>
         <div class="row-gap" style="flex-wrap:wrap;gap:6px">
+          ${hasActiveHoldings ? `<button type="button" class="btn btn-sm btn-primary" data-action="auto-update-all-stock-prices">${svgIcon('refresh', 'xs')}<span>${tr(lang, '一鍵更新現價', 'Auto-Update Prices')}</span></button>` : ''}
+          ${hasActiveHoldings ? `<button type="button" class="btn btn-sm btn-secondary" data-action="open-batch-stock-prices">${tr(lang, '手動批次編輯', 'Manual Edit')}</button>` : ''}
           ${zeroCount > 0 ? `<button type="button" class="btn btn-sm ${hideZero ? 'btn-primary' : 'btn-secondary'}" data-action="toggle-hide-zero-holdings">${hideZero ? tr(lang, `顯示已清倉 (${zeroCount})`, `Show Closed (${zeroCount})`) : tr(lang, `隱藏零股 (${zeroCount})`, `Hide Zero (${zeroCount})`)}</button>` : ''}
-          ${state.holdings.some((h) => h.shares > 0) ? `<button type="button" class="btn btn-sm btn-secondary" data-action="open-batch-stock-prices">${tr(lang, '批次更新現價', 'Batch Prices')}</button>` : ''}
           <div class="seg-tabs">
             <button type="button" class="seg-tab ${viewMode === 'merged' ? 'active' : ''}" data-stock-view="merged">${tr(lang, '合併檢視', 'Merged')}</button>
             <button type="button" class="seg-tab ${viewMode === 'byAccount' ? 'active' : ''}" data-stock-view="byAccount">${tr(lang, '按券商分倉', 'By Broker')}</button>

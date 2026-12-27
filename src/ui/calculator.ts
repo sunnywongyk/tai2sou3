@@ -2,6 +2,7 @@ import { evalSafeAmountExpression, escapeHtml } from '../core/money.ts';
 
 export class PopupCalculator {
   private expr = '';
+  private fieldTitle = '';
   private targetInput: HTMLInputElement | null = null;
   private onApply: ((val: number) => void) | null = null;
   private root: HTMLElement | null = null;
@@ -9,26 +10,43 @@ export class PopupCalculator {
 
   open(input: HTMLInputElement, onApply?: (val: number) => void): void {
     if (this.root && this.targetInput === input) return;
+    if (this.root && this.targetInput && this.targetInput !== input) {
+      this.close(true);
+    }
     this.targetInput = input;
     this.onApply = onApply || null;
-    this.expr = String(input.value || '').trim();
+    const raw = String(input.value || '').trim();
+    // Never force users to delete a pre-filled zero before typing
+    this.expr = raw === '0' || raw === '0.0' || raw === '0.00' ? '' : raw;
+    const labelEl = input.closest('.field')?.querySelector<HTMLElement>('.field-label');
+    this.fieldTitle = labelEl?.textContent?.trim().replace(/（點擊彈出.*）$/, '') || '';
     this.render();
     this.bindKeyboard();
   }
 
   close(apply = false): void {
     if (apply && this.targetInput) {
-      const val = evalSafeAmountExpression(this.expr);
-      if (Number.isFinite(val) && val >= 0) {
-        this.targetInput.value = String(val);
+      const trimmed = this.expr.trim();
+      if (!trimmed) {
+        this.targetInput.value = '';
         this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
-        this.onApply?.(val);
+        this.targetInput.dispatchEvent(new Event('change', { bubbles: true }));
+        this.onApply?.(0);
+      } else {
+        const val = evalSafeAmountExpression(trimmed);
+        if (Number.isFinite(val) && val >= 0) {
+          this.targetInput.value = String(val);
+          this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+          this.targetInput.dispatchEvent(new Event('change', { bubbles: true }));
+          this.onApply?.(val);
+        }
       }
     }
     this.unbindKeyboard();
     this.root?.remove();
     this.root = null;
     this.targetInput = null;
+    this.fieldTitle = '';
   }
 
   getExpression(): string {
@@ -62,11 +80,16 @@ export class PopupCalculator {
           return;
         }
         this.expr += '00';
+      } else if (/^[0-9]$/.test(display) && currentSegment === '0') {
+        this.expr = this.expr.slice(0, -1) + display;
       } else {
         this.expr += display;
       }
     }
-    if (this.targetInput) this.targetInput.value = this.expr;
+    if (this.targetInput) {
+      this.targetInput.value = this.expr;
+      this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     this.updateScreen();
   }
 
@@ -102,10 +125,13 @@ export class PopupCalculator {
     if (!this.root) return;
     const exprEl = this.root.querySelector<HTMLElement>('[data-calc-expr]');
     const resEl = this.root.querySelector<HTMLElement>('[data-calc-res]');
-    if (exprEl) exprEl.textContent = this.expr || '0';
-    const val = evalSafeAmountExpression(this.expr);
+    if (exprEl) exprEl.textContent = this.expr || ' ';
+    const val = this.expr.trim() ? evalSafeAmountExpression(this.expr) : NaN;
     if (resEl) {
-      resEl.textContent = Number.isFinite(val) && val >= 0 ? `= $${val.toLocaleString('en-HK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
+      resEl.textContent =
+        Number.isFinite(val) && val >= 0
+          ? `= ${val.toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 4 })}`
+          : '—';
     }
   }
 
@@ -115,7 +141,7 @@ export class PopupCalculator {
     wrap.className = 'calc-backdrop';
     wrap.setAttribute('role', 'dialog');
     wrap.setAttribute('aria-modal', 'true');
-    wrap.setAttribute('aria-label', '金額速算計算機');
+    wrap.setAttribute('aria-label', '金額小算盤');
     const keys: Array<[string, string, string]> = [
       ['C', 'C', 'op'], ['BACK', '⌫', 'op'], ['/', '÷', 'op'], ['*', '×', 'op'],
       ['7', '7', ''], ['8', '8', ''], ['9', '9', ''], ['-', '−', 'op'],
@@ -124,14 +150,16 @@ export class PopupCalculator {
       ['0', '0', ''], ['00', '00', ''], ['.', '.', ''], ['OK', '確定', 'confirm'],
     ];
 
+    const headerTitle = this.fieldTitle ? `小算盤 · ${this.fieldTitle}` : '小算盤（支援鍵盤與算式）';
+
     wrap.innerHTML = `
       <div class="calc-sheet">
-        <div class="row-between" style="margin-bottom:10px">
-          <strong style="font-size:13px">速算鍵盤（支援鍵盤輸入）</strong>
-          <button type="button" class="btn btn-secondary btn-sm" data-calc-close aria-label="關閉計算機">收起</button>
+        <div class="row-between" style="margin-bottom:10px;gap:8px">
+          <strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(headerTitle)}</strong>
+          <button type="button" class="btn btn-secondary btn-sm" data-calc-close aria-label="關閉小算盤">收起</button>
         </div>
         <div class="calc-screen">
-          <div class="calc-expr" data-calc-expr>${escapeHtml(this.expr || '0')}</div>
+          <div class="calc-expr" data-calc-expr>${escapeHtml(this.expr || ' ')}</div>
           <div class="calc-result tabular-nums" data-calc-res>—</div>
         </div>
         <div class="calc-grid">

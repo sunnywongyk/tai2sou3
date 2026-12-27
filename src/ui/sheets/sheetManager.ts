@@ -37,9 +37,11 @@ export class SheetManager {
   private previousBodyOverflow = '';
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
   private onBeforeClose: () => void;
+  private calc?: PopupCalculator;
 
-  constructor(onBeforeClose: () => void) {
+  constructor(onBeforeClose: () => void, calc?: PopupCalculator) {
     this.onBeforeClose = onBeforeClose;
+    this.calc = calc;
   }
 
   isOpen(): boolean {
@@ -69,9 +71,24 @@ export class SheetManager {
         <div class="sheet-body">${bodyHtml}</div>
       </div>
     `;
+    let allowFocusCalc = false;
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop || (e.target as HTMLElement).closest('[data-sheet-close]')) {
         this.close();
+        return;
+      }
+      if (this.calc) {
+        const calcInput = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-open-calc]');
+        if (calcInput && !calcInput.readOnly && !calcInput.disabled) {
+          this.calc.open(calcInput);
+        }
+      }
+    });
+    backdrop.addEventListener('focusin', (e) => {
+      if (!allowFocusCalc || !this.calc) return;
+      const calcInput = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-open-calc]');
+      if (calcInput && !calcInput.readOnly && !calcInput.disabled) {
+        this.calc.open(calcInput);
       }
     });
     document.body.appendChild(backdrop);
@@ -90,10 +107,16 @@ export class SheetManager {
 
     const firstControls = getFocusable();
     if (firstControls.length > 0) {
-      // Prefer focusing the first non-close form input if present, otherwise first control
-      const preferred = firstControls.find((el) => !el.hasAttribute('data-sheet-close')) || firstControls[0];
+      // Prefer focusing the first non-close, non-calculator control so calculator doesn't auto-pop on open
+      const preferred =
+        firstControls.find((el) => !el.hasAttribute('data-sheet-close') && !el.hasAttribute('data-open-calc')) ||
+        firstControls.find((el) => !el.hasAttribute('data-sheet-close')) ||
+        firstControls[0];
       preferred.focus();
     }
+    queueMicrotask(() => {
+      allowFocusCalc = true;
+    });
 
     this.keyHandler = (e: KeyboardEvent) => {
       if (!this.activeSheet) return;

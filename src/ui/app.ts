@@ -29,6 +29,7 @@ import {
   scheduleCardDueReminder,
   triggerHapticLight,
 } from '../platform/bridge.ts';
+import { syncAllHoldingPrices } from '../core/liveQuotes.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
 import { mountLockScreen } from './lockScreen.ts';
@@ -82,7 +83,7 @@ export class Tai2Sou3App {
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.sheets = new SheetManager(() => this.calc.close(false));
+    this.sheets = new SheetManager(() => this.calc.close(false), this.calc);
     this.toastHost = document.createElement('div');
     this.toastHost.className = 'toast-host';
     this.toastHost.setAttribute('aria-live', 'polite');
@@ -131,7 +132,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '5.3.0 PWA';
+        this.state.appVersion = '5.4.0 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -152,7 +153,7 @@ export class Tai2Sou3App {
         try {
           const activeTab = this.state.activeTab;
           this.state = hydrateAndMigrateState(fresh.raw);
-          this.state.appVersion = '5.3.0 PWA';
+          this.state.appVersion = '5.4.0 PWA';
           this.state.activeTab = activeTab;
           rebuildFinanceState(this.state);
           this.applyTheme(this.state.generalSettings.theme);
@@ -539,12 +540,18 @@ export class Tai2Sou3App {
       applyOnboardingForm(this.state, form);
       await this.persist('完成初次開帳設定');
       this.render();
-      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.3！');
+      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.4！');
     }
   }
 
   private async handleRootClick(e: Event): Promise<void> {
     const target = e.target as HTMLElement;
+
+    const calcInput = target.closest<HTMLInputElement>('input[data-open-calc]');
+    if (calcInput && !calcInput.readOnly && !calcInput.disabled) {
+      this.calc.open(calcInput);
+      return;
+    }
 
     const svgEl = target.closest<HTMLElement>('[data-tooltip]');
     if (svgEl) {
@@ -1058,7 +1065,7 @@ export class Tai2Sou3App {
       case 'load-demo': {
         const { buildHongKongDemoState } = await import('../core/demo.ts');
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '5.3.0 PWA';
+        this.state.appVersion = '5.4.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本（含定期、MPF、拆單與港美股）');
@@ -1124,6 +1131,30 @@ export class Tai2Sou3App {
       case 'open-add-installment':
         (await this.loadEntitySheets()).openAddInstallmentSheet(this.ctx);
         break;
+      case 'auto-update-all-stock-prices': {
+        const triggerBtn = target.closest<HTMLButtonElement>('[data-action="auto-update-all-stock-prices"]');
+        if (triggerBtn) triggerBtn.disabled = true;
+        this.showToast('正在自動抓取全部持股最新現價…');
+        const res = await syncAllHoldingPrices(this.state);
+        if (triggerBtn) triggerBtn.disabled = false;
+        if (!res.ok) {
+          this.showToast(res.error || '未能自動取得股票報價，請檢查網絡或手動更新', { isError: true });
+          break;
+        }
+        await this.persist();
+        this.render();
+        const extraSkipped = [...res.unsupportedTickers, ...res.failedTickers];
+        const summary =
+          res.updatedCount > 0
+            ? `已自動更新 ${res.updatedCount} 隻股票現價並重算浮盈`
+            : `全部 ${res.unchangedCount} 隻股票現價已為最新`;
+        this.showToast(
+          extraSkipped.length > 0
+            ? `${summary}（${extraSkipped.join('、')} 需手動更新）`
+            : summary
+        );
+        break;
+      }
       case 'open-batch-stock-prices':
         (await this.loadEntitySheets()).openBatchHoldingPricesSheet(this.ctx);
         break;
@@ -1393,7 +1424,7 @@ export class Tai2Sou3App {
     const bottomNav = this.root.querySelector<HTMLElement>('[data-shell-bottom-nav]');
 
     if (sidebarTitle) sidebarTitle.textContent = t(lang, 'brandTitle');
-    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.3`;
+    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.4`;
     if (sidebarCta) sidebarCta.textContent = t(lang, 'quickAdd');
     if (headerTitle) headerTitle.textContent = t(lang, 'brandTitle');
     if (headerSub) headerSub.textContent = t(lang, 'brandSub');

@@ -1,6 +1,6 @@
 import type { AccountType, Holding, LedgerState } from '../types/ledger.ts';
 import { financeMoney, getCurrencyRate } from './money.ts';
-import { getTickerInfo, normalizeTicker } from './stocks.ts';
+import { BUILTIN_STOCK_DICT, getTickerInfo, lookupStockName, normalizeTicker, rememberStockName } from './stocks.ts';
 import { rebuildFinanceState, registerBaseHolding } from './ledger.ts';
 
 export interface AccountPresetOption {
@@ -102,46 +102,26 @@ export const HK_ACCOUNT_PRESET_GROUPS: AccountPresetGroup[] = [
   },
 ];
 
-export const COMMON_STOCK_NAMES: Record<string, string> = {
-  '0001.HK': '長和',
-  '0002.HK': '中電控股',
-  '0003.HK': '香港中華煤氣',
-  '0005.HK': '滙豐控股',
-  '0006.HK': '電能實業',
-  '0011.HK': '恒生銀行',
-  '0012.HK': '恒基地產',
-  '0016.HK': '新鴻基地產',
-  '0388.HK': '香港交易所',
-  '0700.HK': '騰訊控股',
-  '0823.HK': '領展房產基金',
-  '0939.HK': '建設銀行',
-  '0941.HK': '中國移動',
-  '1211.HK': '比亞迪股份',
-  '1299.HK': '友邦保險',
-  '1810.HK': '小米集團-W',
-  '2388.HK': '中銀香港',
-  '2800.HK': '盈富基金',
-  '2828.HK': '恒生中國企業',
-  '3033.HK': '南方恒生科技',
-  '3110.HK': 'GX 恒生高股息率',
-  '3416.HK': 'A GX 國指備兌',
-  '3690.HK': '美團-W',
-  '9988.HK': '阿里巴巴-W',
-  AAPL: 'Apple',
-  MSFT: 'Microsoft',
-  NVDA: 'NVIDIA',
-  AMZN: 'Amazon',
-  GOOGL: 'Alphabet',
-  META: 'Meta Platforms',
-  TSLA: 'Tesla',
-  BRK: 'Berkshire Hathaway',
-  VOO: 'Vanguard S&P 500 ETF',
-  QQQ: 'Invesco QQQ',
-  SPY: 'SPDR S&P 500 ETF',
-  SCHD: 'Schwab US Dividend ETF',
-  VT: 'Vanguard Total World ETF',
-  VWRA: 'Vanguard FTSE All-World',
-};
+export const ACCOUNT_TYPE_ORDER: AccountType[] = [
+  'bank',
+  'wallet',
+  'cash',
+  'deposit',
+  'broker',
+  'mpf',
+  'loan',
+];
+
+export function getAccountTypeOrder(type: AccountType): number {
+  const idx = ACCOUNT_TYPE_ORDER.indexOf(type);
+  return idx === -1 ? ACCOUNT_TYPE_ORDER.length : idx;
+}
+
+export function sortAccountsByType<T extends { type: AccountType }>(accounts: T[]): T[] {
+  return [...accounts].sort((a, b) => getAccountTypeOrder(a.type) - getAccountTypeOrder(b.type));
+}
+
+export const COMMON_STOCK_NAMES: Record<string, string> = BUILTIN_STOCK_DICT;
 
 export function findAccountPresetById(id: string): AccountPresetOption | undefined {
   for (const grp of HK_ACCOUNT_PRESET_GROUPS) {
@@ -153,7 +133,7 @@ export function findAccountPresetById(id: string): AccountPresetOption | undefin
 
 export function lookupCommonStockName(rawTicker: string): string {
   const norm = normalizeTicker(rawTicker);
-  return COMMON_STOCK_NAMES[norm] || norm;
+  return BUILTIN_STOCK_DICT[norm] || norm;
 }
 
 export interface InitialHoldingInput {
@@ -197,7 +177,8 @@ export function addInitialHoldingsToBrokerAccount(
     const currentPrice = Number(item.currentPrice || 0) > 0 ? Number(item.currentPrice) : avgCost;
     const costOrig = financeMoney(shares * avgCost);
     const costHKD = financeMoney(costOrig * fx);
-    const stockName = String(item.name || '').trim() || lookupCommonStockName(ticker);
+    const stockName = String(item.name || '').trim() || lookupStockName(state, ticker) || ticker;
+    if (stockName !== ticker) rememberStockName(state, ticker, stockName);
 
     const holding: Holding = {
       ticker,

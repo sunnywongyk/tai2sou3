@@ -252,7 +252,7 @@ describe('Phase B — Merchant Smart Memory, AA Split Bill, 3-Way Merge, Dual FX
     expect(state.holdings.length).toBe(2);
     const nvda = state.holdings.find((h) => h.ticker === 'NVDA')!;
     expect(nvda.currency).toBe('USD');
-    expect(nvda.name).toBe('NVIDIA');
+    expect(nvda.name).toContain('NVIDIA');
     expect(nvda.costBasisHKD).toBe(7820);
   });
 });

@@ -30,6 +30,7 @@ export type TransactionType =
 export interface Account {
   id: string;
   name: string;
+  note?: string;
   type: AccountType;
   balance: number;
   currency: string;
@@ -428,6 +429,7 @@ export interface LedgerState {
   fxRates: Record<string, number>;
   fxManualOverrides: Record<string, number>;
   fxUpdatedAt?: string;
+  stockQuotesUpdatedAt?: string;
   realizedStockPnL: number;
   totalDividendHKD: number;
   netWorthHistory: NetWorthPoint[];
