@@ -16,6 +16,8 @@ export interface VaultImportPreview {
   cardCount: number;
   txCount: number;
   holdingCount: number;
+  attachmentCount: number;
+  attachments: Record<string, string>;
   isOlderThanLocal: boolean;
   state: LedgerState;
 }
@@ -26,13 +28,17 @@ export interface VaultImportPreview {
  */
 export async function buildEncryptedCloudVault(
   state: LedgerState,
-  passphrase: string
+  passphrase: string,
+  attachments?: Record<string, string>
 ): Promise<CloudVaultExportResult> {
+  const cleanAttachments =
+    attachments && Object.keys(attachments).length > 0 ? attachments : undefined;
   const payloadObj = {
     schemaVersion: state.schemaVersion,
     appVersion: state.appVersion,
     exportedAt: new Date().toISOString(),
     state,
+    ...(cleanAttachments ? { attachments: cleanAttachments } : {}),
   };
   const plainJson = JSON.stringify(payloadObj);
   const envelope = await encryptVaultPayload(plainJson, passphrase);
@@ -45,8 +51,8 @@ export async function buildEncryptedCloudVault(
 }
 
 /**
- * Parse either an E2E encrypted `.t2s.enc` vault OR a plaintext v3/v4 JSON backup,
- * running full migration and conflict-timestamp inspection before committing.
+ * Parse either an E2E encrypted `.t2s.enc` vault OR a plaintext v3/v4/v5 JSON backup,
+ * running full migration, attachment extraction, and conflict-timestamp inspection before committing.
  */
 export async function inspectAndImportVault(
   rawFileText: string,
@@ -77,6 +83,16 @@ export async function inspectAndImportVault(
   const migrated = hydrateAndMigrateState(plainJson);
   rebuildFinanceState(migrated);
 
+  const rawAtt = innerParsed?.attachments;
+  const attachments: Record<string, string> = {};
+  if (rawAtt && typeof rawAtt === 'object' && !Array.isArray(rawAtt)) {
+    for (const [k, v] of Object.entries(rawAtt as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.startsWith('data:image/')) {
+        attachments[k] = v;
+      }
+    }
+  }
+
   const localLastSync = currentState.cloudSync?.lastSyncAt || currentState.lastBackupAt || '';
   const isOlderThanLocal = Boolean(localLastSync && exportedAt && exportedAt < localLastSync);
 
@@ -88,6 +104,8 @@ export async function inspectAndImportVault(
     cardCount: migrated.creditCards.length,
     txCount: migrated.transactions.length,
     holdingCount: migrated.holdings.length,
+    attachmentCount: Object.keys(attachments).length,
+    attachments,
     isOlderThanLocal,
     state: migrated,
   };
@@ -103,8 +121,8 @@ export interface VaultMergeResult {
 
 /**
  * Multi-device smart merge (iPhone PWA <-> Desktop): combines accounts, cards, transactions,
- * recurring rules, templates, and delete tombstones from both devices, then deterministically
- * rebuilds all balances, rebates, and stock positions via `rebuildFinanceState`.
+ * recurring rules, templates, categories, tags, stock names, and delete tombstones from both devices,
+ * then deterministically rebuilds all balances, rebates, and stock positions via `rebuildFinanceState`.
  */
 export function mergeVaultStates(localState: LedgerState, incomingState: LedgerState): VaultMergeResult {
   const merged = JSON.parse(JSON.stringify(localState)) as LedgerState;
@@ -202,7 +220,7 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
     (a, b) => (b.date || '').localeCompare(a.date || '') || Number(b._financeSeq || 0) - Number(a._financeSeq || 0)
   );
 
-  // Union merge recurring, installments, quick templates, and sinking funds
+  // Union merge recurring, installments, quick templates, accountGroups, sinking funds, tags, categories & stock names
   const unionById = <T extends { id: string }>(a: T[], b: T[]): T[] => {
     const m = new Map(a.map((x) => [x.id, x]));
     for (const item of b) {
@@ -213,7 +231,16 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
   merged.recurringTransactions = unionById(merged.recurringTransactions, incomingState.recurringTransactions);
   merged.installmentPlans = unionById(merged.installmentPlans, incomingState.installmentPlans);
   merged.quickTemplates = unionById(merged.quickTemplates, incomingState.quickTemplates);
+  merged.accountGroups = unionById(merged.accountGroups || [], incomingState.accountGroups || []);
   merged.budgets.sinkingFunds = unionById(merged.budgets.sinkingFunds, incomingState.budgets.sinkingFunds);
+  merged.tags = [...new Set([...(merged.tags || []), ...(incomingState.tags || [])])];
+  merged.customStockNames = { ...(incomingState.customStockNames || {}), ...(merged.customStockNames || {}) };
+  for (const [cat, subs] of Object.entries(incomingState.customCategories || {})) {
+    merged.customCategories[cat] = [...new Set([...(merged.customCategories[cat] || []), ...(subs || [])])];
+  }
+  for (const [cat, subs] of Object.entries(incomingState.customIncomeCategories || {})) {
+    merged.customIncomeCategories[cat] = [...new Set([...(merged.customIncomeCategories[cat] || []), ...(subs || [])])];
+  }
 
   merged.financeEngine.nextSeq =
     Math.max(Number(merged.financeEngine.nextSeq || 1), Number(incomingState.financeEngine.nextSeq || 1)) + 1;

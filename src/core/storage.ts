@@ -292,6 +292,49 @@ export class LedgerStorage {
     }
   }
 
+  async exportAllAttachments(): Promise<Record<string, string>> {
+    try {
+      const db = await openPrimaryDb();
+      const rows = await new Promise<Array<{ id?: string; dataUrl?: string }>>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_ATTACHMENTS, 'readonly');
+        const req = tx.objectStore(IDB_STORE_ATTACHMENTS).getAll();
+        req.onsuccess = () => resolve((req.result as Array<{ id?: string; dataUrl?: string }>) || []);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      const map: Record<string, string> = {};
+      for (const r of rows) {
+        if (r?.id && r?.dataUrl) map[r.id] = r.dataUrl;
+      }
+      return map;
+    } catch {
+      return {};
+    }
+  }
+
+  async importAttachments(map: Record<string, string>, replace = false): Promise<number> {
+    const entries = Object.entries(map || {}).filter(([k, v]) => Boolean(k && v));
+    if (!replace && entries.length === 0) return 0;
+    try {
+      const db = await openPrimaryDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_ATTACHMENTS, 'readwrite');
+        const store = tx.objectStore(IDB_STORE_ATTACHMENTS);
+        if (replace) store.clear();
+        const now = new Date().toISOString();
+        for (const [id, dataUrl] of entries) {
+          store.put({ id, dataUrl, savedAt: now }, id);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return entries.length;
+    } catch {
+      return 0;
+    }
+  }
+
   async clearAllLocalData(): Promise<void> {
     try {
       const db = await openPrimaryDb();

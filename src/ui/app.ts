@@ -13,12 +13,12 @@ import {
   hydrateAndMigrateState,
   isFeatureEnabled,
   manualStatementRollover,
+  pruneExpiredDeletedTransactions,
   rebuildFinanceState,
   restoreDeletedTransaction,
 } from '../core/ledger.ts';
 import { processDueCardStatements, processDueSchedules } from '../core/recurring.ts';
 import { exportTransactionsCsv } from '../core/reconcile.ts';
-import { buildHongKongDemoState } from '../core/demo.ts';
 import { createUniqueId, escapeHtml, financeMoney, getCurrencyRate, getLocalDateStr } from '../core/money.ts';
 import { resolveLanguage, t } from '../core/i18n.ts';
 import {
@@ -33,48 +33,17 @@ import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
 import { mountLockScreen } from './lockScreen.ts';
 import { applyOnboardingForm, renderOnboardingView } from './onboarding.ts';
-import { filterDashboardTransactions, renderDashboardTxFeed, renderDashboardView } from './views/dashboardView.ts';
+import {
+  filterDashboardTransactions,
+  renderDashboardTxFeed,
+  renderDashboardView,
+  type SmartTxFilter,
+} from './views/dashboardView.ts';
 import { renderAnalyticsView } from './views/analyticsView.ts';
 import { computeCardRebate, computeNextDueDateISO } from '../core/cards.ts';
 import { renderAssetsView } from './views/assetsView.ts';
 import { renderSettingsView } from './views/settingsView.ts';
 import { SheetManager, type AppContext } from './sheets/sheetManager.ts';
-import { openAddTxSheet, openEditTxSheet } from './sheets/txSheets.ts';
-import {
-  openAddAccountSheet,
-  openAddCardSheet,
-  openAddInstallmentSheet,
-  openBatchHoldingPricesSheet,
-  openCardAdvisorSheet,
-  openCardRulesSheet,
-  openEarlySettleInstallmentSheet,
-  openEditAccountSheet,
-  openEditCardSheet,
-  openEditHoldingSheet,
-  openReconcileSheet,
-  openRedeemRebateSheet,
-  openStockSplitSheet,
-  openUpdateHoldingPriceSheet,
-} from './sheets/entitySheets.ts';
-import {
-  handleVaultFileImport,
-  openApplePayShortcutSheet,
-  openBrokersFeeSheet,
-  openBudgetAndSinkingSheet,
-  openCategoriesManagerSheet,
-  openCsvImportOptionsSheet,
-  openCurrenciesSheet,
-  openDisablePinSheet,
-  openDuplicateAccountsSheet,
-  openExportEncryptedVaultSheet,
-  openFeatureTogglesSheet,
-  openFxSheet,
-  openPinSetupSheet,
-  openPrivacyAndLegalSheet,
-  openRecurringSheet,
-  openTagsManagerSheet,
-  openTemplatesManagerSheet,
-} from './sheets/settingsSheets.ts';
 
 interface BeforeInstallPromptEventLike extends Event {
   prompt(): Promise<void>;
@@ -88,9 +57,13 @@ export class Tai2Sou3App {
   private calc = new PopupCalculator();
   private sheets: SheetManager;
   private shellMounted = false;
+  private txSheetsMod: Promise<typeof import('./sheets/txSheets.ts')> | null = null;
+  private entitySheetsMod: Promise<typeof import('./sheets/entitySheets.ts')> | null = null;
+  private settingsSheetsMod: Promise<typeof import('./sheets/settingsSheets.ts')> | null = null;
   private searchQuery = '';
   private pageSize = 60;
   private txPeriodSync = false;
+  private smartFilter: SmartTxFilter = 'all';
   private txViewMode: 'list' | 'calendar' = 'list';
   private calYear = new Date().getFullYear();
   private calMonthZero = new Date().getMonth();
@@ -114,6 +87,18 @@ export class Tai2Sou3App {
     this.toastHost.className = 'toast-host';
     this.toastHost.setAttribute('aria-live', 'polite');
     document.body.appendChild(this.toastHost);
+  }
+
+  private loadTxSheets() {
+    return (this.txSheetsMod ??= import('./sheets/txSheets.ts'));
+  }
+
+  private loadEntitySheets() {
+    return (this.entitySheetsMod ??= import('./sheets/entitySheets.ts'));
+  }
+
+  private loadSettingsSheets() {
+    return (this.settingsSheetsMod ??= import('./sheets/settingsSheets.ts'));
   }
 
   private get ctx(): AppContext {
@@ -146,7 +131,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '5.0.0 PWA';
+        this.state.appVersion = '5.3.0 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -167,7 +152,7 @@ export class Tai2Sou3App {
         try {
           const activeTab = this.state.activeTab;
           this.state = hydrateAndMigrateState(fresh.raw);
-          this.state.appVersion = '5.0.0 PWA';
+          this.state.appVersion = '5.3.0 PWA';
           this.state.activeTab = activeTab;
           rebuildFinanceState(this.state);
           this.applyTheme(this.state.generalSettings.theme);
@@ -180,9 +165,10 @@ export class Tai2Sou3App {
       })();
     });
 
+    const prunedTrash = pruneExpiredDeletedTransactions(this.state, 30);
     const schedRes = processDueSchedules(this.state);
     const stmtClosed = processDueCardStatements(this.state);
-    if (schedRes.posted > 0 || stmtClosed > 0) {
+    if (schedRes.posted > 0 || stmtClosed > 0 || prunedTrash > 0) {
       await this.persist();
     }
 
@@ -224,14 +210,14 @@ export class Tai2Sou3App {
 
     if (action === 'add') {
       cleanUrl();
-      openAddTxSheet(this.ctx);
+      (await this.loadTxSheets()).openAddTxSheet(this.ctx);
       return;
     }
 
     if (action === 'quick-add') {
       cleanUrl();
       if (!isFeatureEnabled(this.state, 'applePayShortcut')) {
-        openAddTxSheet(this.ctx);
+        (await this.loadTxSheets()).openAddTxSheet(this.ctx);
         return;
       }
 
@@ -270,7 +256,7 @@ export class Tai2Sou3App {
           grossHKD = financeMoney(grossHKD + fxFeeHKD);
         }
         const date = getLocalDateStr();
-        const cat = category && this.state.customCategories[category] ? category : Object.keys(this.state.customCategories)[0] || '餐飲';
+        const cat = category && this.state.customCategories[category] ? category : Object.keys(this.state.customCategories)[0] || '飲食';
         const txTitle = title || 'Apple Pay 消費';
         let rebateEarned = 0;
         let rebateUnit = null;
@@ -315,7 +301,7 @@ export class Tai2Sou3App {
         }
       }
 
-      openAddTxSheet(this.ctx, undefined, {
+      (await this.loadTxSheets()).openAddTxSheet(this.ctx, undefined, {
         mode: 'expense',
         cardId: matchedCard?.id,
         accountId: matchedAcc?.id,
@@ -328,6 +314,9 @@ export class Tai2Sou3App {
   }
 
   private lockApp(onUnlock?: () => void): void {
+    if (this.settingsSheetsMod) {
+      void this.settingsSheetsMod.then((m) => m.clearSessionVaultPassphrase());
+    }
     if (this.isLocked || !this.state.security.pinEnabled || !this.state.security.pinHash) return;
     this.isLocked = true;
     this.sheets.close();
@@ -339,6 +328,9 @@ export class Tai2Sou3App {
         onUnlock?.();
       },
       async () => {
+        if (this.settingsSheetsMod) {
+          (await this.settingsSheetsMod).clearSessionVaultPassphrase();
+        }
         await this.storage.clearAllLocalData();
         this.state = createEmptyState();
         this.isLocked = false;
@@ -463,6 +455,7 @@ export class Tai2Sou3App {
       pageSize: this.pageSize,
       periodSync: this.txPeriodSync,
       selectedDateISO: this.txViewMode === 'calendar' ? this.selectedDateISO : '',
+      smartFilter: this.smartFilter,
     });
     container.innerHTML = feed.html;
     const countEl = this.root.querySelector<HTMLElement>('[data-tx-count]');
@@ -531,11 +524,11 @@ export class Tai2Sou3App {
     } else if (target.id === 'vault-file-input' && target instanceof HTMLInputElement && target.files?.[0]) {
       const text = await target.files[0].text();
       target.value = '';
-      await handleVaultFileImport(this.ctx, text);
+      await (await this.loadSettingsSheets()).handleVaultFileImport(this.ctx, text);
     } else if (target.id === 'csv-file-input' && target instanceof HTMLInputElement && target.files?.[0]) {
       const text = await target.files[0].text();
       target.value = '';
-      openCsvImportOptionsSheet(this.ctx, text);
+      (await this.loadSettingsSheets()).openCsvImportOptionsSheet(this.ctx, text);
     }
   }
 
@@ -546,7 +539,7 @@ export class Tai2Sou3App {
       applyOnboardingForm(this.state, form);
       await this.persist('完成初次開帳設定');
       this.render();
-      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.0！');
+      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.3！');
     }
   }
 
@@ -582,7 +575,7 @@ export class Tai2Sou3App {
 
     const editTxEl = target.closest<HTMLElement>('[data-edit-tx]');
     if (editTxEl) {
-      openEditTxSheet(this.ctx, editTxEl.dataset.editTx || '');
+      (await this.loadTxSheets()).openEditTxSheet(this.ctx, editTxEl.dataset.editTx || '');
       return;
     }
 
@@ -636,6 +629,14 @@ export class Tai2Sou3App {
     if (calDateEl) {
       const picked = calDateEl.dataset.calSelectDate || '';
       this.selectedDateISO = this.selectedDateISO === picked ? '' : picked;
+      this.render();
+      return;
+    }
+
+    const smartFilterAttr = target.closest<HTMLElement>('[data-smart-filter]')?.dataset.smartFilter as SmartTxFilter | undefined;
+    if (smartFilterAttr) {
+      this.smartFilter = this.smartFilter === smartFilterAttr ? 'all' : smartFilterAttr;
+      this.pageSize = 60;
       this.render();
       return;
     }
@@ -718,19 +719,25 @@ export class Tai2Sou3App {
     const tplId = target.closest<HTMLElement>('[data-use-template]')?.dataset.useTemplate;
     if (tplId) {
       const tpl = this.state.quickTemplates.find((t) => t.id === tplId);
-      if (tpl) openAddTxSheet(this.ctx, tpl);
+      if (tpl) (await this.loadTxSheets()).openAddTxSheet(this.ctx, tpl);
+      return;
+    }
+
+    const settleDepositId = target.closest<HTMLElement>('[data-settle-deposit]')?.dataset.settleDeposit;
+    if (settleDepositId) {
+      (await this.loadEntitySheets()).openSettleDepositSheet(this.ctx, settleDepositId);
       return;
     }
 
     const editAccId = target.closest<HTMLElement>('[data-edit-account]')?.dataset.editAccount;
     if (editAccId) {
-      openEditAccountSheet(this.ctx, editAccId);
+      (await this.loadEntitySheets()).openEditAccountSheet(this.ctx, editAccId);
       return;
     }
 
     const editCardId = target.closest<HTMLElement>('[data-edit-card]')?.dataset.editCard;
     if (editCardId) {
-      openEditCardSheet(this.ctx, editCardId);
+      (await this.loadEntitySheets()).openEditCardSheet(this.ctx, editCardId);
       return;
     }
 
@@ -738,20 +745,20 @@ export class Tai2Sou3App {
     if (quickCardTx) {
       const [mode, cardId] = quickCardTx.split('|');
       if ((mode === 'repay' || mode === 'cashout') && cardId) {
-        openAddTxSheet(this.ctx, undefined, { mode, cardId });
+        (await this.loadTxSheets()).openAddTxSheet(this.ctx, undefined, { mode, cardId });
       }
       return;
     }
 
     const rulesCardId = target.closest<HTMLElement>('[data-open-card-rules]')?.dataset.openCardRules;
     if (rulesCardId) {
-      openCardRulesSheet(this.ctx, rulesCardId);
+      (await this.loadEntitySheets()).openCardRulesSheet(this.ctx, rulesCardId);
       return;
     }
 
     const redeemCardId = target.closest<HTMLElement>('[data-open-card-redeem]')?.dataset.openCardRedeem;
     if (redeemCardId) {
-      openRedeemRebateSheet(this.ctx, redeemCardId);
+      (await this.loadEntitySheets()).openRedeemRebateSheet(this.ctx, redeemCardId);
       return;
     }
 
@@ -780,13 +787,13 @@ export class Tai2Sou3App {
 
     const settleId = target.closest<HTMLElement>('[data-settle-installment]')?.dataset.settleInstallment;
     if (settleId) {
-      openEarlySettleInstallmentSheet(this.ctx, settleId);
+      (await this.loadEntitySheets()).openEarlySettleInstallmentSheet(this.ctx, settleId);
       return;
     }
 
     const reconcileRef = target.closest<HTMLElement>('[data-open-reconcile]')?.dataset.openReconcile;
     if (reconcileRef) {
-      openReconcileSheet(this.ctx, reconcileRef);
+      (await this.loadEntitySheets()).openReconcileSheet(this.ctx, reconcileRef);
       return;
     }
 
@@ -825,21 +832,21 @@ export class Tai2Sou3App {
     const editHoldKey = target.closest<HTMLElement>('[data-edit-holding]')?.dataset.editHolding;
     if (editHoldKey) {
       const [ticker, accId] = editHoldKey.split('|');
-      openEditHoldingSheet(this.ctx, ticker, accId);
+      (await this.loadEntitySheets()).openEditHoldingSheet(this.ctx, ticker, accId);
       return;
     }
 
     const priceKey = target.closest<HTMLElement>('[data-update-price]')?.dataset.updatePrice;
     if (priceKey) {
       const [ticker, accId] = priceKey.split('|');
-      openUpdateHoldingPriceSheet(this.ctx, ticker, accId);
+      (await this.loadEntitySheets()).openUpdateHoldingPriceSheet(this.ctx, ticker, accId);
       return;
     }
 
     const splitKey = target.closest<HTMLElement>('[data-open-split]')?.dataset.openSplit;
     if (splitKey) {
       const [ticker, accId] = splitKey.split('|');
-      openStockSplitSheet(this.ctx, ticker, accId);
+      (await this.loadEntitySheets()).openStockSplitSheet(this.ctx, ticker, accId);
       return;
     }
 
@@ -887,7 +894,7 @@ export class Tai2Sou3App {
     const editRecId = target.closest<HTMLElement>('[data-edit-recurring]')?.dataset.editRecurring;
     if (editRecId) {
       const item = this.state.recurringTransactions.find((r) => r.id === editRecId);
-      if (item) openRecurringSheet(this.ctx, item);
+      if (item) (await this.loadSettingsSheets()).openRecurringSheet(this.ctx, item);
       return;
     }
 
@@ -992,6 +999,11 @@ export class Tai2Sou3App {
         this.txPeriodSync = !this.txPeriodSync;
         this.render();
         break;
+      case 'toggle-hide-zero-holdings':
+        this.state.hideZeroHoldings = !this.state.hideZeroHoldings;
+        await this.persist();
+        this.render();
+        break;
       case 'install-pwa':
         if (this.deferredInstallPrompt) {
           await this.deferredInstallPrompt.prompt();
@@ -1006,7 +1018,7 @@ export class Tai2Sou3App {
         this.showToast(this.state.hideBalance ? '已隱藏資產金額（交易流水保持顯示）' : '已顯示全部資產金額');
         break;
       case 'open-add-tx':
-        openAddTxSheet(this.ctx);
+        (await this.loadTxSheets()).openAddTxSheet(this.ctx);
         break;
       case 'load-more-tx':
         this.pageSize += 60;
@@ -1021,7 +1033,8 @@ export class Tai2Sou3App {
           this.state,
           this.searchQuery,
           this.txPeriodSync,
-          this.txViewMode === 'calendar' ? this.selectedDateISO : ''
+          this.txViewMode === 'calendar' ? this.selectedDateISO : '',
+          this.smartFilter
         );
         if (rows.length === 0) {
           this.showToast('目前篩選條件沒有可匯出的交易紀錄', { isError: true });
@@ -1042,21 +1055,25 @@ export class Tai2Sou3App {
         this.showToast(`已匯出全部 ${this.state.transactions.length} 筆流水 CSV（UTF-8 BOM）`);
         break;
       }
-      case 'load-demo':
+      case 'load-demo': {
+        const { buildHongKongDemoState } = await import('../core/demo.ts');
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '5.0.0 PWA';
+        this.state.appVersion = '5.3.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
-        this.showToast('已載入香港全能示範帳本');
+        this.showToast('已載入香港全能示範帳本（含定期、MPF、拆單與港美股）');
         break;
+      }
       case 'goto-import':
         this.state.onboardingCompleted = true;
         this.state.activeTab = 'settings';
         this.render(true);
         break;
-      case 'open-card-advisor':
-        openCardAdvisorSheet(this.ctx, (cardId, amountOrig, currency, category, merchant) => {
-          openAddTxSheet(this.ctx, undefined, {
+      case 'open-card-advisor': {
+        const entity = await this.loadEntitySheets();
+        const txMod = await this.loadTxSheets();
+        entity.openCardAdvisorSheet(this.ctx, (cardId, amountOrig, currency, category, merchant) => {
+          txMod.openAddTxSheet(this.ctx, undefined, {
             mode: 'expense',
             cardId,
             amount: amountOrig,
@@ -1066,8 +1083,9 @@ export class Tai2Sou3App {
           });
         });
         break;
+      }
       case 'open-apple-pay-sheet':
-        openApplePayShortcutSheet(this.ctx);
+        (await this.loadSettingsSheets()).openApplePayShortcutSheet(this.ctx);
         break;
       case 'print-pdf-report':
         window.print();
@@ -1098,64 +1116,67 @@ export class Tai2Sou3App {
         break;
       }
       case 'open-add-account':
-        openAddAccountSheet(this.ctx);
+        (await this.loadEntitySheets()).openAddAccountSheet(this.ctx);
         break;
       case 'open-add-card':
-        openAddCardSheet(this.ctx);
+        (await this.loadEntitySheets()).openAddCardSheet(this.ctx);
         break;
       case 'open-add-installment':
-        openAddInstallmentSheet(this.ctx);
+        (await this.loadEntitySheets()).openAddInstallmentSheet(this.ctx);
         break;
       case 'open-batch-stock-prices':
-        openBatchHoldingPricesSheet(this.ctx);
+        (await this.loadEntitySheets()).openBatchHoldingPricesSheet(this.ctx);
         break;
       case 'open-budget-sheet':
-        openBudgetAndSinkingSheet(this.ctx);
+        (await this.loadSettingsSheets()).openBudgetAndSinkingSheet(this.ctx);
         break;
       case 'open-add-recurring':
-        openRecurringSheet(this.ctx);
+        (await this.loadSettingsSheets()).openRecurringSheet(this.ctx);
         break;
       case 'open-categories-sheet':
-        openCategoriesManagerSheet(this.ctx);
+        (await this.loadSettingsSheets()).openCategoriesManagerSheet(this.ctx);
+        break;
+      case 'open-account-groups-sheet':
+        (await this.loadSettingsSheets()).openAccountGroupsSheet(this.ctx);
         break;
       case 'open-tags-sheet':
-        openTagsManagerSheet(this.ctx);
+        (await this.loadSettingsSheets()).openTagsManagerSheet(this.ctx);
         break;
       case 'open-templates-sheet':
-        openTemplatesManagerSheet(this.ctx);
+        (await this.loadSettingsSheets()).openTemplatesManagerSheet(this.ctx);
         break;
       case 'open-brokers-sheet':
-        openBrokersFeeSheet(this.ctx);
+        (await this.loadSettingsSheets()).openBrokersFeeSheet(this.ctx);
         break;
       case 'open-currencies-sheet':
-        openCurrenciesSheet(this.ctx);
+        (await this.loadSettingsSheets()).openCurrenciesSheet(this.ctx);
         break;
       case 'open-feature-toggles-sheet':
-        openFeatureTogglesSheet(this.ctx);
+        (await this.loadSettingsSheets()).openFeatureTogglesSheet(this.ctx);
         break;
       case 'open-duplicate-accounts-sheet':
-        openDuplicateAccountsSheet(this.ctx);
+        (await this.loadSettingsSheets()).openDuplicateAccountsSheet(this.ctx);
         break;
       case 'open-fx-sheet':
-        openFxSheet(this.ctx);
+        (await this.loadSettingsSheets()).openFxSheet(this.ctx);
         break;
       case 'open-pin-setup':
-        openPinSetupSheet(this.ctx);
+        (await this.loadSettingsSheets()).openPinSetupSheet(this.ctx);
         break;
       case 'open-privacy-sheet':
-        openPrivacyAndLegalSheet(this.ctx);
+        (await this.loadSettingsSheets()).openPrivacyAndLegalSheet(this.ctx);
         break;
       case 'disable-pin':
-        openDisablePinSheet(this.ctx);
+        (await this.loadSettingsSheets()).openDisablePinSheet(this.ctx);
         break;
       case 'lock-now':
         this.lockApp();
         break;
       case 'export-encrypted-vault':
-        openExportEncryptedVaultSheet(this.ctx, false);
+        (await this.loadSettingsSheets()).openExportEncryptedVaultSheet(this.ctx, false);
         break;
       case 'rebind-encrypted-vault':
-        openExportEncryptedVaultSheet(this.ctx, true);
+        (await this.loadSettingsSheets()).openExportEncryptedVaultSheet(this.ctx, true);
         break;
       case 'export-plain-json': {
         this.sheets.openConfirm({
@@ -1181,7 +1202,7 @@ export class Tai2Sou3App {
         try {
           const picked = await openVaultFromPersonalCloud();
           if (picked) {
-            await handleVaultFileImport(this.ctx, picked.text);
+            await (await this.loadSettingsSheets()).handleVaultFileImport(this.ctx, picked.text);
             break;
           }
         } catch (err) {
@@ -1192,6 +1213,20 @@ export class Tai2Sou3App {
       }
       case 'trigger-csv-import':
         (document.getElementById('csv-file-input') as HTMLInputElement | null)?.click();
+        break;
+      case 'clear-trash':
+        this.sheets.openConfirm({
+          title: `永久清空回收筒（${this.state.deletedTransactions.length} 筆）？`,
+          message: '清空後回收筒內的交易將無法再還原，但不影響現有帳本結餘。',
+          confirmLabel: '確認清空回收筒',
+          danger: true,
+          onConfirm: async () => {
+            this.state.deletedTransactions = [];
+            await this.persist();
+            this.render();
+            this.showToast('已永久清空 30 日交易回收筒');
+          },
+        });
         break;
       case 'clear-all-data':
         this.sheets.openConfirm({
@@ -1302,6 +1337,7 @@ export class Tai2Sou3App {
           calYear: this.calYear,
           calMonthZero: this.calMonthZero,
           selectedDateISO: this.selectedDateISO,
+          smartFilter: this.smartFilter,
         })
       : tab === 'analytics'
       ? renderAnalyticsView(this.state, this.forecastDays)
@@ -1357,7 +1393,7 @@ export class Tai2Sou3App {
     const bottomNav = this.root.querySelector<HTMLElement>('[data-shell-bottom-nav]');
 
     if (sidebarTitle) sidebarTitle.textContent = t(lang, 'brandTitle');
-    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.0`;
+    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.3`;
     if (sidebarCta) sidebarCta.textContent = t(lang, 'quickAdd');
     if (headerTitle) headerTitle.textContent = t(lang, 'brandTitle');
     if (headerSub) headerSub.textContent = t(lang, 'brandSub');

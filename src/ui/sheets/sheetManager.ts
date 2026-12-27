@@ -2,6 +2,7 @@ import type { LedgerState, ThemeMode } from '../../types/ledger.ts';
 import type { LedgerStorage } from '../../core/storage.ts';
 import type { PopupCalculator } from '../calculator.ts';
 import { escapeHtml } from '../../core/money.ts';
+import { localizeElementTreeForEnglish, localizeTextForEnglish } from '../../core/i18n.ts';
 import { svgIcon } from '../icons.ts';
 
 export interface ConfirmSheetOpts {
@@ -51,16 +52,19 @@ export class SheetManager {
     this.previousBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
+    const isEn = document.documentElement.lang === 'en';
+    const displayTitle = isEn ? localizeTextForEnglish(title) : title;
+
     const backdrop = document.createElement('div');
     backdrop.className = 'sheet-backdrop';
     backdrop.setAttribute('role', 'dialog');
     backdrop.setAttribute('aria-modal', 'true');
-    backdrop.setAttribute('aria-label', title);
+    backdrop.setAttribute('aria-label', displayTitle);
     backdrop.innerHTML = `
       <div class="sheet-panel">
         <div class="sheet-header">
-          <h2 class="sheet-title">${escapeHtml(title)}</h2>
-          <button type="button" class="icon-btn" data-sheet-close aria-label="關閉視窗">${svgIcon('close', 'sm')}</button>
+          <h2 class="sheet-title">${escapeHtml(displayTitle)}</h2>
+          <button type="button" class="icon-btn" data-sheet-close aria-label="${isEn ? 'Close dialog' : '關閉視窗'}">${svgIcon('close', 'sm')}</button>
         </div>
         <div class="sheet-body">${bodyHtml}</div>
       </div>
@@ -73,6 +77,9 @@ export class SheetManager {
     document.body.appendChild(backdrop);
     this.activeSheet = backdrop;
     onMount?.(backdrop);
+    if (isEn) {
+      localizeElementTreeForEnglish(backdrop);
+    }
 
     // Accessible Focus Trap: focus first control & cycle Tab/Shift+Tab inside panel
     const panel = backdrop.querySelector<HTMLElement>('.sheet-panel');

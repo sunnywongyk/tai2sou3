@@ -10,7 +10,7 @@ export function renderOnboardingView(state: LedgerState): string {
         <div class="row-gap" style="margin-bottom:8px">
           <div class="brand-mark" style="width:42px;height:42px;border-radius:11px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
           <div>
-            <div class="hero-label">歡迎使用 LookUp$ 睇數 v5.0</div>
+            <div class="hero-label">歡迎使用 LookUp$ 睇數 v5.3</div>
             <div style="font-size:11.5px;color:var(--text-on-hero-muted)">記賬．卡數．股票．個人理財．睇實自己盤數</div>
           </div>
         </div>

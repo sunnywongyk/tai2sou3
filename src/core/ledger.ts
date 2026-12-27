@@ -1681,4 +1681,162 @@ export function findDuplicateAccounts(state: LedgerState): DuplicateAccountGroup
   return result;
 }
 
+/**
+ * Removes soft-deleted recycle bin entries older than maxDays (default 30 days)
+ * while keeping tombstoneTxIds intact for cross-device merge correctness.
+ */
+export function pruneExpiredDeletedTransactions(state: LedgerState, maxDays = 30, nowMs = Date.now()): number {
+  if (!Array.isArray(state.deletedTransactions) || state.deletedTransactions.length === 0) return 0;
+  const cutoffMs = nowMs - Math.max(1, maxDays) * 86_400_000;
+  const before = state.deletedTransactions.length;
+  state.deletedTransactions = state.deletedTransactions.filter((tx) => {
+    if (!tx.deletedAt) return true;
+    const t = new Date(tx.deletedAt).getTime();
+    return !Number.isFinite(t) || t >= cutoffMs;
+  });
+  return before - state.deletedTransactions.length;
+}
+
+/**
+ * Safely renames a main expense or income category across category map, budgets,
+ * transactions, split items, recurring schedules, and quick templates.
+ */
+export function renameMainCategory(
+  state: LedgerState,
+  flow: 'expense' | 'income',
+  oldName: string,
+  newName: string
+): { ok: boolean; error?: string; updatedTxCount?: number } {
+  const from = String(oldName || '').trim();
+  const to = String(newName || '').trim();
+  if (!from || !to) return { ok: false, error: '分類名稱不可為空' };
+  if (from === to) return { ok: true, updatedTxCount: 0 };
+  const map = flow === 'income' ? state.customIncomeCategories : state.customCategories;
+  if (!(from in map)) return { ok: false, error: '找不到原有分類' };
+  if (to in map) return { ok: false, error: `分類「${to}」已存在` };
+
+  const rebuilt: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(map)) {
+    rebuilt[k === from ? to : k] = v;
+  }
+  if (flow === 'income') state.customIncomeCategories = rebuilt;
+  else state.customCategories = rebuilt;
+
+  if (flow === 'expense') {
+    if (state.budgets.categories[from] != null) {
+      state.budgets.categories[to] = state.budgets.categories[from];
+      delete state.budgets.categories[from];
+    }
+    if (state.budgets.rolloverCategories?.[from]) {
+      state.budgets.rolloverCategories[to] = true;
+      delete state.budgets.rolloverCategories[from];
+    }
+  }
+
+  let updatedTxCount = 0;
+  for (const tx of state.transactions) {
+    const matchesFlow = flow === 'income' ? tx.type === 'income' : tx.type === 'expense';
+    if (!matchesFlow) continue;
+    let changed = false;
+    if (tx.category === from) {
+      tx.category = to;
+      changed = true;
+    }
+    if (Array.isArray(tx.splits)) {
+      for (const sp of tx.splits) {
+        if (sp.category === from) {
+          sp.category = to;
+          changed = true;
+        }
+      }
+    }
+    if (changed) updatedTxCount++;
+  }
+  for (const r of state.recurringTransactions) {
+    if (r.flowType === flow && r.category === from) r.category = to;
+  }
+  for (const tpl of state.quickTemplates) {
+    if (tpl.flowType === flow && tpl.category === from) tpl.category = to;
+  }
+  return { ok: true, updatedTxCount };
+}
+
+/**
+ * Settles a matured Fixed Deposit account back into a destination bank account:
+ * 1) Records interest income (if > 0) directly into the destination account (or deposit currency converted to HKD)
+ * 2) Transfers the principal from the deposit account to the destination bank account
+ * 3) Clears maturityDate when principal reaches 0.
+ */
+export function settleMaturedDeposit(
+  state: LedgerState,
+  opts: {
+    depositAccountId: string;
+    destinationAccountId: string;
+    interestOrig: number;
+    dateISO?: string;
+    principalOrig?: number;
+  }
+): { ok: boolean; error?: string; principalMovedOrig?: number; interestHKD?: number } {
+  const dep = state.accounts.find((a) => a.id === opts.depositAccountId && a.type === 'deposit');
+  const dest = state.accounts.find((a) => a.id === opts.destinationAccountId && a.id !== opts.depositAccountId && a.type !== 'loan');
+  if (!dep) return { ok: false, error: '找不到指定的定期存款戶口' };
+  if (!dest) return { ok: false, error: '請選擇有效的收款銀行／現金戶口' };
+
+  const principalOrig = financeMoney(opts.principalOrig != null ? Math.min(dep.balance, opts.principalOrig) : dep.balance);
+  const interestOrig = Math.max(0, financeMoney(Number(opts.interestOrig || 0)));
+  if (!(principalOrig > 0) && !(interestOrig > 0)) {
+    return { ok: false, error: '定期本金及利息均為零，無需結算' };
+  }
+
+  const date = safeDateISO(opts.dateISO, getLocalDateStr());
+  const depCcy = accountCurrency(dep);
+  const depFx = getCurrencyRate(depCcy, state.fxRates, state.fxManualOverrides) || 1;
+  const principalHKD = financeMoney(principalOrig * depFx);
+  const interestHKD = financeMoney(interestOrig * depFx);
+
+  if (principalOrig > 0) {
+    const xferRes = commitTransaction(state, {
+      id: createUniqueId('txdep'),
+      date,
+      type: 'transfer',
+      title: `定期到期本金回流：${dep.name} → ${dest.name}`,
+      category: '戶口轉帳',
+      amountHKD: principalHKD,
+      accountRef: `acc:${dep.id}`,
+      accountName: dep.name,
+      fromAccountId: dep.id,
+      toAccountId: dest.id,
+      fromAmount: principalOrig,
+      toAmount: accountCurrency(dest) === depCcy ? principalOrig : null,
+      note: '定期存款到期結算本金',
+    });
+    if (!xferRes.ok) return { ok: false, error: xferRes.error || '本金轉回失敗' };
+  }
+
+  if (interestOrig > 0) {
+    const incRes = commitTransaction(state, {
+      id: createUniqueId('txint'),
+      date,
+      type: 'income',
+      title: `定期存款利息：${dep.name}`,
+      category: '利息／股息',
+      amountHKD: interestHKD,
+      grossAmountHKD: interestHKD,
+      originalCurrency: depCcy,
+      originalAmount: interestOrig,
+      txFxRate: depFx,
+      accountRef: `acc:${dest.id}`,
+      accountName: dest.name,
+      note: dep.interestRateApr ? `年利率 ${dep.interestRateApr}%` : '定期到期利息',
+    });
+    if (!incRes.ok) return { ok: false, error: incRes.error || '利息入帳失敗' };
+  }
+
+  if (dep.balance <= 0.01) {
+    dep.maturityDate = '';
+  }
+
+  return { ok: true, principalMovedOrig: principalOrig, interestHKD };
+}
+
 

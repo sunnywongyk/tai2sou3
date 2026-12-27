@@ -1,6 +1,6 @@
-# LookUp$ 睇數 v5.0 — Capacitor iOS App Store & Google Play 上架清單
+# LookUp$ 睇數 v5.3 — Capacitor iOS App Store & Google Play 上架清單
 
-本專案核心 UI、IndexedDB v3（含離線 WebP 收據附件）、WebAuthn 生物辨識與檔案匯出已透過 `src/platform/bridge.ts` 完整抽象，打包原生 iOS / Android 時無需改寫業務邏輯。
+本專案核心 UI、IndexedDB v3（含離線 WebP 收據附件與加密 Vault 同步打包）、嚴格 CSP、WebAuthn 生物辨識與檔案匯出已透過 `src/platform/bridge.ts` 完整抽象，打包原生 iOS / Android 時無需改寫業務邏輯。
 
 ## 1. 安裝 Capacitor 原生依賴
 

@@ -165,3 +165,131 @@ export function t(lang: AppLanguage | undefined, key: string): string {
   const code = resolveLanguage(lang);
   return DICT[code][key] || DICT['zh-HK'][key] || key;
 }
+
+/**
+ * Inline bilingual helper for concise, zero-boilerplate Traditional Chinese (HK) / English views.
+ */
+export function tr(lang: AppLanguage | undefined, zhHK: string, en: string): string {
+  return resolveLanguage(lang) === 'en' ? en : zhHK;
+}
+
+const EN_UI_PHRASES: Array<[string, string]> = [
+  // Sheet titles & primary actions
+  ['快速記帳', 'Quick Record'],
+  ['編輯交易', 'Edit Transaction'],
+  ['精明揀卡軍師 · 今餐碌邊張卡？', 'Smart Card Advisor · Best Card'],
+  ['新增戶口', 'Add Account'],
+  ['管理戶口', 'Manage Account'],
+  ['新增香港信用卡', 'Add HK Credit Card'],
+  ['新增信用卡免息分期', 'Add 0% Card Installment'],
+  ['定期到期結算', 'Settle Matured Deposit'],
+  ['功能模組開關（按需要自由簡化）', 'Feature Modules (Customize UI)'],
+  ['自訂主分類與子分類管理', 'Categories & Subcategories'],
+  ['常用 #標籤管理', 'Favorite #Tags'],
+  ['自訂戶口群組管理', 'Custom Account Groups'],
+  ['啟用貨幣篩選', 'Enabled Currencies'],
+  ['個人雲端端對端加密同步（iCloud / Google Drive）', 'E2E Encrypted Cloud Vault (iCloud / Drive)'],
+  ['解密 .t2s.enc 加密 Vault', 'Decrypt .t2s.enc Vault'],
+  ['每月預算、分類結轉與年度儲備基金', 'Monthly Budget, Rollover & Sinking Funds'],
+  ['私隱承諾、資料歸屬與診斷支援', 'Privacy Pledge & Diagnostics'],
+  ['疑似重複戶口檢查', 'Duplicate Account Check'],
+  ['確認銀行 CSV 匯入設定', 'Bank CSV Import Options'],
+  ['設定安全密碼鎖與閒置自動上鎖', 'Set PIN Lock & Auto-Lock'],
+  ['更改安全密碼鎖與閒置時間', 'Change PIN & Auto-Lock'],
+  ['停用 App 安全密碼鎖', 'Disable PIN Lock'],
+  // Common tabs & form labels
+  ['支出', 'Expense'],
+  ['收入', 'Income'],
+  ['轉帳', 'Transfer'],
+  ['還卡數', 'Repay Card'],
+  ['套現', 'Cashout'],
+  ['股票', 'Stocks'],
+  ['交易日期', 'Date'],
+  ['金額（點擊彈出計算機）', 'Amount (Tap for Calculator)'],
+  ['交易貨幣', 'Currency'],
+  ['主分類', 'Category'],
+  ['子分類', 'Subcategory'],
+  ['付款／入帳來源', 'Account / Card'],
+  ['商戶／描述（自動記憶常用分類與卡）', 'Merchant / Title (Auto-memory)'],
+  ['標籤（逗號分隔或點選下方膠囊）', 'Tags (comma-separated or tap below)'],
+  ['結單實扣港幣（選填，外幣用）', 'Statement HKD Billed (Optional)'],
+  ['備註（選填）', 'Note (Optional)'],
+  ['備註', 'Note'],
+  ['拆單多分類', 'Split Categories'],
+  ['AA 夾錢分帳', 'AA Split Bill'],
+  ['代墊待報銷', 'Reimbursable'],
+  ['設為定期交易', 'Make Recurring'],
+  ['存為常用範本', 'Save as Template'],
+  ['儲存記帳', 'Save Entry'],
+  ['儲存並再記一筆', 'Save & Add Another'],
+  ['儲存修改', 'Save Changes'],
+  ['儲存變更', 'Save Changes'],
+  ['複製為今日新交易', 'Duplicate for Today'],
+  ['刪除此交易（移至 30 日回收筒）', 'Delete (Move to 30-Day Trash)'],
+  ['拍照／選取收據', 'Photo / Receipt'],
+  ['更換收據', 'Replace Receipt'],
+  ['附加收據', 'Attach Receipt'],
+  ['移除', 'Remove'],
+  ['取消', 'Cancel'],
+  ['確認刪除', 'Confirm Delete'],
+  ['已對帳核對', 'Reconciled'],
+  ['待報銷', 'Reimbursable'],
+  ['已收回報銷', 'Reimbursed'],
+  ['+ 新增戶口', '+ Add Account'],
+  ['+ 新增信用卡', '+ Add Card'],
+  ['+ 新增分類', '+ Add Split'],
+  ['+ 新增', '+ Add'],
+  ['精簡記帳（新手試用）', 'Lite Mode (Starter)'],
+  ['標準理財', 'Standard Finance'],
+  ['全功能專業版', 'Full Pro Mode'],
+  ['一鍵本息轉回銀行戶口', 'Transfer Principal & Interest to Bank'],
+  ['一鍵加密覆寫同步', 'One-Tap Encrypted Sync'],
+  ['選擇位置並加密儲存 .t2s.enc', 'Choose Location & Save .t2s.enc'],
+  ['智慧合併兩機紀錄（保留本機＋併入新交易，推薦）', 'Smart Merge Both Devices (Recommended)'],
+  ['完整覆蓋還原（以備份檔完全取代本機）', 'Overwrite Local Data with Backup'],
+  ['用此卡記帳', 'Use This Card'],
+  ['預計消費金額', 'Estimated Spend'],
+  ['簽帳幣種', 'Currency'],
+  ['消費分類', 'Category'],
+  ['商戶關鍵字（選填）', 'Merchant Keyword (Optional)'],
+  ['戶口名稱', 'Account Name'],
+  ['戶口自訂群組', 'Custom Account Group'],
+  ['定期年利率 APR (%)', 'Fixed Deposit APR (%)'],
+  ['到期日', 'Maturity Date'],
+  ['幣種', 'Currency'],
+  ['刪除', 'Delete'],
+  ['重命名', 'Rename'],
+];
+
+export function localizeTextForEnglish(text: string): string {
+  if (!text) return text;
+  const trimmed = text.trim();
+  for (const [zh, en] of EN_UI_PHRASES) {
+    if (trimmed === zh) return text.replace(zh, en);
+  }
+  let out = text;
+  for (const [zh, en] of EN_UI_PHRASES) {
+    if (zh.length >= 4 && out.includes(zh)) {
+      out = out.split(zh).join(en);
+    }
+  }
+  return out;
+}
+
+/**
+ * Safely translates static UI text nodes (never touching input values or custom data attributes)
+ * inside mounted modal sheets when the user selects English.
+ */
+export function localizeElementTreeForEnglish(root: HTMLElement): void {
+  if (typeof document === 'undefined' || typeof NodeFilter === 'undefined') return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node: Node | null = walker.nextNode();
+  while (node) {
+    const parentTag = node.parentElement?.tagName;
+    if (parentTag !== 'SCRIPT' && parentTag !== 'STYLE' && parentTag !== 'CODE' && node.nodeValue) {
+      const next = localizeTextForEnglish(node.nodeValue);
+      if (next !== node.nodeValue) node.nodeValue = next;
+    }
+    node = walker.nextNode();
+  }
+}

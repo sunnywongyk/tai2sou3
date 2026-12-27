@@ -449,3 +449,98 @@ export function mergeHoldingsByTicker(holdings: Holding[]): MergedHolding[] {
   }
   return [...byTicker.values()];
 }
+
+export const BUILTIN_STOCK_DICT: Record<string, string> = {
+  // HK Blue Chips & High-Dividend ETFs
+  '0001.HK': '長和',
+  '0002.HK': '中電控股',
+  '0003.HK': '香港中華煤氣',
+  '0005.HK': '滙豐控股',
+  '0006.HK': '電能實業',
+  '0011.HK': '恒生銀行',
+  '0016.HK': '新鴻基地產',
+  '0027.HK': '銀河娛樂',
+  '0066.HK': '港鐵公司',
+  '0388.HK': '香港交易所',
+  '0700.HK': '騰訊控股',
+  '0823.HK': '領展房產基金',
+  '0883.HK': '中國海洋石油',
+  '0939.HK': '建設銀行',
+  '0941.HK': '中國移動',
+  '1211.HK': '比亞迪股份',
+  '1299.HK': '友邦保險',
+  '1398.HK': '工商銀行',
+  '1810.HK': '小米集團',
+  '2318.HK': '中國平安',
+  '2388.HK': '中銀香港',
+  '2800.HK': '盈富基金',
+  '2828.HK': '恒生中國企業 ETF',
+  '3033.HK': '南方恒生科技 ETF',
+  '3067.HK': '安碩恒生科技 ETF',
+  '3110.HK': 'GX 恒生高股息率 ETF',
+  '3416.HK': 'A GX 國指備兌 ETF',
+  '3690.HK': '美團',
+  '3988.HK': '中國銀行',
+  '9618.HK': '京東集團',
+  '9888.HK': '百度集團',
+  '9988.HK': '阿里巴巴',
+  // US Mega-Cap & Popular ETFs
+  AAPL: 'Apple 蘋果',
+  MSFT: 'Microsoft 微軟',
+  NVDA: 'NVIDIA 英偉達',
+  GOOGL: 'Alphabet (Google)',
+  GOOG: 'Alphabet (Google)',
+  AMZN: 'Amazon 亞馬遜',
+  META: 'Meta Platforms',
+  TSLA: 'Tesla 特斯拉',
+  TSM: '台積電 ADR',
+  BRK: 'Berkshire Hathaway',
+  'BRK.B': 'Berkshire Hathaway B',
+  JPM: 'JPMorgan Chase',
+  V: 'Visa',
+  MA: 'Mastercard',
+  VOO: 'Vanguard S&P 500 ETF',
+  SPY: 'SPDR S&P 500 ETF',
+  QQQ: 'Invesco QQQ (Nasdaq 100)',
+  QQQM: 'Invesco Nasdaq 100 ETF',
+  VTI: 'Vanguard Total US Stock',
+  VT: 'Vanguard Total World Stock',
+  SCHD: 'Schwab US Dividend ETF',
+  TLT: 'iShares 20+ Year Treasury',
+  SGOV: 'iShares 0-3M Treasury ETF',
+  IBIT: 'iShares Bitcoin Trust',
+  // EU / UK / JP Staples
+  'NESN.SW': 'Nestlé 雀巢',
+  'ASML.AS': 'ASML 艾司摩爾',
+  'MC.PA': 'LVMH',
+  'AZN.L': 'AstraZeneca',
+  '7203.T': 'Toyota 豐田汽車',
+  '9984.T': 'SoftBank 軟銀',
+};
+
+export function lookupStockName(
+  state: { holdings?: Array<{ ticker: string; name?: string }>; customStockNames?: Record<string, string> },
+  rawTicker: string
+): string | null {
+  const norm = normalizeTicker(rawTicker);
+  if (!norm) return null;
+  if (state.customStockNames?.[norm]) return state.customStockNames[norm];
+  const fromHoldings = (state.holdings || []).find(
+    (h) => normalizeTicker(h.ticker) === norm && h.name && h.name.toUpperCase() !== norm
+  );
+  if (fromHoldings?.name) return fromHoldings.name;
+  if (BUILTIN_STOCK_DICT[norm]) return BUILTIN_STOCK_DICT[norm];
+  return null;
+}
+
+export function rememberStockName(
+  state: { customStockNames?: Record<string, string> },
+  rawTicker: string,
+  name: string
+): void {
+  const norm = normalizeTicker(rawTicker);
+  const cleanName = String(name || '').trim();
+  if (!norm || !cleanName || cleanName.toUpperCase() === norm) return;
+  if (!state.customStockNames) state.customStockNames = {};
+  state.customStockNames[norm] = cleanName;
+}

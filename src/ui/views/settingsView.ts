@@ -172,15 +172,16 @@ export function renderSettingsView(
           </div>
           <p class="muted" style="margin:0">所有進階功能均可於「功能模組開關」自由啟閉（支援一鍵「精簡記帳」新手試用模式）。</p>
           <div class="row-gap" style="margin-top:4px;flex-wrap:wrap">
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-categories-sheet">${svgIcon('tag', 'xs')}<span>分類與子分類</span></button>
-            ${tagsEnabled ? `<button type="button" class="btn btn-secondary btn-sm" data-action="open-tags-sheet">${svgIcon('tag', 'xs')}<span>常用標籤 (${state.tags.length})</span></button>` : ''}
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-templates-sheet">${svgIcon('bolt', 'xs')}<span>常用範本 (${state.quickTemplates.length})</span></button>
-            ${isFeatureEnabled(state, 'stocks') ? `<button type="button" class="btn btn-secondary btn-sm" data-action="open-brokers-sheet">${svgIcon('broker', 'xs')}<span>券商費率 (${state.brokers.length})</span></button>` : ''}
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-currencies-sheet">${svgIcon('globe', 'xs')}<span>啟用貨幣 (${activeCurrenciesCount}/${ALL_CURRENCIES.length})</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-categories-sheet">${svgIcon('tag', 'xs')}<span>${lang === 'en' ? 'Categories' : '分類與子分類'}</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-account-groups-sheet">${svgIcon('wallet', 'xs')}<span>${lang === 'en' ? `Account Groups (${(state.accountGroups || []).length})` : `戶口群組 (${(state.accountGroups || []).length})`}</span></button>
+            ${tagsEnabled ? `<button type="button" class="btn btn-secondary btn-sm" data-action="open-tags-sheet">${svgIcon('tag', 'xs')}<span>${lang === 'en' ? `Tags (${state.tags.length})` : `常用標籤 (${state.tags.length})`}</span></button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-templates-sheet">${svgIcon('bolt', 'xs')}<span>${lang === 'en' ? `Templates (${state.quickTemplates.length})` : `常用範本 (${state.quickTemplates.length})`}</span></button>
+            ${isFeatureEnabled(state, 'stocks') ? `<button type="button" class="btn btn-secondary btn-sm" data-action="open-brokers-sheet">${svgIcon('broker', 'xs')}<span>${lang === 'en' ? `Brokers (${state.brokers.length})` : `券商費率 (${state.brokers.length})`}</span></button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-currencies-sheet">${svgIcon('globe', 'xs')}<span>${lang === 'en' ? `Currencies (${activeCurrenciesCount}/${ALL_CURRENCIES.length})` : `啟用貨幣 (${activeCurrenciesCount}/${ALL_CURRENCIES.length})`}</span></button>
             ${isFeatureEnabled(state, 'applePayShortcut') ? `<button type="button" class="btn btn-secondary btn-sm" data-action="open-apple-pay-sheet">${svgIcon('smartphone', 'xs')}<span>${escapeHtml(t(lang, 'applePayBtn'))}</span></button>` : ''}
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-duplicate-accounts-sheet">${svgIcon('check', 'xs')}<span>檢查重複戶口${dupCount > 0 ? ` (${dupCount})` : ''}</span></button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-csv-import">${svgIcon('file', 'xs')}<span>CSV 匯入</span></button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="export-all-csv">${svgIcon('table', 'xs')}<span>匯出全部流水 CSV</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-duplicate-accounts-sheet">${svgIcon('check', 'xs')}<span>${lang === 'en' ? 'Duplicate Check' : '檢查重複戶口'}${dupCount > 0 ? ` (${dupCount})` : ''}</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="trigger-csv-import">${svgIcon('file', 'xs')}<span>${lang === 'en' ? 'Import CSV' : 'CSV 匯入'}</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="export-all-csv">${svgIcon('table', 'xs')}<span>${lang === 'en' ? 'Export All CSV' : '匯出全部流水 CSV'}</span></button>
             <input id="csv-file-input" type="file" accept=".csv,text/csv" class="hidden" />
           </div>
         </section>
@@ -190,25 +191,25 @@ export function renderSettingsView(
           subEnabled
             ? `<section class="card stack-sm">
                 <div class="row-between">
-                  <h2 class="section-title">定期交易排程（${state.recurringTransactions.length}）</h2>
-                  <button type="button" class="btn btn-primary btn-sm" data-action="open-add-recurring">+ 新增定期</button>
+                  <h2 class="section-title">${lang === 'en' ? `Recurring Schedules (${state.recurringTransactions.length})` : `定期交易排程（${state.recurringTransactions.length}）`}</h2>
+                  <button type="button" class="btn btn-primary btn-sm" data-action="open-add-recurring">${lang === 'en' ? '+ Add Recurring' : '+ 新增定期'}</button>
                 </div>
                 ${
                   state.recurringTransactions.length === 0
-                    ? `<div class="muted">尚未設定定期交易（支援每日／每週／每月／每年及指定重覆次數）。</div>`
+                    ? `<div class="muted">${lang === 'en' ? 'No recurring transactions yet (supports daily, weekly, monthly, yearly & repeat counts).' : '尚未設定定期交易（支援每日／每週／每月／每年及指定重覆次數）。'}</div>`
                     : state.recurringTransactions
                         .map(
                           (r) => `
                         <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:13px;flex-wrap:wrap">
                           <div>
-                            <strong>${escapeHtml(r.title)}</strong>${r.paused ? ` <span class="badge warning">已暫停</span>` : ''}
-                            <div class="muted">${r.frequency} · 下次 ${r.nextDate || '已完成'}${r.endMode === 'count' ? ` · ${r.postedCount}/${r.totalCount} 次` : ''}</div>
+                            <strong>${escapeHtml(r.title)}</strong>${r.paused ? ` <span class="badge warning">${lang === 'en' ? 'Paused' : '已暫停'}</span>` : ''}
+                            <div class="muted">${r.frequency} · ${lang === 'en' ? 'Next' : '下次'} ${r.nextDate || (lang === 'en' ? 'Done' : '已完成')}${r.endMode === 'count' ? ` · ${r.postedCount}/${r.totalCount}` : ''}</div>
                           </div>
                           <div class="row-gap">
                             <span class="tabular-nums" style="font-weight:700">${formatMoney(r.amount, { respectPrivacy: false })}</span>
-                            <button type="button" class="btn btn-sm btn-secondary" data-edit-recurring="${escapeHtml(r.id)}">編輯</button>
-                            <button type="button" class="btn btn-sm btn-secondary" data-toggle-recurring="${escapeHtml(r.id)}">${r.paused ? '恢復' : '暫停'}</button>
-                            <button type="button" class="btn btn-sm btn-danger-soft" data-delete-recurring="${escapeHtml(r.id)}">刪除</button>
+                            <button type="button" class="btn btn-sm btn-secondary" data-edit-recurring="${escapeHtml(r.id)}">${lang === 'en' ? 'Edit' : '編輯'}</button>
+                            <button type="button" class="btn btn-sm btn-secondary" data-toggle-recurring="${escapeHtml(r.id)}">${r.paused ? (lang === 'en' ? 'Resume' : '恢復') : (lang === 'en' ? 'Pause' : '暫停')}</button>
+                            <button type="button" class="btn btn-sm btn-danger-soft" data-delete-recurring="${escapeHtml(r.id)}">${lang === 'en' ? 'Delete' : '刪除'}</button>
                           </div>
                         </div>`
                         )
@@ -221,8 +222,8 @@ export function renderSettingsView(
         <!-- FX Manual Locks & Live Sync -->
         <section class="card stack-sm">
           <div class="row-between">
-            <h2 class="section-title">即時匯率與手動鎖定</h2>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-fx-sheet">${svgIcon('globe', 'xs')}<span>同步／鎖定匯率</span></button>
+            <h2 class="section-title">${lang === 'en' ? 'Live FX Rates & Manual Locks' : '即時匯率與手動鎖定'}</h2>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-fx-sheet">${svgIcon('globe', 'xs')}<span>${lang === 'en' ? 'Sync / Lock FX' : '同步／鎖定匯率'}</span></button>
           </div>
           <div class="row-gap">
             ${(['USD', 'CNY', 'JPY', 'EUR', 'GBP', 'CHF'] as const)
@@ -239,10 +240,13 @@ export function renderSettingsView(
       <!-- 30-day Recycle Bin & 7 Rolling Local Snapshots -->
       <div class="grid-2">
         <section class="card stack-sm">
-          <h2 class="section-title inline-icon-label">${svgIcon('trash', 'sm')}<span>30 日交易回收筒（${state.deletedTransactions.length}）</span></h2>
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <h2 class="section-title inline-icon-label">${svgIcon('trash', 'sm')}<span>${lang === 'en' ? `30-Day Recycle Bin (${state.deletedTransactions.length})` : `30 日交易回收筒（${state.deletedTransactions.length}）`}</span></h2>
+            ${state.deletedTransactions.length > 0 ? `<button type="button" class="btn btn-sm btn-danger-soft" data-action="clear-trash">${lang === 'en' ? 'Empty Trash' : '清空回收筒'}</button>` : ''}
+          </div>
           ${
             state.deletedTransactions.length === 0
-              ? `<div class="muted">回收筒為空。誤刪任何交易均可在此一鍵還原。</div>`
+              ? `<div class="muted">${lang === 'en' ? 'Recycle bin is empty. Soft-deleted transactions can be restored here within 30 days.' : '回收筒為空。誤刪任何交易均可在此一鍵還原。'}</div>`
               : state.deletedTransactions
                   .slice(0, 8)
                   .map(
@@ -252,7 +256,7 @@ export function renderSettingsView(
                       <strong>${escapeHtml(d.title)}</strong>
                       <div class="muted">${escapeHtml(d.date)} · ${formatMoney(d.amountHKD, { respectPrivacy: false })}</div>
                     </div>
-                    <button type="button" class="btn btn-sm btn-primary" data-restore-tx="${escapeHtml(d.id)}">還原</button>
+                    <button type="button" class="btn btn-sm btn-primary" data-restore-tx="${escapeHtml(d.id)}">${lang === 'en' ? 'Restore' : '還原'}</button>
                   </div>`
                   )
                   .join('')
@@ -260,19 +264,19 @@ export function renderSettingsView(
         </section>
 
         <section class="card stack-sm">
-          <h2 class="section-title inline-icon-label">${svgIcon('clock', 'sm')}<span>本機自動還原點（近 ${opts.snapshots.length} 個快照）</span></h2>
+          <h2 class="section-title inline-icon-label">${svgIcon('clock', 'sm')}<span>${lang === 'en' ? `Local Auto Snapshots (${opts.snapshots.length})` : `本機自動還原點（近 ${opts.snapshots.length} 個快照）`}</span></h2>
           ${
             opts.snapshots.length === 0
-              ? `<div class="muted">每次重大變動（匯入、清空前、加密備份）會自動保留本機快照。</div>`
+              ? `<div class="muted">${lang === 'en' ? 'Snapshots are saved automatically before imports, wipes, and encrypted backups.' : '每次重大變動（匯入、清空前、加密備份）會自動保留本機快照。'}</div>`
               : opts.snapshots
                   .map(
                     (s) => `
                   <div class="row-between" style="padding:7px 0;border-bottom:1px solid var(--border-subtle);font-size:12px">
                     <div>
                       <strong>${escapeHtml(s.reason)}</strong>
-                      <div class="muted">${escapeHtml(s.savedAt.replace('T', ' ').slice(0, 16))} · ${s.txCount} 筆交易</div>
+                      <div class="muted">${escapeHtml(s.savedAt.replace('T', ' ').slice(0, 16))} · ${s.txCount} ${lang === 'en' ? 'tx' : '筆交易'}</div>
                     </div>
-                    <button type="button" class="btn btn-sm btn-secondary" data-restore-snapshot="${escapeHtml(s.id)}">回復此點</button>
+                    <button type="button" class="btn btn-sm btn-secondary" data-restore-snapshot="${escapeHtml(s.id)}">${lang === 'en' ? 'Rollback' : '回復此點'}</button>
                   </div>`
                   )
                   .join('')
@@ -282,12 +286,12 @@ export function renderSettingsView(
 
       <section class="card row-between" style="flex-wrap:wrap">
         <div>
-          <strong style="color:var(--danger)">危險區域：清空或重置示範數據</strong>
-          <div class="muted">所有危險操作均會先建立本機快照並使用 App 內二次確認。</div>
+          <strong style="color:var(--danger)">${lang === 'en' ? 'Danger Zone: Reset or Demo Data' : '危險區域：清空或重置示範數據'}</strong>
+          <div class="muted">${lang === 'en' ? 'Every destructive action creates a local snapshot first and requires confirmation.' : '所有危險操作均會先建立本機快照並使用 App 內二次確認。'}</div>
         </div>
         <div class="row-gap">
-          <button type="button" class="btn btn-secondary btn-sm" data-action="load-demo">載入示範帳本</button>
-          <button type="button" class="btn btn-danger-soft btn-sm" data-action="clear-all-data">清空全部資料</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="load-demo">${lang === 'en' ? 'Load HK Demo' : '載入示範帳本'}</button>
+          <button type="button" class="btn btn-danger-soft btn-sm" data-action="clear-all-data">${lang === 'en' ? 'Clear All Data' : '清空全部資料'}</button>
         </div>
       </section>
     </div>

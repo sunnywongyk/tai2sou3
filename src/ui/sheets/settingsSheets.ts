@@ -9,6 +9,7 @@ import {
   applyFeatureTogglePreset,
   buildDeidentifiedDiagnostics,
   findDuplicateAccounts,
+  renameMainCategory,
   type FeaturePresetId,
   type FeatureToggleKey,
 } from '../../core/ledger.ts';
@@ -219,9 +220,12 @@ export function openCategoriesManagerSheet(ctx: AppContext): void {
       .map(
         ([cat, subs]) => `
         <div class="card stack-sm" style="padding:10px 12px;gap:8px">
-          <div class="row-between">
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
             <strong>${escapeHtml(cat)} <span class="badge">${flow === 'income' ? '收入' : '支出'}</span></strong>
-            <button type="button" class="btn btn-sm btn-danger-soft" data-del-cat="${flow}|${escapeHtml(cat)}">刪除主分類</button>
+            <div class="row-gap" style="gap:6px">
+              <button type="button" class="btn btn-sm btn-secondary" data-rename-cat="${flow}|${escapeHtml(cat)}">重命名</button>
+              <button type="button" class="btn btn-sm btn-danger-soft" data-del-cat="${flow}|${escapeHtml(cat)}">刪除</button>
+            </div>
           </div>
           <div class="row-gap" style="flex-wrap:wrap;gap:6px">
             ${
@@ -311,17 +315,73 @@ export function openCategoriesManagerSheet(ctx: AppContext): void {
         });
       });
 
+      panel.querySelectorAll<HTMLElement>('[data-rename-cat]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const [flowRaw, oldName] = (b.dataset.renameCat || '').split('|');
+          const flow = flowRaw === 'income' ? 'income' : 'expense';
+          ctx.openSheet(
+            `重命名主分類 · ${oldName}`,
+            `
+              <form id="sheet-rename-cat-form" class="stack-md">
+                <p class="muted" style="margin:0">所有使用「${escapeHtml(oldName)}」的歷史交易、拆單項目、預算與定期排程將會自動同步更新。</p>
+                <label class="field">
+                  <span class="field-label">新分類名稱</span>
+                  <input class="input" name="newName" value="${escapeHtml(oldName)}" required />
+                </label>
+                <button type="submit" class="btn btn-primary btn-block">確認重命名</button>
+              </form>
+            `,
+            (rPanel) => {
+              rPanel.querySelector<HTMLFormElement>('#sheet-rename-cat-form')?.addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                const nextName = String(new FormData(ev.target as HTMLFormElement).get('newName') || '').trim();
+                const res = renameMainCategory(ctx.getState(), flow, oldName, nextName);
+                if (!res.ok) {
+                  ctx.showToast(res.error || '重命名失敗', { isError: true });
+                  return;
+                }
+                await ctx.persist();
+                ctx.render();
+                openCategoriesManagerSheet(ctx);
+                ctx.showToast(`已將「${oldName}」改名為「${nextName}」（同步更新 ${res.updatedTxCount || 0} 筆交易）`);
+              });
+            }
+          );
+        });
+      });
+
       panel.querySelectorAll<HTMLElement>('[data-del-cat]').forEach((b) => {
         b.addEventListener('click', async () => {
-          const [flow, name] = (b.dataset.delCat || '').split('|');
+          const [flowRaw, name] = (b.dataset.delCat || '').split('|');
+          const flow = flowRaw === 'income' ? 'income' : 'expense';
           const map = flow === 'income' ? s.customIncomeCategories : s.customCategories;
           if (Object.keys(map).length <= 1) {
             ctx.showToast('至少須保留一個主分類', { isError: true });
             return;
           }
-          delete map[name];
-          await ctx.persist();
-          openCategoriesManagerSheet(ctx);
+          const fallback = Object.keys(map).find((k) => k === '其他' && k !== name) || Object.keys(map).find((k) => k !== name) || '其他';
+          const affected = s.transactions.filter((t) => (flow === 'income' ? t.type === 'income' : t.type === 'expense') && t.category === name).length;
+          ctx.openConfirmSheet({
+            title: `確定刪除主分類「${name}」？`,
+            message: affected > 0 ? `共有 ${affected} 筆歷史交易使用此分類，刪除後將安全歸類至「${fallback}」。` : '刪除後可隨時重新新增。',
+            confirmLabel: '確認刪除',
+            danger: true,
+            onConfirm: async () => {
+              if (affected > 0) {
+                for (const t of s.transactions) {
+                  if ((flow === 'income' ? t.type === 'income' : t.type === 'expense') && t.category === name) {
+                    t.category = fallback;
+                  }
+                }
+              }
+              delete map[name];
+              if (flow === 'expense') delete s.budgets.categories[name];
+              await ctx.persist();
+              ctx.render();
+              openCategoriesManagerSheet(ctx);
+              ctx.showToast(`已刪除分類「${name}」`);
+            },
+          });
         });
       });
     }
@@ -672,9 +732,14 @@ export function openDisablePinSheet(ctx: AppContext): void {
 
 let sessionVaultPassphrase = '';
 
+export function clearSessionVaultPassphrase(): void {
+  sessionVaultPassphrase = '';
+}
+
 export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): void {
   const s = ctx.getState();
   const boundName = getBoundVaultFilename();
+  const receiptCount = s.transactions.filter((t) => Boolean(t.receiptAttachmentId)).length;
   ctx.openSheet(
     '個人雲端端對端加密同步（iCloud / Google Drive）',
     `
@@ -684,8 +749,12 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
         </p>
         ${hasBoundVaultHandle() && !rebind ? `<div class="badge positive">已綁定雲端檔案：${escapeHtml(boundName || '')}</div>` : ''}
         <label class="field">
-          <span class="field-label">加密密碼（至少 4 字元；同次開啟僅暫存於記憶體，關閉即清除）</span>
+          <span class="field-label">加密密碼（至少 4 字元；上鎖或關閉頁籤立即清除記憶體）</span>
           <input class="input" name="pass" type="password" minlength="4" value="${escapeHtml(sessionVaultPassphrase)}" required />
+        </label>
+        <label class="row-gap" style="font-size:13px;cursor:pointer">
+          <input type="checkbox" name="includeAttachments" checked />
+          <span>連同本機收據相片一併加密打包（目前 ${receiptCount} 張）</span>
         </label>
         <button type="submit" class="btn btn-primary btn-block">${svgIcon('keyLock', 'xs')}<span>${hasBoundVaultHandle() && !rebind ? '一鍵加密覆寫同步' : '選擇位置並加密儲存 .t2s.enc'}</span></button>
       </form>
@@ -693,9 +762,12 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
     (panel) => {
       panel.querySelector<HTMLFormElement>('#sheet-vault-exp')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        const pass = String(new FormData(ev.target as HTMLFormElement).get('pass') || '');
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const pass = String(fd.get('pass') || '');
+        const includeAttachments = fd.get('includeAttachments') === 'on';
         try {
-          const out = await buildEncryptedCloudVault(s, pass);
+          const attachments = includeAttachments ? await ctx.storage.exportAllAttachments() : undefined;
+          const out = await buildEncryptedCloudVault(s, pass, attachments);
           const saved = await saveVaultToPersonalCloud(out.filename, out.jsonString, rebind);
           sessionVaultPassphrase = pass;
           s.lastBackupAt = new Date().toISOString();
@@ -705,12 +777,13 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
           await ctx.persist('匯出加密 Vault 備份');
           ctx.closeSheet();
           ctx.render();
+          const attNote = attachments && Object.keys(attachments).length > 0 ? `（含 ${Object.keys(attachments).length} 張收據）` : '';
           ctx.showToast(
             saved.mode === 'fs-access'
-              ? `已直接加密同步至檔案：${saved.filename}`
+              ? `已直接加密同步至檔案：${saved.filename}${attNote}`
               : saved.mode === 'capacitor-share' || saved.mode === 'web-share'
-              ? `已透過原生分享匯出加密 Vault：${saved.filename}`
-              : `已下載加密 Vault：${saved.filename}`
+              ? `已透過原生分享匯出加密 Vault：${saved.filename}${attNote}`
+              : `已下載加密 Vault：${saved.filename}${attNote}`
           );
         } catch (err) {
           if ((err as Error)?.name === 'AbortError') return;
@@ -736,7 +809,7 @@ export async function handleVaultFileImport(ctx: AppContext, rawText: string): P
           ${conflictNote}
           <div class="card" style="background:var(--bg-surface-muted);padding:12px;font-size:13px">
             <strong>備份檔內容預覽</strong>
-            <div class="muted" style="margin-top:4px">${preview.accountCount} 個戶口 · ${preview.cardCount} 張信用卡 · ${preview.txCount} 筆交易 · ${preview.holdingCount} 隻持倉</div>
+            <div class="muted" style="margin-top:4px">${preview.accountCount} 個戶口 · ${preview.cardCount} 張信用卡 · ${preview.txCount} 筆交易 · ${preview.holdingCount} 隻持倉${preview.attachmentCount > 0 ? ` · ${preview.attachmentCount} 張收據相片` : ''}</div>
             <div class="muted" style="margin-top:2px">匯出時間：${escapeHtml(preview.exportedAt.replace('T', ' ').slice(0, 16))}</div>
           </div>
           <p class="muted" style="margin:0">操作前會自動為現有本機帳本建立一個還原點快照。</p>
@@ -752,24 +825,32 @@ export async function handleVaultFileImport(ctx: AppContext, rawText: string): P
         panel.querySelector('[data-vault-merge]')?.addEventListener('click', async () => {
           await ctx.storage.createRollingSnapshot(ctx.getState(), '智慧合併備份前自動快照');
           const res = mergeVaultStates(ctx.getState(), preview.state);
+          const restoredAtt = await ctx.storage.importAttachments(preview.attachments, false);
           res.merged.cloudSync.lastSyncAt = new Date().toISOString();
+          res.merged.cloudSync.unsyncedChangesCount = 0;
           ctx.setState(res.merged);
           ctx.applyTheme(res.merged.generalSettings.theme);
           await ctx.persist('完成雙機 Vault 智慧合併');
           ctx.closeSheet();
           ctx.render();
-          ctx.showToast(`智慧合併完成：新增 ${res.addedTx} 筆、更新 ${res.updatedTx} 筆交易（已重算全部結餘）`);
+          ctx.showToast(
+            `智慧合併完成：新增 ${res.addedTx} 筆、更新 ${res.updatedTx} 筆交易${restoredAtt > 0 ? `、匯入 ${restoredAtt} 張收據` : ''}`
+          );
         });
 
         panel.querySelector('[data-vault-overwrite]')?.addEventListener('click', async () => {
           await ctx.storage.createRollingSnapshot(ctx.getState(), '匯入備份前自動快照');
+          const restoredAtt = await ctx.storage.importAttachments(preview.attachments, preview.attachmentCount > 0);
           preview.state.cloudSync.lastSyncAt = new Date().toISOString();
+          preview.state.cloudSync.unsyncedChangesCount = 0;
           ctx.setState(preview.state);
           ctx.applyTheme(preview.state.generalSettings.theme);
           await ctx.persist('完成 Vault 備份還原');
           ctx.closeSheet();
           ctx.render();
-          ctx.showToast(`已成功還原 ${preview.txCount} 筆交易（兼容 v3/v4 格式）`);
+          ctx.showToast(
+            `已成功還原 ${preview.txCount} 筆交易${restoredAtt > 0 ? `與 ${restoredAtt} 張收據相片` : ''}（兼容 v3/v4/v5 格式）`
+          );
         });
       }
     );
@@ -1222,6 +1303,72 @@ export function openDuplicateAccountsSheet(ctx: AppContext): void {
         btn.addEventListener('click', () => {
           const accId = btn.dataset.manageDupAcc || '';
           if (accId) openEditAccountSheet(ctx, accId);
+        });
+      });
+    }
+  );
+}
+
+export function openAccountGroupsSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const groups = s.accountGroups || [];
+  const countInGroup = (gid: string) => s.accounts.filter((a) => a.groupId === gid).length;
+
+  ctx.openSheet(
+    '自訂戶口群組管理',
+    `
+      <div class="stack-md">
+        <p class="muted" style="margin:0">自訂資產頁的戶口分組（例如：香港日常、離岸戶口、家庭共同儲蓄），再於各戶口「管理」頁指定所屬群組。</p>
+        <form id="sheet-add-acc-group" class="row-gap" style="gap:8px">
+          <input class="input" name="groupName" placeholder="輸入新群組名稱（如：離岸資產）" style="flex:1" required />
+          <button type="submit" class="btn btn-primary btn-sm">+ 新增</button>
+        </form>
+        <div class="stack-sm">
+          ${groups
+            .map(
+              (g) => `
+            <div class="row-between card" style="padding:10px 12px">
+              <div>
+                <strong>${escapeHtml(g.name)}</strong>
+                <span class="muted" style="margin-left:6px">${countInGroup(g.id)} 個戶口</span>
+              </div>
+              ${
+                groups.length > 1
+                  ? `<button type="button" class="btn btn-sm btn-danger-soft" data-del-acc-group="${escapeHtml(g.id)}">刪除</button>`
+                  : `<span class="badge">預設</span>`
+              }
+            </div>`
+            )
+            .join('')}
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-add-acc-group')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const name = String(new FormData(ev.target as HTMLFormElement).get('groupName') || '').trim();
+        if (!name) return;
+        if (!s.accountGroups.some((g) => g.name === name)) {
+          s.accountGroups.push({ id: createUniqueId('grp'), name });
+          await ctx.persist();
+          ctx.render();
+          ctx.showToast(`已新增戶口群組「${name}」`);
+        }
+        openAccountGroupsSheet(ctx);
+      });
+
+      panel.querySelectorAll<HTMLElement>('[data-del-acc-group]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const gid = btn.dataset.delAccGroup || '';
+          if (s.accountGroups.length <= 1) return;
+          s.accountGroups = s.accountGroups.filter((g) => g.id !== gid);
+          for (const a of s.accounts) {
+            if (a.groupId === gid) delete a.groupId;
+          }
+          await ctx.persist();
+          ctx.render();
+          openAccountGroupsSheet(ctx);
+          ctx.showToast('已刪除戶口群組（原戶口已回歸預設分類）');
         });
       });
     }

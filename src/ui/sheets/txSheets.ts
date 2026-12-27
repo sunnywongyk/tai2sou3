@@ -12,13 +12,41 @@ import {
 } from '../../core/money.ts';
 import { commitTransaction, duplicateTransaction, editTransaction, isFeatureEnabled, softDeleteTransaction } from '../../core/ledger.ts';
 import { computeCardRebate } from '../../core/cards.ts';
-import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, normalizeTicker } from '../../core/stocks.ts';
+import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, lookupStockName, normalizeTicker, rememberStockName } from '../../core/stocks.ts';
 import { addRecurringDate, saveRecurringSchedule } from '../../core/recurring.ts';
 import { buildMerchantMemory, findMerchantMemory, settleSplitBillPeerShare } from '../../core/merchantMemory.ts';
 import { compressReceiptImageToWebP } from '../../core/storage.ts';
 import { triggerHapticLight } from '../../platform/bridge.ts';
 import { accountTypeTag, svgIcon } from '../icons.ts';
 import { openAddAccountSheet, openAddCardSheet } from './entitySheets.ts';
+
+function openReceiptLightbox(dataUrl: string): void {
+  if (!dataUrl || typeof document === 'undefined') return;
+  const overlay = document.createElement('div');
+  overlay.className = 'receipt-lightbox';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', '收據相片放大檢視');
+  overlay.innerHTML = `
+    <div class="receipt-lightbox-toolbar">
+      <a class="btn btn-sm btn-secondary" href="${escapeHtml(dataUrl)}" download="lookup_receipt_${getLocalDateStr()}.webp">下載圖片</a>
+      <button type="button" class="btn btn-sm btn-primary" data-close-lightbox>關閉</button>
+    </div>
+    <img src="${escapeHtml(dataUrl)}" alt="收據原圖" class="receipt-lightbox-img" />
+  `;
+  const close = () => {
+    overlay.remove();
+    window.removeEventListener('keydown', onKey);
+  };
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key === 'Escape') close();
+  };
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay || (ev.target as HTMLElement).closest('[data-close-lightbox]')) close();
+  });
+  window.addEventListener('keydown', onKey);
+  document.body.appendChild(overlay);
+}
 
 export interface AddTxInitialOptions {
   mode?: 'expense' | 'income' | 'transfer' | 'repay' | 'cashout' | 'stock';
@@ -38,6 +66,7 @@ export function openAddTxSheet(
   const state = ctx.getState();
   const stocksEnabled = isFeatureEnabled(state, 'stocks');
   const tagsEnabled = isFeatureEnabled(state, 'tags');
+  const notesEnabled = isFeatureEnabled(state, 'notes');
   const subEnabled = isFeatureEnabled(state, 'subscription');
   const splitCatEnabled = isFeatureEnabled(state, 'splitCategory');
   const receiptPhotosEnabled = isFeatureEnabled(state, 'receiptPhotos');
@@ -174,6 +203,14 @@ export function openAddTxSheet(
             </label>
           </div>
           ${presetTagChipsHtml}
+          ${
+            notesEnabled
+              ? `<label class="field">
+                  <span class="field-label">備註（選填）</span>
+                  <input class="input" name="note" placeholder="例如：與朋友食飯、保養單號、報銷說明" />
+                </label>`
+              : `<input type="hidden" name="note" value="" />`
+          }
           <div class="chart-tooltip-bar" data-live-tx-preview>輸入金額以即時試算折算港幣、外幣費與信用卡回贈</div>
           <div class="row-gap" style="flex-wrap:wrap">
             <label class="row-gap ${splitCatEnabled ? '' : 'hidden'}" style="font-size:13px;cursor:pointer" data-split-cat-toggle-wrap>
@@ -229,14 +266,14 @@ export function openAddTxSheet(
             receiptPhotosEnabled
               ? `<div data-receipt-wrap class="stack-sm" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
                   <div class="row-between" style="flex-wrap:wrap;gap:6px">
-                    <span class="field-label" style="margin:0">收據相片附件（本機離線壓縮 WebP）</span>
+                    <span class="field-label" style="margin:0">收據相片附件（本機離線壓縮 WebP · 點圖放大）</span>
                     <div class="row-gap" style="gap:6px">
                       <button type="button" class="btn btn-sm btn-secondary" data-pick-receipt>${svgIcon('camera', 'xs')}<span>拍照／選取收據</span></button>
                       <button type="button" class="btn btn-sm btn-danger-soft hidden" data-clear-receipt>移除</button>
                     </div>
                   </div>
                   <input type="file" accept="image/*" capture="environment" class="hidden" data-receipt-file />
-                  <img class="receipt-thumb hidden" data-receipt-preview alt="收據預覽" />
+                  <img class="receipt-thumb hidden" data-receipt-preview alt="收據預覽" title="點擊全屏放大檢視" style="cursor:zoom-in" />
                 </div>`
               : ''
           }
@@ -307,6 +344,10 @@ export function openAddTxSheet(
             </label>
             <label class="field"><span class="field-label">代號（如 2800.HK / NVDA / NESN.SW）</span><input class="input mono" name="ticker" placeholder="2800.HK" /></label>
           </div>
+          <label class="field">
+            <span class="field-label">股票名稱（自動識別港美歐常見股，可自訂）</span>
+            <input class="input" name="stockName" placeholder="輸入代號後自動帶出（如：盈富基金、騰訊控股）" />
+          </label>
           <div class="form-grid-2">
             <label class="field"><span class="field-label">股數（股息免填）</span><input class="input tabular-nums" name="shares" type="number" step="0.0001" placeholder="100" /></label>
             <label class="field"><span class="field-label">成交價／股息總額（原幣）</span><input class="input tabular-nums" name="price" type="number" step="0.0001" placeholder="0.00" /></label>
@@ -578,6 +619,9 @@ export function openAddTxSheet(
       const receiptFileInput = panel.querySelector<HTMLInputElement>('[data-receipt-file]');
       const receiptPreviewImg = panel.querySelector<HTMLImageElement>('[data-receipt-preview]');
       const clearReceiptBtn = panel.querySelector<HTMLElement>('[data-clear-receipt]');
+      receiptPreviewImg?.addEventListener('click', () => {
+        if (receiptPreviewImg.src) openReceiptLightbox(receiptPreviewImg.src);
+      });
       panel.querySelector('[data-pick-receipt]')?.addEventListener('click', () => receiptFileInput?.click());
       clearReceiptBtn?.addEventListener('click', () => {
         pendingReceiptDataUrl = null;
@@ -603,6 +647,22 @@ export function openAddTxSheet(
         } catch {
           ctx.showToast('讀取或壓縮收據圖片失敗', { isError: true });
         }
+      });
+
+      const tickerInput = form.querySelector<HTMLInputElement>('input[name="ticker"]');
+      const stockNameInput = form.querySelector<HTMLInputElement>('input[name="stockName"]');
+      tickerInput?.addEventListener('change', () => {
+        if (!stockNameInput) return;
+        const found = lookupStockName(ctx.getState(), tickerInput.value);
+        if (found) stockNameInput.value = found;
+      });
+      tickerInput?.addEventListener('input', () => {
+        if (!stockNameInput || stockNameInput.dataset.userEdited === '1') return;
+        const found = lookupStockName(ctx.getState(), tickerInput.value);
+        if (found) stockNameInput.value = found;
+      });
+      stockNameInput?.addEventListener('input', () => {
+        stockNameInput.dataset.userEdited = stockNameInput.value.trim() ? '1' : '';
       });
 
       let merchantMemory = buildMerchantMemory(ctx.getState(), preset?.flowType === 'income' ? 'income' : 'expense');
@@ -948,6 +1008,7 @@ export function openAddTxSheet(
             rebateOffsetCardId: rebateOffset > 0 ? rebateOffsetCardId : null,
             refundOfTxId,
             tags,
+            note: String(fd.get('note') || '').trim() || undefined,
             splits,
             receiptAttachmentId,
             reimbursable: fd.get('reimbursable') === 'on' || splitPeerShareHKD > 0,
@@ -1102,6 +1163,11 @@ export function openAddTxSheet(
         } else if (mode === 'stock') {
           const action = String(fd.get('stockAction') || 'buy') as 'buy' | 'sell' | 'dividend';
           const ticker = normalizeTicker(String(fd.get('ticker') || ''));
+          const resolvedStockName =
+            String(fd.get('stockName') || '').trim() || lookupStockName(s, ticker) || ticker;
+          if (resolvedStockName && resolvedStockName !== ticker) {
+            rememberStockName(s, ticker, resolvedStockName);
+          }
           const info = getTickerInfo(ticker);
           const fx = getCurrencyRate(info.currency, s.fxRates, s.fxManualOverrides) || 1;
           const accId = String(fd.get('stockAcc') || '');
@@ -1119,14 +1185,14 @@ export function openAddTxSheet(
               type: 'stock_dividend',
               stockAction: 'dividend',
               ticker,
-              stockName: ticker,
+              stockName: resolvedStockName,
               accountId: accId,
               originalCurrency: info.currency,
               originalAmount: price,
               taxOrig,
               txFxRate: fx,
               amountHKD: netHKD,
-              title: `股息入帳：${ticker}`,
+              title: `股息入帳：${resolvedStockName} (${ticker})`,
               category: '投資',
             });
             if (!res.ok) {
@@ -1143,7 +1209,7 @@ export function openAddTxSheet(
               type: 'stock',
               stockAction: action,
               ticker,
-              stockName: ticker,
+              stockName: resolvedStockName,
               accountId: accId,
               brokerId,
               shares,
@@ -1153,7 +1219,7 @@ export function openAddTxSheet(
               originalCurrency: info.currency,
               txFxRate: fx,
               amountHKD: financeMoney((shares * price + (action === 'buy' ? feeOrig : -feeOrig)) * fx),
-              title: `${action === 'buy' ? '買入' : '賣出'} ${ticker} (${shares}股)`,
+              title: `${action === 'buy' ? '買入' : '賣出'} ${resolvedStockName} (${shares}股)`,
               category: '投資',
             });
             if (!res.ok) {
@@ -1473,6 +1539,13 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
       const editReceiptFile = panel.querySelector<HTMLInputElement>('[data-edit-receipt-file]');
       const editReceiptPreview = panel.querySelector<HTMLImageElement>('[data-edit-receipt-preview]');
       const editClearReceiptBtn = panel.querySelector<HTMLElement>('[data-edit-clear-receipt]');
+      if (editReceiptPreview) {
+        editReceiptPreview.style.cursor = 'zoom-in';
+        editReceiptPreview.title = '點擊全屏放大檢視';
+        editReceiptPreview.addEventListener('click', () => {
+          if (editReceiptPreview.src) openReceiptLightbox(editReceiptPreview.src);
+        });
+      }
       if (tx.receiptAttachmentId && editReceiptPreview) {
         void ctx.storage.loadAttachment(tx.receiptAttachmentId).then((url) => {
           if (url && editReceiptAction === 'keep') {

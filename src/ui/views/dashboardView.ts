@@ -27,11 +27,14 @@ function isSubscriptionTx(tx: Transaction): boolean {
   return /訂閱|月費|年費|定期|分期|netflix|spotify|icloud|youtube|apple one|chatgpt|disney/.test(hay);
 }
 
+export type SmartTxFilter = 'all' | 'pendingClaims' | 'withReceipt' | 'large500';
+
 export function filterDashboardTransactions(
   state: LedgerState,
   searchQuery: string,
   periodSync = false,
-  selectedDateISO = ''
+  selectedDateISO = '',
+  smartFilter: SmartTxFilter = 'all'
 ): Transaction[] {
   const q = searchQuery.trim().toLowerCase();
   const range = periodSync ? getPeriodRange(state, state.summaryPeriod) : null;
@@ -42,6 +45,15 @@ export function filterDashboardTransactions(
     if (range) {
       if (range.start && d < range.start) return false;
       if (range.end && d > range.end) return false;
+    }
+    if (smartFilter === 'pendingClaims') {
+      const pendingReimb = Boolean(tx.reimbursable && !tx.reimbursed);
+      const pendingAA = Number(tx.splitPeerShareHKD || 0) > 0 && !tx.splitSettled;
+      if (!pendingReimb && !pendingAA) return false;
+    } else if (smartFilter === 'withReceipt') {
+      if (!tx.receiptAttachmentId) return false;
+    } else if (smartFilter === 'large500') {
+      if (tx.type !== 'expense' || Number(tx.amountHKD || 0) < 500) return false;
     }
     if (typeFilter === 'expense' && tx.type !== 'expense' && tx.type !== 'income') return false;
     if (typeFilter === 'subscription' && !isSubscriptionTx(tx)) return false;
@@ -104,14 +116,16 @@ export function summarizeTransactionsSlice(
  */
 export function renderDashboardTxFeed(
   state: LedgerState,
-  opts: { searchQuery: string; pageSize: number; periodSync: boolean; selectedDateISO?: string }
+  opts: { searchQuery: string; pageSize: number; periodSync: boolean; selectedDateISO?: string; smartFilter?: SmartTxFilter }
 ): { html: string; count: number } {
-  const filtered = filterDashboardTransactions(state, opts.searchQuery, opts.periodSync, opts.selectedDateISO || '');
+  const smartFilter = opts.smartFilter || 'all';
+  const filtered = filterDashboardTransactions(state, opts.searchQuery, opts.periodSync, opts.selectedDateISO || '', smartFilter);
   const typeFilter = state.txTypeFilter || 'all';
   const hasActiveFilter = Boolean(
     opts.searchQuery.trim() ||
       opts.periodSync ||
       opts.selectedDateISO ||
+      smartFilter !== 'all' ||
       typeFilter !== 'all' ||
       state.txTagFilter ||
       state.txAccountFilter ||
@@ -261,6 +275,7 @@ export function renderDashboardView(
     calYear?: number;
     calMonthZero?: number;
     selectedDateISO?: string;
+    smartFilter?: SmartTxFilter;
   }
 ): string {
   const nw = computeNetWorthSummary(state);
@@ -286,12 +301,14 @@ export function renderDashboardView(
   const calYear = opts.calYear ?? now.getFullYear();
   const calMonthZero = opts.calMonthZero ?? now.getMonth();
   const selectedDateISO = txViewMode === 'calendar' ? opts.selectedDateISO || '' : '';
+  const smartFilter: SmartTxFilter = opts.smartFilter || 'all';
 
   const feed = renderDashboardTxFeed(state, {
     searchQuery: opts.searchQuery,
     pageSize: opts.pageSize,
     periodSync: opts.periodSync,
     selectedDateISO,
+    smartFilter,
   });
 
   const lang = resolveLanguage(state.generalSettings.language);
@@ -580,6 +597,13 @@ export function renderDashboardView(
                 )}</span>${svgIcon('close', 'xs')}</button>`
               : ''
           }
+        </div>
+
+        <div class="row-gap" style="flex-wrap:wrap;gap:6px" aria-label="快捷進階篩選">
+          <button type="button" class="btn btn-sm ${smartFilter === 'pendingClaims' ? 'btn-primary' : 'btn-secondary'}" style="padding:3px 10px;font-size:11.5px;border-radius:999px" data-smart-filter="pendingClaims">${lang === 'en' ? 'Pending Claims / AA' : '待報銷／未收 AA'}</button>
+          <button type="button" class="btn btn-sm ${smartFilter === 'withReceipt' ? 'btn-primary' : 'btn-secondary'}" style="padding:3px 10px;font-size:11.5px;border-radius:999px" data-smart-filter="withReceipt">${svgIcon('camera', 'xs')}<span>${lang === 'en' ? 'With Receipt' : '含收據相片'}</span></button>
+          <button type="button" class="btn btn-sm ${smartFilter === 'large500' ? 'btn-primary' : 'btn-secondary'}" style="padding:3px 10px;font-size:11.5px;border-radius:999px" data-smart-filter="large500">${lang === 'en' ? 'Large (≥$500)' : '大額支出 (≥$500)'}</button>
+          ${smartFilter !== 'all' ? `<button type="button" class="btn btn-sm btn-secondary" style="padding:3px 9px;font-size:11.5px;border-radius:999px" data-smart-filter="all">${lang === 'en' ? 'Clear' : '重設'}</button>` : ''}
         </div>
 
         <div data-tx-feed-container class="stack-sm">${feed.html}</div>

@@ -17,6 +17,7 @@ import {
   registerBaseAccount,
   registerBaseCard,
   settleInstallmentPlanEarly,
+  settleMaturedDeposit,
   updateHoldingPrice,
 } from '../../core/ledger.ts';
 import { HK_CARD_CATALOG, recommendBestCards } from '../../core/cards.ts';
@@ -27,7 +28,7 @@ import {
   lookupCommonStockName,
   type InitialHoldingInput,
 } from '../../core/accountCatalog.ts';
-import { getTickerInfo, normalizeTicker } from '../../core/stocks.ts';
+import { getTickerInfo, normalizeTicker, rememberStockName } from '../../core/stocks.ts';
 import { computeReconcileSummary, createCalibrationTransaction } from '../../core/reconcile.ts';
 import { processDueSchedules } from '../../core/recurring.ts';
 import { svgIcon } from '../icons.ts';
@@ -321,6 +322,9 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
   const brokerOptsHtml = s.brokers
     .map((b) => `<option value="${escapeHtml(b.id)}" ${acc.brokerId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`)
     .join('');
+  const groupOptsHtml = (s.accountGroups || [])
+    .map((g) => `<option value="${escapeHtml(g.id)}" ${acc.groupId === g.id ? 'selected' : ''}>${escapeHtml(g.name)}</option>`)
+    .join('');
 
   ctx.openSheet(
     `管理戶口 · ${acc.name}`,
@@ -330,6 +334,11 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
           <label class="field"><span class="field-label">戶口名稱</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
           <label class="field"><span class="field-label">幣種</span><input class="input" value="${escapeHtml(acc.currency)}" readonly /></label>
         </div>
+        ${
+          groupOptsHtml
+            ? `<label class="field"><span class="field-label">戶口自訂群組</span><select class="select" name="groupId"><option value="">（依戶口類型預設）</option>${groupOptsHtml}</select></label>`
+            : ''
+        }
         ${
           isDeposit
             ? `<div class="form-grid-2">
@@ -375,6 +384,9 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
         acc.name = String(fd.get('name') || acc.name).trim();
+        const gid = String(fd.get('groupId') || '').trim();
+        if (gid) acc.groupId = gid;
+        else delete acc.groupId;
         let addedHoldings = 0;
         if (isDeposit) {
           const apr = Number(fd.get('depositApr') || 0);
@@ -937,6 +949,7 @@ export function openEditHoldingSheet(ctx: AppContext, ticker: string, accountId:
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
         const name = String(fd.get('name') || h.name || h.ticker).trim();
+        rememberStockName(ctx.getState(), h.ticker, name);
         const targetShares = Math.max(0, Number(fd.get('shares') || 0));
         const targetAvgCost = Math.max(0, Number(fd.get('avgCost') || 0));
         const targetCurrentPrice = Math.max(0.0001, Number(fd.get('currentPrice') || h.currentPrice || targetAvgCost));
@@ -1333,6 +1346,84 @@ export function openCardAdvisorSheet(
         el.addEventListener('change', renderRanking);
       });
       renderRanking();
+    }
+  );
+}
+
+export function openSettleDepositSheet(ctx: AppContext, depositAccountId: string): void {
+  const s = ctx.getState();
+  const dep = s.accounts.find((a) => a.id === depositAccountId && a.type === 'deposit');
+  if (!dep) return;
+  const destAccounts = s.accounts.filter((a) => a.id !== dep.id && a.type !== 'loan' && a.type !== 'mpf');
+  if (destAccounts.length === 0) {
+    ctx.showToast('請先建立至少一個收款銀行／現金戶口', { isError: true });
+    return;
+  }
+
+  // Estimate default interest using APR & term days (default 90 days if createdDate unavailable)
+  const todayISO = getLocalDateStr();
+  let estInterest = 0;
+  if (dep.interestRateApr && dep.interestRateApr > 0 && dep.balance > 0) {
+    const startISO = dep.createdDate || todayISO;
+    const endISO = dep.maturityDate || todayISO;
+    const diffDays = Math.round((new Date(endISO).getTime() - new Date(startISO).getTime()) / 86_400_000);
+    const termDays = diffDays > 0 ? diffDays : 90;
+    estInterest = financeMoney(dep.balance * (dep.interestRateApr / 100) * (termDays / 365));
+  }
+
+  ctx.openSheet(
+    `定期到期結算 · ${dep.name}`,
+    `
+      <form id="sheet-settle-deposit" class="stack-md">
+        <div class="card" style="background:var(--bg-surface-muted);padding:12px;font-size:13px">
+          <div>定期本金：<strong class="tabular-nums">${escapeHtml(dep.currency)} ${dep.balance.toFixed(2)}</strong>${dep.interestRateApr ? ` · ${dep.interestRateApr}% APR` : ''}</div>
+          <div class="muted" style="margin-top:4px">確認後將自動建立「本金轉回銀行戶口」及「定期存款利息收入」兩筆正式紀錄。</div>
+        </div>
+        <label class="field">
+          <span class="field-label">本息收款銀行／現金戶口</span>
+          <select class="select" name="destId" required>
+            ${destAccounts.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)} (${escapeHtml(a.currency)})</option>`).join('')}
+          </select>
+        </label>
+        <div class="form-grid-2">
+          <label class="field">
+            <span class="field-label">轉回本金 (${escapeHtml(dep.currency)})</span>
+            <input class="input tabular-nums" name="principalOrig" type="number" step="0.01" min="0" max="${dep.balance}" value="${dep.balance.toFixed(2)}" required />
+          </label>
+          <label class="field">
+            <span class="field-label">實收定期利息 (${escapeHtml(dep.currency)})</span>
+            <input class="input tabular-nums" name="interestOrig" type="number" step="0.01" min="0" value="${estInterest.toFixed(2)}" required />
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">結算入帳日期</span>
+          <input class="input" name="dateISO" type="date" value="${escapeHtml(dep.maturityDate || todayISO)}" required />
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">一鍵本息轉回銀行戶口</button>
+      </form>
+    `,
+    (panel) => {
+      panel.querySelector<HTMLFormElement>('#sheet-settle-deposit')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target as HTMLFormElement);
+        const res = settleMaturedDeposit(ctx.getState(), {
+          depositAccountId: dep.id,
+          destinationAccountId: String(fd.get('destId') || ''),
+          principalOrig: Number(fd.get('principalOrig') || 0),
+          interestOrig: Number(fd.get('interestOrig') || 0),
+          dateISO: String(fd.get('dateISO') || todayISO),
+        });
+        if (!res.ok) {
+          ctx.showToast(res.error || '定期結算失敗', { isError: true });
+          return;
+        }
+        await ctx.persist(`定期到期結算：${dep.name}`);
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast(
+          `已完成定期結算：本金 ${dep.currency} ${Number(res.principalMovedOrig || 0).toFixed(2)} 已轉回銀行，利息 $${Number(res.interestHKD || 0).toFixed(2)} HKD 已入帳`
+        );
+      });
     }
   );
 }

@@ -421,6 +421,8 @@ export interface LedgerState {
   txReconcileFilter: 'all' | 'unreconciled' | 'reconciled';
   customCategories: Record<string, string[]>;
   customIncomeCategories: Record<string, string[]>;
+  customStockNames?: Record<string, string>;
+  hideZeroHoldings?: boolean;
   enabledCurrencies?: Record<string, boolean>;
   featureToggles?: FeatureToggles;
   fxRates: Record<string, number>;

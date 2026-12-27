@@ -18,12 +18,28 @@ function installGlobalCrashGuard(): void {
         <p style="font-size:12px;color:#cbd5e1;margin:8px 0 14px;word-break:break-word">${String(errMsg || 'Unknown error').slice(0, 180)}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button id="crash-export-btn" type="button" style="flex:1;padding:10px;border:none;border-radius:10px;background:#10b981;color:#020617;font-weight:800;cursor:pointer">立即匯出緊急備份</button>
+          <button id="crash-rollback-btn" type="button" style="padding:10px 12px;border:none;border-radius:10px;background:#f59e0b;color:#020617;font-weight:700;cursor:pointer">回復上一個快照</button>
           <button id="crash-reload-btn" type="button" style="padding:10px 14px;border:none;border-radius:10px;background:#334155;color:#fff;font-weight:700;cursor:pointer">重新載入</button>
         </div>
       </div>
     `;
     document.body.appendChild(banner);
     document.getElementById('crash-reload-btn')?.addEventListener('click', () => window.location.reload());
+    document.getElementById('crash-rollback-btn')?.addEventListener('click', async () => {
+      try {
+        const storage = new LedgerStorage();
+        const snaps = await storage.listSnapshots();
+        if (!snaps.length) {
+          alert('本機尚無歷史快照可回復，請先按「立即匯出緊急備份」。');
+          return;
+        }
+        const parsed = JSON.parse(snaps[0].payload);
+        await storage.save(parsed, { allowEmptyOverwrite: true });
+        window.location.reload();
+      } catch {
+        alert('回復快照失敗，請先按「立即匯出緊急備份」。');
+      }
+    });
     document.getElementById('crash-export-btn')?.addEventListener('click', async () => {
       const storage = new LedgerStorage();
       const { raw } = await storage.loadRaw();

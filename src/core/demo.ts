@@ -259,10 +259,10 @@ export function buildHongKongDemoState(): LedgerState {
     id: createUniqueId('tx'),
     date: daysAgo(2),
     type: 'expense',
-    title: 'HKTVmall 網購補貨',
+    title: 'HKTVmall 網購補貨（已拆單）',
     merchant: 'HKTVmall',
-    category: '服飾',
-    subcategory: '網購',
+    category: '飲食',
+    subcategory: '超市雜貨',
     amountHKD: 680,
     grossAmountHKD: 680,
     originalCurrency: 'HKD',
@@ -276,7 +276,12 @@ export function buildHongKongDemoState(): LedgerState {
     rebateRuleId: 'r_red_online',
     rebateRuleName: '網上簽帳 4%',
     isPromo: true,
+    splits: [
+      { category: '飲食', amountHKD: 420 },
+      { category: '居家', amountHKD: 260 },
+    ],
     tags: ['日常'],
+    note: '食材 $420 + 紙巾清潔用品 $260',
     reconciled: false,
   });
   commitTransaction(state, {
@@ -340,6 +345,39 @@ export function buildHongKongDemoState(): LedgerState {
     tags: ['工作'],
     reconciled: true,
   });
+
+  // Wave 2 demo accounts: Fixed Deposit (maturing in 14 days) + MPF
+  const futureDate = (daysAhead: number) => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() + daysAhead);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  };
+  const depositAcc = {
+    id: 'acc_za_deposit',
+    name: 'ZA Bank 3個月定期',
+    type: 'deposit' as const,
+    balance: 100000,
+    currency: 'HKD',
+    icon: 'deposit',
+    groupId: 'grp_bank',
+    interestRateApr: 4.1,
+    maturityDate: futureDate(14),
+    createdDate: daysAgo(76),
+  };
+  const mpfAcc = {
+    id: 'acc_manulife_mpf',
+    name: '宏利環球精選強積金',
+    type: 'mpf' as const,
+    balance: 268000,
+    currency: 'HKD',
+    icon: 'mpf',
+    groupId: 'grp_invest',
+    mpfTrustee: '宏利 Manulife',
+  };
+  state.accounts.push(depositAcc, mpfAcc);
+  registerBaseAccount(state, depositAcc);
+  registerBaseAccount(state, mpfAcc);
+  state.cloudSync.unsyncedChangesCount = 0;
 
   return state;
 }
