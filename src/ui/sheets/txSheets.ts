@@ -36,6 +36,7 @@ export interface AddTxInitialOptions {
   mode?: 'expense' | 'income' | 'transfer' | 'repay' | 'cashout' | 'stock';
   cardId?: string;
   accountId?: string;
+  inAccountFx?: boolean;
   amount?: number;
   title?: string;
   category?: string;
@@ -126,6 +127,10 @@ export function openAddTxSheet(
             </div>
             <select class="select" name="accountRef">${accOpts}${cardOpts}</select>
           </div>
+          <label class="field hidden" data-std-acc-ccy-wrap>
+            <span class="field-label">扣款／入帳銀行子倉幣種</span>
+            <select class="select" name="stdAccountCurrency"></select>
+          </label>
           <div data-refund-link-wrap class="field hidden">
             <span class="field-label">連結原信用卡消費（退款時自動按比例沖回回贈／里數）</span>
             <select class="select" name="refundOfTxId"><option value="">不連結（一般信用卡退款）</option></select>
@@ -446,8 +451,9 @@ export function openAddTxSheet(
           if (accRef.startsWith('acc:')) {
             const acc = s.accounts.find((a) => a.id === accRef.slice(4));
             if (acc && isMultiCurrencyAccount(acc)) {
+              const explicitPocket = String(fd.get('stdAccountCurrency') || '').trim().toUpperCase();
               const pockets = getAccountCurrencyBalances(acc);
-              const matched = ccy in pockets ? ccy : acc.currency;
+              const matched = explicitPocket || (ccy in pockets ? ccy : acc.currency);
               parts.push(`${modeInput.value === 'income' ? '入帳' : '扣款'} ${matched} 子倉`);
             }
           }
@@ -914,6 +920,30 @@ export function openAddTxSheet(
         syncXferCurrencySelectors(true);
       });
 
+      const stdAccCcyWrap = panel.querySelector<HTMLElement>('[data-std-acc-ccy-wrap]');
+      const stdAccCcySel = form.querySelector<HTMLSelectElement>('select[name="stdAccountCurrency"]');
+      const syncStdAccountCurrencySelector = () => {
+        if (!stdAccCcyWrap || !stdAccCcySel) return;
+        const ref = accSel.value || '';
+        const pickedAcc = ref.startsWith('acc:') ? ctx.getState().accounts.find((a) => a.id === ref.slice(4)) : undefined;
+        const isMulti = Boolean(pickedAcc && isMultiCurrencyAccount(pickedAcc));
+        stdAccCcyWrap.classList.toggle('hidden', !isMulti);
+        if (!pickedAcc || !isMulti) {
+          stdAccCcySel.innerHTML = '<option value="">自動</option>';
+          stdAccCcySel.value = '';
+          return;
+        }
+        const prev = stdAccCcySel.value;
+        const pockets = getAccountCurrencyBalances(pickedAcc);
+        const ccys = getAccountCurrencies(pickedAcc);
+        stdAccCcySel.innerHTML =
+          `<option value="">自動配對（與交易幣種相同，否則 ${escapeHtml(pickedAcc.currency)}）</option>` +
+          ccys
+            .map((c) => `<option value="${c}">${c} 子倉（餘額 ${Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 })}）</option>`)
+            .join('');
+        stdAccCcySel.value = ccys.includes(prev) ? prev : '';
+      };
+
       // Apply initial mode & card/account preselection
       if (initialOpts?.accountId) {
         if (Array.from(accSel.options).some((o) => o.value === `acc:${initialOpts.accountId}`)) {
@@ -921,6 +951,9 @@ export function openAddTxSheet(
         }
         if (fromAccSel && Array.from(fromAccSel.options).some((o) => o.value === initialOpts.accountId)) {
           fromAccSel.value = initialOpts.accountId;
+        }
+        if (initialOpts.inAccountFx && toAccSel && Array.from(toAccSel.options).some((o) => o.value === initialOpts.accountId)) {
+          toAccSel.value = initialOpts.accountId;
         }
       }
       if (initialOpts?.cardId) {
@@ -935,7 +968,8 @@ export function openAddTxSheet(
         }
       }
       switchMode(startMode);
-      syncXferCurrencySelectors(false);
+      syncStdAccountCurrencySelector();
+      syncXferCurrencySelectors(Boolean(initialOpts?.inAccountFx));
       updateRepayDebtHint();
       makeRecCb.addEventListener('change', () => inlineRecWrap.classList.toggle('hidden', !makeRecCb.checked));
       aaCb.addEventListener('change', () => {
@@ -958,6 +992,7 @@ export function openAddTxSheet(
         if (hit.accountRef && Array.from(accSel.options).some((o) => o.value === hit.accountRef)) {
           accSel.value = hit.accountRef;
           refreshRefundSelector();
+          syncStdAccountCurrencySelector();
         }
         merchantHint.textContent = `已自動套用「${hit.title}」常用分類（${hit.category}）與付款來源`;
         merchantHint.classList.remove('hidden');
@@ -965,8 +1000,10 @@ export function openAddTxSheet(
       });
       accSel.addEventListener('change', () => {
         refreshRefundSelector();
+        syncStdAccountCurrencySelector();
         updateStandardPreview();
       });
+      stdAccCcySel?.addEventListener('change', updateStandardPreview);
       const stockAccSel = form.querySelector<HTMLSelectElement>('select[name="stockAcc"]');
       const stockBrokerSel = form.querySelector<HTMLSelectElement>('select[name="brokerId"]');
       const stockCashCcyWrap = panel.querySelector<HTMLElement>('[data-stock-cash-ccy-wrap]');
@@ -1131,6 +1168,9 @@ export function openAddTxSheet(
           if (splitPeerShareHKD > 0 && !tags.includes('AA分帳')) {
             tags.push('AA分帳');
           }
+          const stdAccCcy = accRef.startsWith('acc:')
+            ? String(fd.get('stdAccountCurrency') || '').trim().toUpperCase() || undefined
+            : undefined;
           const title = String(fd.get('title') || '').trim() || String(fd.get('category') || '記帳');
           const tx: Transaction = {
             id: createUniqueId('tx'),
@@ -1148,6 +1188,7 @@ export function openAddTxSheet(
             fxFeeHKD,
             accountRef: accRef,
             accountName,
+            accountCurrency: stdAccCcy,
             isCard: accRef.startsWith('card:'),
             rebateEarned,
             rebateUnit,

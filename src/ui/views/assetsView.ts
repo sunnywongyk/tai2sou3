@@ -119,6 +119,11 @@ export function renderAssetsView(state: LedgerState): string {
                   ? `<button type="button" class="btn btn-sm ${isMaturedDeposit ? 'btn-primary' : 'btn-secondary'}" data-settle-deposit="${escapeHtml(a.id)}">${tr(lang, '到期結算', 'Settle')}</button>`
                   : ''
               }
+              ${
+                a.type === 'bank' || a.type === 'broker'
+                  ? `<button type="button" class="btn btn-sm btn-secondary" data-open-account-fx="${escapeHtml(a.id)}">${tr(lang, '換匯', 'FX')}</button>`
+                  : ''
+              }
               <button type="button" class="btn btn-sm btn-secondary" data-filter-account="acc:${escapeHtml(a.id)}">${tr(lang, '流水', 'Ledger')}</button>
               <button type="button" class="btn btn-sm btn-secondary" data-open-reconcile="acc:${escapeHtml(a.id)}">${tr(lang, '對帳', 'Reconcile')}</button>
               <button type="button" class="btn btn-sm btn-secondary" data-edit-account="${escapeHtml(a.id)}">${tr(lang, '管理', 'Edit')}</button>

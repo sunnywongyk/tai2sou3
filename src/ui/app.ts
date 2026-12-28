@@ -983,6 +983,16 @@ export class Tai2Sou3App {
       return;
     }
 
+    const fxAccId = target.closest<HTMLElement>('[data-open-account-fx]')?.dataset.openAccountFx;
+    if (fxAccId) {
+      (await this.loadTxSheets()).openAddTxSheet(this.ctx, undefined, {
+        mode: 'transfer',
+        accountId: fxAccId,
+        inAccountFx: true,
+      });
+      return;
+    }
+
     const reconcileRef = target.closest<HTMLElement>('[data-open-reconcile]')?.dataset.openReconcile;
     if (reconcileRef) {
       (await this.loadEntitySheets()).openReconcileSheet(this.ctx, reconcileRef);

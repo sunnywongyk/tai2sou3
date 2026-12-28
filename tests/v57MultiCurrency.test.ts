@@ -312,7 +312,7 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
 
   it('renders multi-currency cash pocket badges and total HKD equivalent cleanly in Assets View', () => {
     const s = createFutuMultiCurrencyState();
-    const html = renderAssetsView(s, { privacy: false });
+    const html = renderAssetsView(s);
     expect(html).toContain('多幣種');
     expect(html).toContain('HKD');
     expect(html).toContain('USD');
@@ -320,7 +320,112 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     expect(html).toContain('20,000');
     expect(html).toContain('3,000');
     expect(html).toContain('5,000');
+    expect(html).toContain('data-open-account-fx="acc_futu"');
     expect(html).not.toContain('NaN');
     expect(html).not.toContain('undefined');
+  });
+
+  it('supports full multi-currency bank accounts (HKD/USD/JPY/GBP) with foreign expense auto-routing, manual pocket override, in-bank FX & JPY calibration', () => {
+    const s = createEmptyState();
+    s.fxRates = { ...s.fxRates, HKD: 1, USD: 7.8, JPY: 0.05, GBP: 10.0, EUR: 8.5 };
+    const hsbc = {
+      id: 'acc_hsbc_multi',
+      name: '滙豐銀行',
+      note: '綜合多幣種戶口',
+      type: 'bank' as const,
+      currency: 'HKD',
+      balance: 50000,
+      currencyBalances: { HKD: 50000, USD: 2000, JPY: 150000, GBP: 1000 },
+    };
+    s.accounts.push(hsbc);
+    registerBaseAccount(s, hsbc);
+
+    // 1. Spend JPY 12,000 in Tokyo -> auto-deducts from JPY pocket only
+    const jpExp = commitTransaction(s, {
+      id: 'tx_jp_dinner',
+      date: '2026-12-10',
+      type: 'expense',
+      title: '東京壽司',
+      category: '餐飲',
+      amountHKD: 600,
+      grossAmountHKD: 600,
+      originalCurrency: 'JPY',
+      originalAmount: 12000,
+      txFxRate: 0.05,
+      accountRef: 'acc:acc_hsbc_multi',
+      accountName: '滙豐銀行',
+    });
+    expect(jpExp.ok).toBe(true);
+
+    // 2. Receive GBP 500 income -> auto-credits GBP pocket only
+    const ukInc = commitTransaction(s, {
+      id: 'tx_uk_inc',
+      date: '2026-12-11',
+      type: 'income',
+      title: '英國租金收入',
+      category: '其他',
+      amountHKD: 5000,
+      grossAmountHKD: 5000,
+      originalCurrency: 'GBP',
+      originalAmount: 500,
+      txFxRate: 10.0,
+      accountRef: 'acc:acc_hsbc_multi',
+      accountName: '滙豐銀行',
+    });
+    expect(ukInc.ok).toBe(true);
+
+    // 3. Spend EUR 100 (= HKD 850) but explicitly debit USD pocket (~108.97 USD)
+    const eurOverride = commitTransaction(s, {
+      id: 'tx_eur_usd',
+      date: '2026-12-12',
+      type: 'expense',
+      title: '巴黎酒店',
+      category: '旅行',
+      amountHKD: 850,
+      grossAmountHKD: 850,
+      originalCurrency: 'EUR',
+      originalAmount: 100,
+      txFxRate: 8.5,
+      accountRef: 'acc:acc_hsbc_multi',
+      accountName: '滙豐銀行',
+      accountCurrency: 'USD',
+    });
+    expect(eurOverride.ok).toBe(true);
+
+    // 4. In-bank FX conversion: HKD 5,000 -> JPY 100,000
+    const bankFx = commitTransaction(s, {
+      id: 'tx_bank_fx',
+      date: '2026-12-13',
+      type: 'transfer',
+      title: '倉內換匯：滙豐銀行 (HKD → JPY)',
+      category: '貨幣兌換',
+      amountHKD: 5000,
+      fromAccountId: 'acc_hsbc_multi',
+      toAccountId: 'acc_hsbc_multi',
+      fromCurrency: 'HKD',
+      toCurrency: 'JPY',
+      fromAmount: 5000,
+      toAmount: 100000,
+    });
+    expect(bankFx.ok).toBe(true);
+
+    // 5. Reconcile & calibrate JPY pocket specifically to 240,000 (book is 150,000 - 12,000 + 100,000 = 238,000)
+    const calJp = createCalibrationTransaction(s, 'acc:acc_hsbc_multi', 240000, '2026-12-14', 'JPY');
+    expect(calJp.ok).toBe(true);
+    expect(calJp.diff).toBeCloseTo(2000, 2);
+
+    const accAfter = s.accounts.find((a) => a.id === 'acc_hsbc_multi')!;
+    const pockets = getAccountCurrencyBalances(accAfter);
+    expect(pockets.HKD).toBeCloseTo(45000, 2); // 50,000 - 5,000 FX
+    expect(pockets.JPY).toBeCloseTo(240000, 2); // 150,000 - 12,000 + 100,000 + 2,000 cal
+    expect(pockets.GBP).toBeCloseTo(1500, 2); // 1,000 + 500
+    expect(pockets.USD).toBeCloseTo(2000 - 850 / 7.8, 2); // ~1891.03
+
+    // Verify Assets View renders HSBC bank card with multi-currency pockets & FX shortcut
+    const html = renderAssetsView(s);
+    expect(html).toContain('滙豐銀行');
+    expect(html).toContain('多幣種 (HKD / USD / JPY / GBP)');
+    expect(html).toContain('data-open-account-fx="acc_hsbc_multi"');
+    expect(html).toContain('換匯');
   });
 });
