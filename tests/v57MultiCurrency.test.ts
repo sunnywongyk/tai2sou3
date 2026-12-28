@@ -488,5 +488,19 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     expect(dashHtml).not.toContain('隱藏資產');
     expect(dashHtml).not.toContain('設定月度預算');
     expect(dashHtml).toContain('-$10,000.00');
+    // 2-row collapsed ledger toolbar: magnifier button present, search input & reconcile filter tabs collapsed by default
+    expect(dashHtml).toContain('data-action="toggle-tx-search"');
+    expect(dashHtml).not.toContain('id="dash-search"');
+    expect(dashHtml).not.toContain('data-reconcile-filter="unreconciled"');
+
+    // Expanding search reveals #dash-search input cleanly
+    const dashSearchOpenHtml = renderDashboardView(s, {
+      searchQuery: '',
+      pageSize: 30,
+      periodSync: false,
+      health,
+      showSearchBar: true,
+    });
+    expect(dashSearchOpenHtml).toContain('id="dash-search"');
   });
 });

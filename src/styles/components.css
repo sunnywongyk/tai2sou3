@@ -449,6 +449,53 @@ input[type="date"].input {
 .tx-row:last-child { border-bottom: none; }
 .tx-row:hover { background: var(--bg-surface-muted); }
 
+.tx-tool-btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+.tx-tool-btn:active { transform: scale(0.94); }
+.tx-tool-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: rgba(16, 185, 129, 0.4);
+}
+.tx-tool-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--brand-emerald);
+  pointer-events: none;
+}
+
+.tx-type-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--bg-surface-muted);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.tx-type-icon.expense { background: var(--danger-soft); color: var(--danger); }
+.tx-type-icon.income { background: var(--positive-soft); color: var(--positive); }
+.tx-type-icon.neutral { background: var(--info-soft); color: var(--info); }
+
 .tx-reconcile-btn {
   width: 22px;
   height: 22px;

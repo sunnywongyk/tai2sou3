@@ -49,7 +49,9 @@ export type IconName =
   | 'list'
   | 'refresh'
   | 'filter'
-  | 'bell';
+  | 'bell'
+  | 'search'
+  | 'moreHorizontal';
 
 const PATHS: Record<IconName, string> = {
   home: '<path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/>',
@@ -98,6 +100,8 @@ const PATHS: Record<IconName, string> = {
   refresh: '<path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-2.64-6.36M21 4v5h-5"/>',
   filter: '<path stroke-linecap="round" stroke-linejoin="round" d="M4 5h16l-6.5 7.5v5.5l-3 1.5v-7L4 5z"/>',
   bell: '<path stroke-linecap="round" stroke-linejoin="round" d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.8-3.8"/>',
+  moreHorizontal: '<circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
 };
 
 export function svgIcon(name: IconName, size: 'xs' | 'sm' | 'md' | 'lg' = 'sm'): string {

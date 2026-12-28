@@ -91,6 +91,8 @@ export class Tai2Sou3App {
   private smartFilter: SmartTxFilter = 'all';
   private extraFilters: DashboardExtraFilters = {};
   private showAdvFilters = false;
+  private showSearchBar = false;
+  private showTxTools = false;
   private batchMode = false;
   private selectedTxIds = new Set<string>();
   private dismissedWrapUpKey = '';
@@ -518,10 +520,10 @@ export class Tai2Sou3App {
         void this.loadTxSheets().then((m) => m.openAddTxSheet(this.ctx));
       } else if (e.key === '/') {
         e.preventDefault();
-        if (this.state.activeTab !== 'dashboard') {
-          this.state.activeTab = 'dashboard';
-          this.render(true);
-        }
+        const needRender = this.state.activeTab !== 'dashboard' || !this.showSearchBar;
+        this.state.activeTab = 'dashboard';
+        this.showSearchBar = true;
+        if (needRender) this.render(true);
         const searchEl = document.getElementById('dash-search') as HTMLInputElement | null;
         searchEl?.focus();
       } else if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
@@ -1249,6 +1251,7 @@ export class Tai2Sou3App {
         break;
       case 'toggle-batch-mode':
         this.batchMode = !this.batchMode;
+        if (this.batchMode) this.showTxTools = false;
         if (!this.batchMode) this.selectedTxIds.clear();
         this.render();
         break;
@@ -1323,12 +1326,35 @@ export class Tai2Sou3App {
         this.showToast(changed > 0 ? `已將 ${changed} 筆交易標記為已對帳` : '所選交易皆已對帳');
         break;
       }
+      case 'toggle-tx-search': {
+        const opening = !(this.showSearchBar || Boolean(this.searchQuery.trim()));
+        this.showSearchBar = opening;
+        if (!opening) this.searchQuery = '';
+        this.render();
+        if (opening) {
+          requestAnimationFrame(() => {
+            const el = document.getElementById('dash-search') as HTMLInputElement | null;
+            el?.focus();
+          });
+        }
+        break;
+      }
+      case 'close-tx-search':
+        this.searchQuery = '';
+        this.showSearchBar = false;
+        this.render();
+        break;
+      case 'toggle-tx-tools':
+        this.showTxTools = !this.showTxTools;
+        this.render();
+        break;
       case 'toggle-adv-filters':
         this.showAdvFilters = !this.showAdvFilters;
         this.render();
         break;
       case 'clear-all-tx-filters':
         this.searchQuery = '';
+        this.showSearchBar = false;
         this.smartFilter = 'all';
         this.extraFilters = {};
         this.selectedDateISO = '';
@@ -1792,6 +1818,8 @@ export class Tai2Sou3App {
           smartFilter: this.smartFilter,
           extraFilters: this.extraFilters,
           showAdvFilters: this.showAdvFilters,
+          showSearchBar: this.showSearchBar,
+          showTxTools: this.showTxTools,
           batchMode: this.batchMode,
           selectedTxIds: this.selectedTxIds,
           dismissedWrapUpKey: this.dismissedWrapUpKey,
