@@ -288,15 +288,6 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
             </div>
             <button type="button" class="btn btn-sm btn-secondary" data-add-extra-ccy>+ 新增幣種</button>
           </div>
-          <div class="row-gap" style="flex-wrap:wrap;gap:6px">
-            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="USD">+ USD 美元</button>
-            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="CNY">+ CNY 人民幣</button>
-            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="JPY">+ JPY 日圓</button>
-            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="GBP">+ GBP 英鎊</button>
-            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="EUR">+ EUR 歐元</button>
-            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="AUD">+ AUD 澳元</button>
-            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="HKD">+ HKD 港幣</button>
-          </div>
           <div data-extra-ccy-list class="stack-sm"></div>
         </div>
 
@@ -371,9 +362,6 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
       };
 
       panel.querySelector('[data-add-extra-ccy]')?.addEventListener('click', () => addExtraCurrencyIfNew());
-      panel.querySelectorAll<HTMLElement>('[data-quick-ccy]').forEach((btn) => {
-        btn.addEventListener('click', () => addExtraCurrencyIfNew(btn.dataset.quickCcy));
-      });
 
       const syncPresetSelection = () => {
         const val = presetSel.value;
@@ -488,6 +476,9 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
   const openingMap = getAccountOpeningBalances(s, acc.id);
   const currentMap = getAccountCurrencyBalances(acc);
   const openingPrimary = openingMap[primaryCcy] ?? 0;
+  const rec = computeReconcileSummary(s, `acc:${acc.id}`);
+  const todayISO = getLocalDateStr();
+  const isMaturedDeposit = isDeposit && acc.balance > 0 && Boolean(acc.maturityDate && acc.maturityDate <= todayISO);
 
   const brokerOptsHtml = s.brokers
     .map((b) => `<option value="${escapeHtml(b.id)}" ${acc.brokerId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`)
@@ -499,6 +490,19 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
   ctx.openSheet(
     `管理戶口 · ${acc.name}`,
     `
+      <div class="sheet-quick-actions">
+        <div class="sheet-quick-primary">
+          <button type="button" class="btn btn-sm btn-secondary" data-sheet-acc-ledger>流水</button>
+          ${supportsMultiCcy ? `<button type="button" class="btn btn-sm btn-secondary" data-sheet-acc-fx>換匯</button>` : ''}
+          <button type="button" class="btn btn-sm btn-secondary" data-sheet-acc-reconcile>對帳${rec.unreconciledCount > 0 ? ` (${rec.unreconciledCount})` : ''}</button>
+          ${
+            isDeposit && acc.balance > 0
+              ? `<button type="button" class="btn btn-sm ${isMaturedDeposit ? 'btn-primary' : 'btn-secondary'}" data-sheet-acc-settle>到期結算</button>`
+              : ''
+          }
+        </div>
+      </div>
+
       <form id="sheet-edit-acc" class="stack-sm">
         <div class="form-grid-2">
           <label class="field"><span class="field-label">戶口名稱</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
@@ -526,15 +530,6 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
                       <div class="muted" style="font-size:11px">同一銀行或證券戶口可同時持有 USD／CNY／JPY／GBP 等外幣，無需另開戶口</div>
                     </div>
                     <button type="button" class="btn btn-sm btn-secondary" data-edit-add-ccy>+ 新增幣種</button>
-                  </div>
-                  <div class="row-gap" style="flex-wrap:wrap;gap:6px">
-                    <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-edit-quick-ccy="USD">+ USD</button>
-                    <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-edit-quick-ccy="CNY">+ CNY</button>
-                    <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-edit-quick-ccy="JPY">+ JPY</button>
-                    <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-edit-quick-ccy="GBP">+ GBP</button>
-                    <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-edit-quick-ccy="EUR">+ EUR</button>
-                    <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-edit-quick-ccy="AUD">+ AUD</button>
-                    <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-edit-quick-ccy="HKD">+ HKD</button>
                   </div>
                   <div data-edit-extra-ccy-list class="stack-sm"></div>
                 </div>`
@@ -595,6 +590,19 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
       </form>
     `,
     (panel) => {
+      panel.querySelector('[data-sheet-acc-ledger]')?.addEventListener('click', () => {
+        ctx.navigateToAccountLedger(`acc:${acc.id}`);
+      });
+      panel.querySelector('[data-sheet-acc-fx]')?.addEventListener('click', () => {
+        ctx.openQuickTx({ mode: 'transfer', accountId: acc.id, inAccountFx: true });
+      });
+      panel.querySelector('[data-sheet-acc-reconcile]')?.addEventListener('click', () => {
+        openReconcileSheet(ctx, `acc:${acc.id}`);
+      });
+      panel.querySelector('[data-sheet-acc-settle]')?.addEventListener('click', () => {
+        openSettleDepositSheet(ctx, acc.id);
+      });
+
       const stocksList = panel.querySelector<HTMLElement>('[data-edit-init-stocks-list]');
       panel.querySelector('[data-add-edit-init-stock]')?.addEventListener('click', () => {
         stocksList?.appendChild(createInitialStockRowElement(ctx.getState()));
@@ -622,9 +630,6 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
           );
         }
         panel.querySelector('[data-edit-add-ccy]')?.addEventListener('click', () => addEditExtraCcy());
-        panel.querySelectorAll<HTMLElement>('[data-edit-quick-ccy]').forEach((btn) => {
-          btn.addEventListener('click', () => addEditExtraCcy(btn.dataset.editQuickCcy));
-        });
       }
       editTypeSel?.addEventListener('change', () => {
         const show = editTypeSel.value === 'bank';
@@ -891,6 +896,7 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
   const c = s.creditCards.find((x) => x.id === cardId);
   if (!c) return;
   const isMiles = c.rewardUnit === '飛行里數';
+  const rec = computeReconcileSummary(s, `card:${c.id}`);
   const cardThemes: Array<[string, string]> = [
     ['card-red', '赤紅經典'],
     ['card-emerald', '翠綠活力'],
@@ -904,6 +910,22 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
   ctx.openSheet(
     `管理信用卡 · ${c.name}`,
     `
+      <div class="sheet-quick-actions">
+        <div class="sheet-quick-primary">
+          <button type="button" class="btn btn-sm btn-primary" data-sheet-card-repay>還款</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-sheet-card-ledger>流水</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-open-rules>規則 (${c.rules.length})</button>
+        </div>
+        <div class="sheet-quick-secondary">
+          <button type="button" class="btn btn-sm btn-secondary" data-sheet-card-cashout>套現</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-sheet-card-reconcile>對帳${rec.unreconciledCount > 0 ? ` (${rec.unreconciledCount})` : ''}</button>
+          ${!isMiles && c.rebateBalance > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-open-redeem>兌換回贈 ($${c.rebateBalance.toFixed(0)})</button>` : ''}
+          ${c.unbilledAmount > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-manual-rollover>結轉結單</button>` : ''}
+          <button type="button" class="btn btn-sm btn-secondary" data-sheet-card-reminder>${svgIcon('calendar', 'xs')}<span>提醒</span></button>
+          <button type="button" class="btn btn-sm btn-secondary" data-sheet-card-lock>${c.lockedStatementDate ? `解鎖 (${c.lockedStatementDate})` : '鎖定結單'}</button>
+        </div>
+      </div>
+
       <form id="sheet-edit-card" class="stack-sm">
         <div class="form-grid-2">
           <label class="field"><span class="field-label">卡名</span><input class="input" name="name" value="${escapeHtml(c.name)}" required /></label>
@@ -937,15 +959,38 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
           </select>
         </label>
         <button type="submit" class="btn btn-primary btn-block">儲存信用卡設定</button>
-        <div class="row-gap">
-          <button type="button" class="btn btn-secondary btn-sm" style="flex:1" data-open-rules>管理回贈規則 (${c.rules.length})</button>
-          ${!isMiles && c.rebateBalance > 0 ? `<button type="button" class="btn btn-secondary btn-sm" style="flex:1" data-open-redeem>兌換回贈 ($${c.rebateBalance.toFixed(0)})</button>` : ''}
-          ${c.unbilledAmount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" style="flex:1" data-manual-rollover>手動結轉月結單</button>` : ''}
-        </div>
         <button type="button" class="btn btn-danger-soft btn-block" data-del-card>刪除此信用卡</button>
       </form>
     `,
     (panel) => {
+      panel.querySelector('[data-sheet-card-repay]')?.addEventListener('click', () => {
+        ctx.openQuickTx({ mode: 'repay', cardId: c.id });
+      });
+      panel.querySelector('[data-sheet-card-cashout]')?.addEventListener('click', () => {
+        ctx.openQuickTx({ mode: 'cashout', cardId: c.id });
+      });
+      panel.querySelector('[data-sheet-card-ledger]')?.addEventListener('click', () => {
+        ctx.navigateToAccountLedger(`card:${c.id}`);
+      });
+      panel.querySelector('[data-sheet-card-reconcile]')?.addEventListener('click', () => {
+        openReconcileSheet(ctx, `card:${c.id}`);
+      });
+      panel.querySelector('[data-sheet-card-reminder]')?.addEventListener('click', () => {
+        void ctx.triggerCardReminder(c.id);
+      });
+      panel.querySelector('[data-sheet-card-lock]')?.addEventListener('click', async () => {
+        c.lockedStatementDate = c.lockedStatementDate ? undefined : getLocalDateStr();
+        c.updatedAt = new Date().toISOString();
+        await ctx.persist();
+        ctx.render();
+        ctx.showToast(
+          c.lockedStatementDate
+            ? `已鎖定「${c.name}」至 ${c.lockedStatementDate} 的對帳期`
+            : `已解鎖「${c.name}」結單鎖定`
+        );
+        openEditCardSheet(ctx, c.id);
+      });
+
       panel.querySelector<HTMLFormElement>('#sheet-edit-card')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
@@ -975,16 +1020,22 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
 
       panel.querySelector('[data-open-rules]')?.addEventListener('click', () => openCardRulesSheet(ctx, c.id));
       panel.querySelector('[data-open-redeem]')?.addEventListener('click', () => openRedeemRebateSheet(ctx, c.id));
-      panel.querySelector('[data-manual-rollover]')?.addEventListener('click', async () => {
-        const res = manualStatementRollover(ctx.getState(), c.id);
-        if (!res.ok) {
-          ctx.showToast(res.error || '結轉失敗', { isError: true });
-          return;
-        }
-        await ctx.persist();
-        ctx.closeSheet();
-        ctx.render();
-        ctx.showToast(`已結轉 $${Number(res.rolledHKD || 0).toFixed(2)} 至已出月結單`);
+      panel.querySelector('[data-manual-rollover]')?.addEventListener('click', () => {
+        ctx.openConfirmSheet({
+          title: `結轉「${c.name}」未出帳單？`,
+          message: `將把 $${c.unbilledAmount.toFixed(2)} 未出帳單結轉為已出月結單，並建立可追溯的月結單結轉紀錄。`,
+          confirmLabel: '確認結轉',
+          onConfirm: async () => {
+            const res = manualStatementRollover(ctx.getState(), c.id);
+            if (!res.ok) {
+              ctx.showToast(res.error || '結轉失敗', { isError: true });
+              return;
+            }
+            await ctx.persist();
+            ctx.render();
+            ctx.showToast(`已結轉 $${Number(res.rolledHKD || 0).toFixed(2)} 至已出月結單`);
+          },
+        });
       });
       panel.querySelector('[data-del-card]')?.addEventListener('click', () => {
         ctx.openConfirmSheet({
@@ -1226,8 +1277,16 @@ export function openEditHoldingSheet(ctx: AppContext, ticker: string, accountId:
   const defaultFx = Number(h.costBasisFxRate || getCurrencyRate(h.currency, s.fxRates, s.fxManualOverrides) || 1);
 
   ctx.openSheet(
-    `編輯證券持倉 · ${h.ticker}`,
+    `管理證券持倉 · ${h.ticker}`,
     `
+      <div class="sheet-quick-actions">
+        <div class="sheet-quick-primary">
+          <button type="button" class="btn btn-sm btn-secondary" data-sheet-update-price>更新現價</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-sheet-stock-split>拆股／合股</button>
+          <button type="button" class="btn btn-sm btn-danger-soft" data-sheet-zero-holding>歸零</button>
+        </div>
+      </div>
+
       <form id="sheet-edit-holding-form" class="stack-sm">
         <label class="field">
           <span class="field-label">股票名稱</span>
@@ -1264,6 +1323,50 @@ export function openEditHoldingSheet(ctx: AppContext, ticker: string, accountId:
       </form>
     `,
     (panel) => {
+      panel.querySelector('[data-sheet-update-price]')?.addEventListener('click', () => {
+        openUpdateHoldingPriceSheet(ctx, h.ticker, h.accountId);
+      });
+      panel.querySelector('[data-sheet-stock-split]')?.addEventListener('click', () => {
+        openStockSplitSheet(ctx, h.ticker, h.accountId);
+      });
+      panel.querySelector('[data-sheet-zero-holding]')?.addEventListener('click', () => {
+        ctx.openConfirmSheet({
+          title: `確認將「${h.ticker}」持倉歸零？`,
+          message: '此操作屬於帳面持倉調整，不會把任何金額加回銀行或證券戶口；原交易歷史會完整保留。',
+          confirmLabel: '確認歸零',
+          danger: true,
+          onConfirm: async () => {
+            const cur = ctx.getState().holdings.find((x) => x.ticker === h.ticker && x.accountId === h.accountId);
+            if (!cur) return;
+            const res = commitTransaction(ctx.getState(), {
+              id: createUniqueId('txadj'),
+              date: getLocalDateStr(),
+              type: 'holding_adjustment',
+              stockAction: 'adjust',
+              ticker: cur.ticker,
+              accountId: cur.accountId,
+              stockName: cur.name,
+              targetShares: 0,
+              targetAvgCost: 0,
+              targetCurrentPrice: cur.currentPrice,
+              targetCostBasisHKD: 0,
+              targetFxRate: cur.costBasisFxRate,
+              currency: cur.currency,
+              amountHKD: 0,
+              title: `持倉歸零：${cur.ticker}`,
+              category: '持倉調整',
+            });
+            if (res.ok) {
+              await ctx.persist();
+              ctx.render();
+              ctx.showToast(`已將 ${cur.ticker} 調整為零股數`);
+            } else {
+              ctx.showToast(res.error || '歸零失敗', { isError: true });
+            }
+          },
+        });
+      });
+
       panel.querySelector<HTMLFormElement>('#sheet-edit-holding-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);

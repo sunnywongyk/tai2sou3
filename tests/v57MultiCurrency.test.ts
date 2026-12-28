@@ -322,7 +322,8 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     expect(html).toContain('20,000');
     expect(html).toContain('3,000');
     expect(html).toContain('5,000');
-    expect(html).toContain('data-open-account-fx="acc_futu"');
+    expect(html).toContain('data-edit-account="acc_futu"');
+    expect(html).not.toContain('data-open-account-fx="acc_futu"');
     expect(html).not.toContain('NaN');
     expect(html).not.toContain('undefined');
   });
@@ -423,12 +424,12 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     expect(pockets.GBP).toBeCloseTo(1500, 2); // 1,000 + 500
     expect(pockets.USD).toBeCloseTo(2000 - 850 / 7.8, 2); // ~1891.03
 
-    // Verify Assets View renders HSBC bank card with multi-currency pockets & FX shortcut
+    // Verify Assets View renders HSBC bank card cleanly as clickable Master-Detail card with multi-currency pockets
     const html = renderAssetsView(s);
     expect(html).toContain('滙豐銀行');
     expect(html).toContain('多幣種 (HKD / USD / JPY / GBP)');
-    expect(html).toContain('data-open-account-fx="acc_hsbc_multi"');
-    expect(html).toContain('換匯');
+    expect(html).toContain('data-edit-account="acc_hsbc_multi"');
+    expect(html).not.toContain('data-open-account-fx="acc_hsbc_multi"');
   });
 
   it('moves routine cashflow & backup reminders into Notification Center and keeps Dashboard clean without duplicate hide button or unbudgeted no-spend strip', () => {
@@ -504,7 +505,7 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     expect(dashSearchOpenHtml).toContain('id="dash-search"');
   });
 
-  it('renders unified Credit Card dock, 2-column Portfolio Hero, and collapsible more menus in Assets Center', () => {
+  it('renders pure Master-Detail clickable cards across Accounts, Credit Cards, and Stocks sub-tabs without inline button docks', () => {
     const s = createFutuMultiCurrencyState();
     s.creditCards.push({
       id: 'card_vs',
@@ -538,27 +539,30 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
       costBasisFxRate: 1,
     });
 
-    // Cards tab: collapsed by default (no secondary cashout/lock clutter), expands cleanly on toggle
+    // Accounts tab: whole card clickable, zero inline footer action buttons
+    s.assetsSubTab = 'accounts';
+    const accHtml = renderAssetsView(s);
+    expect(accHtml).toContain('asset-card-clickable');
+    expect(accHtml).toContain('data-edit-account="acc_futu"');
+    expect(accHtml).not.toContain('data-filter-account="acc:acc_futu"');
+    expect(accHtml).not.toContain('data-open-reconcile="acc:acc_futu"');
+
+    // Cards tab: pure Apple Wallet card tile clickable without dock or inline buttons
     s.assetsSubTab = 'cards';
-    const cardsCollapsed = renderAssetsView(s);
-    expect(cardsCollapsed).toContain('cc-unit');
-    expect(cardsCollapsed).toContain('data-toggle-card-more="card_vs"');
-    expect(cardsCollapsed).not.toContain('data-lock-statement="card_vs"');
+    const cardsHtml = renderAssetsView(s);
+    expect(cardsHtml).toContain('credit-card-tile card-clickable');
+    expect(cardsHtml).toContain('data-edit-card="card_vs"');
+    expect(cardsHtml).not.toContain('cc-dock');
+    expect(cardsHtml).not.toContain('data-quick-card-tx=');
+    expect(cardsHtml).not.toContain('data-lock-statement=');
 
-    const cardsExpanded = renderAssetsView(s, { expandedCardIds: new Set(['card_vs']) });
-    expect(cardsExpanded).toContain('data-lock-statement="card_vs"');
-    expect(cardsExpanded).toContain('data-card-due-reminder="card_vs"');
-
-    // Stocks tab: 2-column portfolio-hero & collapsed holding more menu by default
+    // Stocks tab: 2-column portfolio-hero & pure clickable holding cards without inline action buttons
     s.assetsSubTab = 'stocks';
-    const stocksCollapsed = renderAssetsView(s);
-    expect(stocksCollapsed).toContain('portfolio-hero');
-    expect(stocksCollapsed).toContain('portfolio-sub-grid');
-    expect(stocksCollapsed).toContain('data-toggle-holding-more="0288.HK|acc_futu"');
-    expect(stocksCollapsed).not.toContain('data-zero-holding="0288.HK|acc_futu"');
-
-    const stocksExpanded = renderAssetsView(s, { expandedHoldingKeys: new Set(['0288.HK|acc_futu']) });
-    expect(stocksExpanded).toContain('data-zero-holding="0288.HK|acc_futu"');
-    expect(stocksExpanded).toContain('data-open-split="0288.HK|acc_futu"');
+    const stocksHtml = renderAssetsView(s);
+    expect(stocksHtml).toContain('portfolio-hero');
+    expect(stocksHtml).toContain('portfolio-sub-grid');
+    expect(stocksHtml).toContain('data-edit-holding="0288.HK|acc_futu"');
+    expect(stocksHtml).not.toContain('data-zero-holding=');
+    expect(stocksHtml).not.toContain('data-open-split=');
   });
 });

@@ -34,12 +34,7 @@ function accountTypeDisplayLabel(type: AccountType, lang: 'zh-HK' | 'en'): strin
   }
 }
 
-export interface AssetsViewOptions {
-  expandedCardIds?: Set<string>;
-  expandedHoldingKeys?: Set<string>;
-}
-
-export function renderAssetsView(state: LedgerState, opts: AssetsViewOptions = {}): string {
+export function renderAssetsView(state: LedgerState): string {
   const hide = state.hideBalance;
   const lang = resolveLanguage(state.generalSettings.language);
   const stocksEnabled = isFeatureEnabled(state, 'stocks');
@@ -47,8 +42,6 @@ export function renderAssetsView(state: LedgerState, opts: AssetsViewOptions = {
   const mpfDepositEnabled = isFeatureEnabled(state, 'mpfAndDeposit');
   const sub: AssetsSubTab = !stocksEnabled && state.assetsSubTab === 'stocks' ? 'accounts' : state.assetsSubTab;
   const todayISO = getLocalDateStr();
-  const expandedCards = opts.expandedCardIds || new Set<string>();
-  const expandedHoldings = opts.expandedHoldingKeys || new Set<string>();
 
   let headerActionHtml = '';
   let content = '';
@@ -120,51 +113,37 @@ export function renderAssetsView(state: LedgerState, opts: AssetsViewOptions = {
           : '';
 
       return `
-        <div class="card stack-sm" style="padding:13px 14px">
-          <div class="acc-card-head" data-edit-account="${escapeHtml(a.id)}" role="button" tabindex="0" aria-label="${tr(lang, '管理戶口', 'Manage account')} ${escapeHtml(a.name)}">
+        <div class="card stack-sm asset-card-clickable" style="padding:13px 14px" data-edit-account="${escapeHtml(a.id)}" role="button" tabindex="0" aria-label="${tr(lang, '管理戶口', 'Manage account')} ${escapeHtml(a.name)}">
+          <div class="acc-card-head">
             <div class="acc-card-left">
               <span class="acc-icon-badge" aria-hidden="true">${accountTypeIcon(a.type, 'md')}</span>
               <div class="acc-card-meta">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                   <span class="acc-card-name">${escapeHtml(a.name)}</span>
                   ${isMaturedDeposit ? `<span class="badge warning">${tr(lang, '已到期', 'Matured')}</span>` : ''}
+                  ${pendingBadge}
                 </div>
                 ${a.note ? `<div class="muted" style="font-size:11.5px;margin-top:2px;line-height:1.35">${escapeHtml(a.note)}</div>` : ''}
                 ${metaLineHtml}
               </div>
             </div>
-            <div class="acc-card-bal">
-              <div class="tabular-nums" style="font-size:16.5px;font-weight:800;white-space:nowrap;color:${a.type === 'loan' ? 'var(--danger)' : 'var(--text-primary)'}">
-                ${multi ? formatMoney(hkdVal, { hideBalance: hide }) : formatMoney(a.balance, { hideBalance: hide, currency: ccy })}
+            <div class="acc-card-right">
+              <div class="acc-card-bal">
+                <div class="tabular-nums" style="font-size:16.5px;font-weight:800;white-space:nowrap;color:${a.type === 'loan' ? 'var(--danger)' : 'var(--text-primary)'}">
+                  ${multi ? formatMoney(hkdVal, { hideBalance: hide }) : formatMoney(a.balance, { hideBalance: hide, currency: ccy })}
+                </div>
+                ${
+                  multi
+                    ? `<div class="muted" style="font-size:10.5px">${tr(lang, '折合港幣', 'Total HKD')}</div>`
+                    : ccy !== 'HKD'
+                    ? `<div class="muted tabular-nums" style="font-size:11px">≈ ${formatMoney(hkdVal, { hideBalance: hide })}</div>`
+                    : ''
+                }
               </div>
-              ${
-                multi
-                  ? `<div class="muted" style="font-size:10.5px">${tr(lang, '折合港幣', 'Total HKD')}</div>`
-                  : ccy !== 'HKD'
-                  ? `<div class="muted tabular-nums" style="font-size:11px">≈ ${formatMoney(hkdVal, { hideBalance: hide })}</div>`
-                  : ''
-              }
+              <span class="asset-chevron" aria-hidden="true">${svgIcon('chevronRight', 'xs')}</span>
             </div>
           </div>
           ${pocketsStripHtml}
-          <div class="acc-card-footer">
-            ${pendingBadge}
-            <div class="acc-card-actions">
-              ${
-                a.type === 'deposit' && a.balance > 0
-                  ? `<button type="button" class="btn btn-sm ${isMaturedDeposit ? 'btn-primary' : 'btn-secondary'}" data-settle-deposit="${escapeHtml(a.id)}">${tr(lang, '到期結算', 'Settle')}</button>`
-                  : ''
-              }
-              ${
-                a.type === 'bank' || a.type === 'broker'
-                  ? `<button type="button" class="btn btn-sm btn-secondary" data-open-account-fx="${escapeHtml(a.id)}">${tr(lang, '換匯', 'FX')}</button>`
-                  : ''
-              }
-              <button type="button" class="btn btn-sm btn-secondary" data-filter-account="acc:${escapeHtml(a.id)}">${tr(lang, '流水', 'Ledger')}</button>
-              <button type="button" class="btn btn-sm btn-secondary" data-open-reconcile="acc:${escapeHtml(a.id)}">${tr(lang, '對帳', 'Reconcile')}</button>
-              <button type="button" class="btn btn-sm btn-ghost" style="padding:5px 8px" data-edit-account="${escapeHtml(a.id)}">${tr(lang, '管理', 'Edit')}</button>
-            </div>
-          </div>
         </div>`;
     };
 
@@ -254,61 +233,34 @@ export function renderAssetsView(state: LedgerState, opts: AssetsViewOptions = {
                 const rewardText = isMiles
                   ? `${hide ? '••••' : c.milesBalance.toLocaleString('en-HK')} ${tr(lang, '里', 'mi')}（$${c.hkdPerMile}/${tr(lang, '里', 'mi')}）`
                   : `${formatMoney(c.rebateBalance, { hideBalance: hide })} ${tr(lang, '回贈', 'Rebate')}`;
-                const isExpanded = expandedCards.has(c.id);
-                const statusText = c.lockedStatementDate
-                  ? `${svgIcon('lock', 'xs')}<span>${tr(lang, '鎖至', 'Locked')} ${c.lockedStatementDate}</span>`
-                  : rec.unreconciledCount > 0
-                  ? `<span>${tr(lang, '已出', 'Billed')} ${formatMoney(c.billedAmount, { hideBalance: hide })} · ${tr(lang, `未對帳 ${rec.unreconciledCount}`, `${rec.unreconciledCount} pending`)}</span>`
-                  : `<span>${tr(lang, '已出', 'Billed')} ${formatMoney(c.billedAmount, { hideBalance: hide })}</span>`;
 
                 return `
-                  <div class="cc-unit">
-                    <div class="credit-card-tile ${escapeHtml(c.theme || 'card-indigo')}" data-edit-card="${escapeHtml(c.id)}" role="button" tabindex="0" aria-label="${tr(lang, '管理信用卡', 'Manage card')} ${escapeHtml(c.name)}">
-                      <div class="row-between" style="align-items:flex-start">
-                        <div style="min-width:0">
-                          <div style="font-size:11px;opacity:0.82">${escapeHtml(c.bank)}</div>
-                          <div style="font-size:15.5px;font-weight:800;line-height:1.25">${escapeHtml(c.name)} <small style="opacity:0.75;white-space:nowrap">•••• ${escapeHtml(c.last4)}</small></div>
-                        </div>
-                        <span class="badge" style="background:hsla(0,0%,100%,0.18);color:#fff;flex-shrink:0">${escapeHtml(isMiles ? tr(lang, '飛行里數', 'Miles') : tr(lang, '現金回贈', 'Cashback'))}</span>
+                  <div class="credit-card-tile card-clickable ${escapeHtml(c.theme || 'card-indigo')}" data-edit-card="${escapeHtml(c.id)}" role="button" tabindex="0" aria-label="${tr(lang, '管理信用卡', 'Manage card')} ${escapeHtml(c.name)}">
+                    <div class="row-between" style="align-items:flex-start;gap:8px">
+                      <div style="min-width:0">
+                        <div style="font-size:11px;opacity:0.82">${escapeHtml(c.bank)}</div>
+                        <div style="font-size:15.5px;font-weight:800;line-height:1.25">${escapeHtml(c.name)} <small style="opacity:0.75;white-space:nowrap">•••• ${escapeHtml(c.last4)}</small></div>
                       </div>
-                      <div class="form-grid-2" style="margin-top:14px">
-                        <div>
-                          <div style="font-size:11px;opacity:0.75">${tr(lang, '已出／未出卡數', 'Billed / Unbilled')}</div>
-                          <div class="tabular-nums" style="font-size:16px;font-weight:800">${formatMoney(c.billedAmount + c.unbilledAmount, { hideBalance: hide })}</div>
-                        </div>
-                        <div style="text-align:right">
-                          <div style="font-size:11px;opacity:0.75">${tr(lang, '可用信用額', 'Available Limit')}${reserved > 0 ? tr(lang, '（已扣分期）', ' (Net)') : ''}</div>
-                          <div class="tabular-nums" style="font-size:16px;font-weight:800">${formatMoney(avail, { hideBalance: hide })}</div>
-                        </div>
-                      </div>
-                      <div class="row-between" style="margin-top:11px;padding-top:9px;border-top:1px solid hsla(0,0%,100%,0.16);font-size:11px">
-                        <span>${tr(lang, `截數 ${c.statementDay} 號 · 還款 ${c.dueDay} 號`, `Stmt ${c.statementDay} · Due ${c.dueDay}`)}${c.fxFeeRate ? ` · FX ${(c.fxFeeRate * 100).toFixed(2)}%` : ''}</span>
-                        <strong>${rewardText}</strong>
+                      <div class="row-gap" style="gap:5px;flex-shrink:0">
+                        ${c.lockedStatementDate ? `<span class="badge" style="background:hsla(0,0%,100%,0.22);color:#fff" title="${tr(lang, `已鎖定至 ${c.lockedStatementDate}`, `Locked to ${c.lockedStatementDate}`)}">${svgIcon('lock', 'xs')}</span>` : ''}
+                        ${rec.unreconciledCount > 0 ? `<span class="badge tabular-nums" style="background:hsla(38,95%,54%,0.28);color:#fff">${tr(lang, `未對帳 ${rec.unreconciledCount}`, `${rec.unreconciledCount} pending`)}</span>` : ''}
+                        <span class="badge" style="background:hsla(0,0%,100%,0.18);color:#fff">${escapeHtml(isMiles ? tr(lang, '飛行里數', 'Miles') : tr(lang, '現金回贈', 'Cashback'))}</span>
                       </div>
                     </div>
-                    <div class="cc-dock">
-                      <div class="cc-dock-main">
-                        <span class="muted inline-icon-label tabular-nums" style="font-size:11.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${statusText}</span>
-                        <div class="row-gap" style="gap:6px;flex-shrink:0;flex-wrap:nowrap">
-                          <button type="button" class="btn btn-sm btn-primary" data-quick-card-tx="repay|${escapeHtml(c.id)}">${tr(lang, '還款', 'Repay')}</button>
-                          <button type="button" class="btn btn-sm btn-secondary" data-filter-account="card:${escapeHtml(c.id)}">${tr(lang, '流水', 'Ledger')}</button>
-                          <button type="button" class="btn btn-sm btn-secondary" data-open-card-rules="${escapeHtml(c.id)}">${tr(lang, '規則', 'Rules')} (${c.rules.length})</button>
-                          <button type="button" class="tx-tool-btn ${isExpanded ? 'active' : ''}" data-toggle-card-more="${escapeHtml(c.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}" title="${tr(lang, '更多信用卡操作', 'More card actions')}" aria-label="${tr(lang, '展開更多信用卡操作', 'More card actions')}">${svgIcon('moreHorizontal', 'sm')}</button>
-                        </div>
+                    <div class="form-grid-2" style="margin-top:14px">
+                      <div>
+                        <div style="font-size:11px;opacity:0.75">${tr(lang, '已出／未出卡數', 'Billed / Unbilled')}</div>
+                        <div class="tabular-nums" style="font-size:16.5px;font-weight:800">${formatMoney(c.billedAmount + c.unbilledAmount, { hideBalance: hide })}</div>
+                        ${c.billedAmount > 0 ? `<div class="tabular-nums" style="font-size:10.5px;opacity:0.78;margin-top:1px">${tr(lang, '已出', 'Billed')} ${formatMoney(c.billedAmount, { hideBalance: hide })}</div>` : ''}
                       </div>
-                      ${
-                        isExpanded
-                          ? `<div class="cc-dock-more">
-                              <button type="button" class="btn btn-sm btn-secondary" data-quick-card-tx="cashout|${escapeHtml(c.id)}">${tr(lang, '套現', 'Cashout')}</button>
-                              ${!isMiles && c.rebateBalance > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-open-card-redeem="${escapeHtml(c.id)}">${tr(lang, '兌換回贈', 'Redeem')}</button>` : ''}
-                              ${c.unbilledAmount > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-card-rollover="${escapeHtml(c.id)}">${tr(lang, '結轉結單', 'Rollover')}</button>` : ''}
-                              <button type="button" class="btn btn-sm btn-secondary" data-open-reconcile="card:${escapeHtml(c.id)}">${tr(lang, '對帳', 'Reconcile')}</button>
-                              <button type="button" class="btn btn-sm btn-secondary" data-card-due-reminder="${escapeHtml(c.id)}" title="${tr(lang, '加入每月還款日日曆提醒 (.ics)', 'Add monthly due-date calendar reminder (.ics)')}">${svgIcon('calendar', 'xs')}<span>${tr(lang, '提醒', 'Remind')}</span></button>
-                              <button type="button" class="btn btn-sm btn-secondary" data-lock-statement="${escapeHtml(c.id)}">${c.lockedStatementDate ? tr(lang, '解鎖', 'Unlock') : tr(lang, '鎖定結單', 'Lock')}</button>
-                              <button type="button" class="btn btn-sm btn-secondary" data-edit-card="${escapeHtml(c.id)}">${tr(lang, '設定', 'Edit')}</button>
-                            </div>`
-                          : ''
-                      }
+                      <div style="text-align:right">
+                        <div style="font-size:11px;opacity:0.75">${tr(lang, '可用信用額', 'Available Limit')}${reserved > 0 ? tr(lang, '（已扣分期）', ' (Net)') : ''}</div>
+                        <div class="tabular-nums" style="font-size:16.5px;font-weight:800">${formatMoney(avail, { hideBalance: hide })}</div>
+                      </div>
+                    </div>
+                    <div class="row-between" style="margin-top:12px;padding-top:9px;border-top:1px solid hsla(0,0%,100%,0.16);font-size:11px;gap:6px">
+                      <span>${tr(lang, `截數 ${c.statementDay} 號 · 還款 ${c.dueDay} 號`, `Stmt ${c.statementDay} · Due ${c.dueDay}`)}${c.fxFeeRate ? ` · FX ${(c.fxFeeRate * 100).toFixed(2)}%` : ''}</span>
+                      <span class="inline-icon-label" style="gap:3px"><strong>${rewardText}</strong>${svgIcon('chevronRight', 'xs')}</span>
                     </div>
                   </div>`;
               })
@@ -431,7 +383,6 @@ export function renderAssetsView(state: LedgerState, opts: AssetsViewOptions = {
                 const ev = evaluateHoldingPnL(h, state.fxRates, state.fxManualOverrides, costMethod);
                 const isMultiMerged = viewMode === 'merged' && h._lotCount > 1;
                 const holdKey = `${h.ticker}|${h.accountId}`;
-                const isExpanded = !isMultiMerged && expandedHoldings.has(holdKey);
                 const etfBadge =
                   info.market === 'HK' && isHKStampExemptETF(h.ticker, h.name)
                     ? `<span class="badge positive">${tr(lang, '免印花稅 ETF', '0% Stamp ETF')}</span>`
@@ -448,12 +399,12 @@ export function renderAssetsView(state: LedgerState, opts: AssetsViewOptions = {
                   dayChgPct != null
                     ? `<span class="badge ${dayChgPct >= 0 ? 'positive' : 'danger'} tabular-nums">${tr(lang, '今日', '1D')} ${dayChgPct >= 0 ? '+' : ''}${dayChgPct}%</span>`
                     : '';
-                const headActionAttr = isMultiMerged
+                const cardActionAttr = isMultiMerged
                   ? `data-switch-by-account="${escapeHtml(h.ticker)}"`
                   : `data-edit-holding="${escapeHtml(holdKey)}"`;
                 return `
-                  <div class="card stack-sm" style="padding:13px 14px">
-                    <div class="holding-head" ${headActionAttr} role="button" tabindex="0" aria-label="${tr(lang, '編輯持倉', 'Edit holding')} ${escapeHtml(h.name)}">
+                  <div class="card stack-sm asset-card-clickable" style="padding:13px 14px" ${cardActionAttr} role="button" tabindex="0" aria-label="${tr(lang, '管理持倉', 'Manage holding')} ${escapeHtml(h.name)}">
+                    <div class="holding-head">
                       <div class="holding-left">
                         <div class="row-gap" style="gap:6px;flex-wrap:wrap">
                           <span class="badge info">${escapeHtml(info.label)}</span>
@@ -465,10 +416,13 @@ export function renderAssetsView(state: LedgerState, opts: AssetsViewOptions = {
                         </div>
                       </div>
                       <div class="holding-right">
-                        <div class="tabular-nums" style="font-size:16px;font-weight:800;white-space:nowrap">${ev.valuationMissing ? tr(lang, '待核對匯率', 'Check FX') : formatMoney(ev.marketValueHKD, { hideBalance: hide })}</div>
-                        <div class="tabular-nums" style="font-size:12px;font-weight:700;white-space:nowrap;color:${ev.totalPnLHKD >= 0 ? 'var(--positive)' : 'var(--danger)'}">
-                          ${ev.valuationMissing ? '—' : `${formatMoney(ev.totalPnLHKD, { showSign: true, hideBalance: hide })} (${ev.pnlPct >= 0 ? '+' : ''}${ev.pnlPct}%)`}
+                        <div>
+                          <div class="tabular-nums" style="font-size:16px;font-weight:800;white-space:nowrap">${ev.valuationMissing ? tr(lang, '待核對匯率', 'Check FX') : formatMoney(ev.marketValueHKD, { hideBalance: hide })}</div>
+                          <div class="tabular-nums" style="font-size:12px;font-weight:700;white-space:nowrap;color:${ev.totalPnLHKD >= 0 ? 'var(--positive)' : 'var(--danger)'}">
+                            ${ev.valuationMissing ? '—' : `${formatMoney(ev.totalPnLHKD, { showSign: true, hideBalance: hide })} (${ev.pnlPct >= 0 ? '+' : ''}${ev.pnlPct}%)`}
+                          </div>
                         </div>
+                        <span class="asset-chevron" aria-hidden="true">${svgIcon('chevronRight', 'xs')}</span>
                       </div>
                     </div>
                     ${
@@ -487,22 +441,10 @@ export function renderAssetsView(state: LedgerState, opts: AssetsViewOptions = {
                       </div>
                       ${
                         isMultiMerged
-                          ? `<button type="button" class="btn btn-sm btn-secondary" style="flex-shrink:0" data-switch-by-account="${escapeHtml(h.ticker)}">${tr(lang, '分倉編輯', 'By Broker')}</button>`
-                          : `<button type="button" class="tx-tool-btn ${isExpanded ? 'active' : ''}" data-toggle-holding-more="${escapeHtml(holdKey)}" aria-expanded="${isExpanded ? 'true' : 'false'}" title="${tr(lang, '更多持倉操作', 'More holding actions')}" aria-label="${tr(lang, '展開更多持倉操作', 'More holding actions')}">${svgIcon('moreHorizontal', 'sm')}</button>`
+                          ? `<span class="muted" style="font-size:11px;flex-shrink:0">${tr(lang, '按券商分倉管理', 'By broker')}</span>`
+                          : ''
                       }
                     </div>
-                    ${
-                      isExpanded
-                        ? `<div class="holding-more-bar">
-                            <div class="row-gap" style="flex-wrap:wrap;gap:6px">
-                              <button type="button" class="btn btn-sm btn-secondary" data-edit-holding="${escapeHtml(holdKey)}">${tr(lang, '編輯持倉', 'Edit')}</button>
-                              <button type="button" class="btn btn-sm btn-secondary" data-update-price="${escapeHtml(holdKey)}">${tr(lang, '更新現價', 'Price')}</button>
-                              <button type="button" class="btn btn-sm btn-secondary" data-open-split="${escapeHtml(holdKey)}">${tr(lang, '拆股／合股', 'Split')}</button>
-                            </div>
-                            <button type="button" class="btn btn-sm btn-danger-soft" data-zero-holding="${escapeHtml(holdKey)}">${tr(lang, '歸零', 'Zero')}</button>
-                          </div>`
-                        : ''
-                    }
                   </div>`;
               })
               .join('')}

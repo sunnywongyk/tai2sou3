@@ -95,8 +95,6 @@ export class Tai2Sou3App {
   private showTxTools = false;
   private batchMode = false;
   private selectedTxIds = new Set<string>();
-  private expandedCardIds = new Set<string>();
-  private expandedHoldingKeys = new Set<string>();
   private dismissedWrapUpKey = '';
   private taxYear = new Date().getMonth() < 3 ? new Date().getFullYear() - 1 : new Date().getFullYear();
   private taxBasis: TaxYearBasis = 'hk_tax';
@@ -166,6 +164,23 @@ export class Tai2Sou3App {
     return (this.settingsSheetsMod ??= import('./sheets/settingsSheets.ts'));
   }
 
+  private async triggerCardDueReminder(cardId: string): Promise<void> {
+    const c = this.state.creditCards.find((x) => x.id === cardId);
+    if (!c) return;
+    const dueISO = computeNextDueDateISO(c, getLocalDateStr());
+    const dueAmt = Math.max(0, financeMoney(c.billedAmount + c.unbilledAmount - c.prepaidBalance));
+    const mode = await scheduleCardDueReminder(c.name, dueISO, dueAmt, c.dueDay);
+    if (mode === 'capacitor') {
+      this.showToast(`已排程原生通知：${c.name} 將於 ${dueISO} 09:00 提醒還款`);
+    } else if (mode === 'ics') {
+      this.showToast(`已匯出「${c.name}」每月 ${c.dueDay} 號還款日曆提醒（.ics）`);
+    } else if (mode === 'web') {
+      this.showToast(`已發送「${c.name}」還款提醒通知`);
+    } else {
+      this.showToast('目前裝置不支援通知或日曆匯出', { isError: true });
+    }
+  }
+
   private get ctx(): AppContext {
     return {
       getState: () => this.state,
@@ -183,6 +198,16 @@ export class Tai2Sou3App {
       storage: this.storage,
       applyTheme: (m) => this.applyTheme(m),
       downloadTextFile: (f, c, m) => this.downloadTextFile(f, c, m),
+      navigateToAccountLedger: (accountRef: string) => {
+        this.sheets.close();
+        this.state.txAccountFilter = accountRef;
+        this.state.activeTab = 'dashboard';
+        this.render(true);
+      },
+      openQuickTx: (preset) => {
+        void this.loadTxSheets().then((m) => m.openAddTxSheet(this.ctx, undefined, preset));
+      },
+      triggerCardReminder: (cardId: string) => this.triggerCardDueReminder(cardId),
     };
   }
 
@@ -921,22 +946,6 @@ export class Tai2Sou3App {
       return;
     }
 
-    const toggleCardMoreId = target.closest<HTMLElement>('[data-toggle-card-more]')?.dataset.toggleCardMore;
-    if (toggleCardMoreId) {
-      if (this.expandedCardIds.has(toggleCardMoreId)) this.expandedCardIds.delete(toggleCardMoreId);
-      else this.expandedCardIds.add(toggleCardMoreId);
-      this.render();
-      return;
-    }
-
-    const toggleHoldMoreKey = target.closest<HTMLElement>('[data-toggle-holding-more]')?.dataset.toggleHoldingMore;
-    if (toggleHoldMoreKey) {
-      if (this.expandedHoldingKeys.has(toggleHoldMoreKey)) this.expandedHoldingKeys.delete(toggleHoldMoreKey);
-      else this.expandedHoldingKeys.add(toggleHoldMoreKey);
-      this.render();
-      return;
-    }
-
     const settleDepositId = target.closest<HTMLElement>('[data-settle-deposit]')?.dataset.settleDeposit;
     if (settleDepositId) {
       (await this.loadEntitySheets()).openSettleDepositSheet(this.ctx, settleDepositId);
@@ -1023,21 +1032,7 @@ export class Tai2Sou3App {
 
     const reminderCardId = target.closest<HTMLElement>('[data-card-due-reminder]')?.dataset.cardDueReminder;
     if (reminderCardId) {
-      const c = this.state.creditCards.find((x) => x.id === reminderCardId);
-      if (c) {
-        const dueISO = computeNextDueDateISO(c, getLocalDateStr());
-        const dueAmt = Math.max(0, financeMoney(c.billedAmount + c.unbilledAmount - c.prepaidBalance));
-        const mode = await scheduleCardDueReminder(c.name, dueISO, dueAmt, c.dueDay);
-        if (mode === 'capacitor') {
-          this.showToast(`已排程原生通知：${c.name} 將於 ${dueISO} 09:00 提醒還款`);
-        } else if (mode === 'ics') {
-          this.showToast(`已匯出「${c.name}」每月 ${c.dueDay} 號還款日曆提醒（.ics）`);
-        } else if (mode === 'web') {
-          this.showToast(`已發送「${c.name}」還款提醒通知`);
-        } else {
-          this.showToast('目前裝置不支援通知或日曆匯出', { isError: true });
-        }
-      }
+      await this.triggerCardDueReminder(reminderCardId);
       return;
     }
 
@@ -1845,10 +1840,7 @@ export class Tai2Sou3App {
       : tab === 'analytics'
       ? renderAnalyticsView(this.state, this.forecastDays, this.taxYear, this.taxBasis)
       : tab === 'assets'
-      ? renderAssetsView(this.state, {
-          expandedCardIds: this.expandedCardIds,
-          expandedHoldingKeys: this.expandedHoldingKeys,
-        })
+      ? renderAssetsView(this.state)
       : renderSettingsView(this.state, {
           health: this.health,
           snapshots: this.snapshots,

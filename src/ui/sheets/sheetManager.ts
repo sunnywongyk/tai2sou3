@@ -31,6 +31,14 @@ export interface AppContext {
   storage: LedgerStorage;
   applyTheme: (mode: ThemeMode) => void;
   downloadTextFile: (filename: string, content: string, mime: string) => void;
+  navigateToAccountLedger: (accountRef: string) => void;
+  openQuickTx: (preset: {
+    mode: 'transfer' | 'repay' | 'cashout';
+    accountId?: string;
+    cardId?: string;
+    inAccountFx?: boolean;
+  }) => void;
+  triggerCardReminder: (cardId: string) => Promise<void>;
 }
 
 const FOCUSABLE_SELECTOR =
