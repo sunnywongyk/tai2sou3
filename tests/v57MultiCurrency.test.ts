@@ -503,4 +503,62 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     });
     expect(dashSearchOpenHtml).toContain('id="dash-search"');
   });
+
+  it('renders unified Credit Card dock, 2-column Portfolio Hero, and collapsible more menus in Assets Center', () => {
+    const s = createFutuMultiCurrencyState();
+    s.creditCards.push({
+      id: 'card_vs',
+      bank: '滙豐銀行 HSBC',
+      name: 'HSBC Visa Signature',
+      last4: '2196',
+      limit: 88000,
+      statementDay: 21,
+      dueDay: 15,
+      billedAmount: 194,
+      unbilledAmount: 0,
+      prepaidBalance: 0,
+      rebateBalance: 0,
+      milesBalance: 0,
+      rewardUnit: '現金回贈',
+      baseRate: 0.016,
+      hkdPerMile: 0,
+      rules: [],
+    });
+    s.holdings.push({
+      ticker: '0288.HK',
+      name: '萬洲國際',
+      shares: 500,
+      avgCost: 8.11,
+      weightedAvgCost: 8.11,
+      dilutedBreakevenPrice: 8.11,
+      currentPrice: 6.92,
+      currency: 'HKD',
+      accountId: 'acc_futu',
+      costBasisHKD: 4055,
+      costBasisFxRate: 1,
+    });
+
+    // Cards tab: collapsed by default (no secondary cashout/lock clutter), expands cleanly on toggle
+    s.assetsSubTab = 'cards';
+    const cardsCollapsed = renderAssetsView(s);
+    expect(cardsCollapsed).toContain('cc-unit');
+    expect(cardsCollapsed).toContain('data-toggle-card-more="card_vs"');
+    expect(cardsCollapsed).not.toContain('data-lock-statement="card_vs"');
+
+    const cardsExpanded = renderAssetsView(s, { expandedCardIds: new Set(['card_vs']) });
+    expect(cardsExpanded).toContain('data-lock-statement="card_vs"');
+    expect(cardsExpanded).toContain('data-card-due-reminder="card_vs"');
+
+    // Stocks tab: 2-column portfolio-hero & collapsed holding more menu by default
+    s.assetsSubTab = 'stocks';
+    const stocksCollapsed = renderAssetsView(s);
+    expect(stocksCollapsed).toContain('portfolio-hero');
+    expect(stocksCollapsed).toContain('portfolio-sub-grid');
+    expect(stocksCollapsed).toContain('data-toggle-holding-more="0288.HK|acc_futu"');
+    expect(stocksCollapsed).not.toContain('data-zero-holding="0288.HK|acc_futu"');
+
+    const stocksExpanded = renderAssetsView(s, { expandedHoldingKeys: new Set(['0288.HK|acc_futu']) });
+    expect(stocksExpanded).toContain('data-zero-holding="0288.HK|acc_futu"');
+    expect(stocksExpanded).toContain('data-open-split="0288.HK|acc_futu"');
+  });
 });

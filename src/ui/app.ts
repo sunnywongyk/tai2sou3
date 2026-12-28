@@ -95,6 +95,8 @@ export class Tai2Sou3App {
   private showTxTools = false;
   private batchMode = false;
   private selectedTxIds = new Set<string>();
+  private expandedCardIds = new Set<string>();
+  private expandedHoldingKeys = new Set<string>();
   private dismissedWrapUpKey = '';
   private taxYear = new Date().getMonth() < 3 ? new Date().getFullYear() - 1 : new Date().getFullYear();
   private taxBasis: TaxYearBasis = 'hk_tax';
@@ -916,6 +918,22 @@ export class Tai2Sou3App {
     if (tplId) {
       const tpl = this.state.quickTemplates.find((t) => t.id === tplId);
       if (tpl) (await this.loadTxSheets()).openAddTxSheet(this.ctx, tpl);
+      return;
+    }
+
+    const toggleCardMoreId = target.closest<HTMLElement>('[data-toggle-card-more]')?.dataset.toggleCardMore;
+    if (toggleCardMoreId) {
+      if (this.expandedCardIds.has(toggleCardMoreId)) this.expandedCardIds.delete(toggleCardMoreId);
+      else this.expandedCardIds.add(toggleCardMoreId);
+      this.render();
+      return;
+    }
+
+    const toggleHoldMoreKey = target.closest<HTMLElement>('[data-toggle-holding-more]')?.dataset.toggleHoldingMore;
+    if (toggleHoldMoreKey) {
+      if (this.expandedHoldingKeys.has(toggleHoldMoreKey)) this.expandedHoldingKeys.delete(toggleHoldMoreKey);
+      else this.expandedHoldingKeys.add(toggleHoldMoreKey);
+      this.render();
       return;
     }
 
@@ -1827,7 +1845,10 @@ export class Tai2Sou3App {
       : tab === 'analytics'
       ? renderAnalyticsView(this.state, this.forecastDays, this.taxYear, this.taxBasis)
       : tab === 'assets'
-      ? renderAssetsView(this.state)
+      ? renderAssetsView(this.state, {
+          expandedCardIds: this.expandedCardIds,
+          expandedHoldingKeys: this.expandedHoldingKeys,
+        })
       : renderSettingsView(this.state, {
           health: this.health,
           snapshots: this.snapshots,
