@@ -39,6 +39,8 @@ import { getTickerInfo, lookupStockName, normalizeTicker, rememberStockName } fr
 import { fetchLiveStockQuote, fetchLiveStockQuotes } from '../../core/liveQuotes.ts';
 import { computeReconcileSummary, createCalibrationTransaction } from '../../core/reconcile.ts';
 import { processDueSchedules } from '../../core/recurring.ts';
+import { buildAppNotifications } from '../../core/notifications.ts';
+import type { StorageHealthReport } from '../../core/storage.ts';
 import { svgIcon } from '../icons.ts';
 
 function createInitialStockRowElement(state: LedgerState): HTMLElement {
@@ -1854,4 +1856,76 @@ export function openSettleDepositSheet(ctx: AppContext, depositAccountId: string
     }
   );
 }
+
+export function openNotificationsSheet(
+  ctx: AppContext,
+  health: StorageHealthReport | null,
+  callbacks: {
+    onGotoTab: (tab: 'analytics' | 'assets' | 'settings') => void;
+    onExportVault: () => Promise<void> | void;
+  }
+): void {
+  const s = ctx.getState();
+  const summary = buildAppNotifications(s, health);
+
+  const cardsHtml =
+    summary.items.length > 0
+      ? summary.items
+          .map(
+            (item) => `
+          <div class="alert-banner ${item.severity}" style="flex-direction:column;align-items:stretch;gap:8px">
+            <div class="row-between" style="align-items:flex-start;gap:10px">
+              <div style="min-width:0;flex:1">
+                <strong class="inline-icon-label">${svgIcon(item.icon, 'sm')}<span>${escapeHtml(item.title)}</span></strong>
+                <div style="margin-top:4px;line-height:1.45">${escapeHtml(item.body)}</div>
+              </div>
+            </div>
+            ${
+              item.subItems && item.subItems.length > 0
+                ? `<div class="stack-sm" style="gap:4px;padding-top:6px;border-top:1px solid var(--border-subtle);font-size:11.5px;color:var(--text-secondary)">
+                    ${item.subItems.map((line) => `<div class="tabular-nums">• ${escapeHtml(line)}</div>`).join('')}
+                  </div>`
+                : ''
+            }
+            ${
+              item.actionLabel && item.actionType
+                ? `<div style="display:flex;justify-content:flex-end">
+                    <button type="button" class="btn btn-sm ${item.severity === 'danger' ? 'btn-danger-soft' : 'btn-secondary'}" data-notif-action="${escapeHtml(item.actionType)}">${escapeHtml(item.actionLabel)}</button>
+                  </div>`
+                : ''
+            }
+          </div>`
+          )
+          .join('')
+      : `<div class="empty-state-card">
+          <div class="empty-state-icon">${svgIcon('check', 'md')}</div>
+          <strong>目前一切正常，沒有待處理提醒</strong>
+          <div class="muted">未來 30 日現金流與加密備份狀態均為最新。</div>
+        </div>`;
+
+  ctx.openSheet(
+    '通知與提醒中心',
+    `
+      <div class="stack-sm">
+        ${cardsHtml}
+        <div class="muted" style="font-size:11px;text-align:center;padding-top:4px">
+          首頁已精簡隱藏例行提示，讓你一開 App 即見最新流水帳。
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelectorAll<HTMLElement>('[data-notif-action]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const act = btn.dataset.notifAction;
+          ctx.closeSheet();
+          if (act === 'goto-analytics') callbacks.onGotoTab('analytics');
+          else if (act === 'goto-settings') callbacks.onGotoTab('settings');
+          else if (act === 'goto-assets') callbacks.onGotoTab('assets');
+          else if (act === 'export-vault') await callbacks.onExportVault();
+        });
+      });
+    }
+  );
+}
+
 

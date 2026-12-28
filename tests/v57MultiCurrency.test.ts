@@ -16,7 +16,9 @@ import {
 import { computeCashflowForecast } from '../src/core/forecast.ts';
 import { mergeVaultStates } from '../src/core/cloudSync.ts';
 import { createCalibrationTransaction } from '../src/core/reconcile.ts';
+import { buildAppNotifications } from '../src/core/notifications.ts';
 import { renderAssetsView } from '../src/ui/views/assetsView.ts';
+import { renderDashboardView } from '../src/ui/views/dashboardView.ts';
 
 function createFutuMultiCurrencyState() {
   const s = createEmptyState();
@@ -427,5 +429,64 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     expect(html).toContain('多幣種 (HKD / USD / JPY / GBP)');
     expect(html).toContain('data-open-account-fx="acc_hsbc_multi"');
     expect(html).toContain('換匯');
+  });
+
+  it('moves routine cashflow & backup reminders into Notification Center and keeps Dashboard clean without duplicate hide button or unbudgeted no-spend strip', () => {
+    const s = createEmptyState();
+    const bank = {
+      id: 'acc_cash',
+      name: '滙豐銀行',
+      type: 'bank' as const,
+      currency: 'HKD',
+      balance: 200000,
+    };
+    s.accounts.push(bank);
+    registerBaseAccount(s, bank);
+    s.creditCards.push({
+      id: 'card_sc',
+      bank: '渣打銀行',
+      name: '渣打 Simply Cash',
+      last4: '1234',
+      limit: 100000,
+      statementDay: 15,
+      dueDay: 3,
+      billedAmount: 10000,
+      unbilledAmount: 0,
+      prepaidBalance: 0,
+      rebateBalance: 0,
+      milesBalance: 0,
+      rewardUnit: '現金回贈',
+      baseRate: 0.015,
+      hkdPerMile: 0,
+      rules: [],
+    });
+
+    const health = {
+      backend: 'indexeddb' as const,
+      lastSavedAt: new Date().toISOString(),
+      lastBackupAt: null,
+      daysSinceBackup: null,
+      backupReminderDue: true,
+      lastSaveFailed: false,
+      snapshotCount: 1,
+    };
+
+    const notif = buildAppNotifications(s, health);
+    expect(notif.items.some((i) => i.id === 'cashflow-calm')).toBe(true);
+    expect(notif.items.some((i) => i.id === 'backup-reminder')).toBe(true);
+    expect(notif.urgentCount).toBe(1);
+    expect(notif.hasDanger).toBe(false);
+
+    const dashHtml = renderDashboardView(s, {
+      searchQuery: '',
+      pageSize: 30,
+      periodSync: false,
+      health,
+    });
+    expect(dashHtml).not.toContain('未來 30 日現金流平穩');
+    expect(dashHtml).not.toContain('資料備份提醒');
+    expect(dashHtml).not.toContain('隱藏資產');
+    expect(dashHtml).not.toContain('設定月度預算');
+    expect(dashHtml).toContain('-$10,000.00');
   });
 });

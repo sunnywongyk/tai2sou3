@@ -48,7 +48,8 @@ export type IconName =
   | 'award'
   | 'list'
   | 'refresh'
-  | 'filter';
+  | 'filter'
+  | 'bell';
 
 const PATHS: Record<IconName, string> = {
   home: '<path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/>',
@@ -96,6 +97,7 @@ const PATHS: Record<IconName, string> = {
   list: '<path stroke-linecap="round" d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   refresh: '<path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-2.64-6.36M21 4v5h-5"/>',
   filter: '<path stroke-linecap="round" stroke-linejoin="round" d="M4 5h16l-6.5 7.5v5.5l-3 1.5v-7L4 5z"/>',
+  bell: '<path stroke-linecap="round" stroke-linejoin="round" d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"/>',
 };
 
 export function svgIcon(name: IconName, size: 'xs' | 'sm' | 'md' | 'lg' = 'sm'): string {

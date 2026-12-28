@@ -83,6 +83,7 @@
 
 /* v3.0 Circular Slate-800 Header Icon Buttons */
 .icon-btn {
+  position: relative;
   width: 34px;
   height: 34px;
   border-radius: 999px;
@@ -94,6 +95,31 @@
   justify-content: center;
   cursor: pointer;
   transition: background 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.icon-badge-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #020617;
+  border: 2px solid var(--bg-chrome);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.icon-badge-dot.danger {
+  background: #f43f5e;
+  color: #ffffff;
 }
 
 .icon-btn svg {
@@ -352,6 +378,10 @@
     background: var(--bg-surface-muted);
     color: var(--text-secondary);
     border-color: var(--border-subtle);
+  }
+
+  .top-header .icon-badge-dot {
+    border-color: var(--bg-surface);
   }
 
   .top-header .icon-btn:hover {

@@ -373,7 +373,6 @@ export function renderDashboardView(
   const safeToSpendEnabled = isFeatureEnabled(state, 'safeToSpend');
   const calendarViewEnabled = isFeatureEnabled(state, 'calendarView');
   const mpfDepositEnabled = isFeatureEnabled(state, 'mpfAndDeposit');
-  const syncReminderEnabled = isFeatureEnabled(state, 'syncReminder');
   const showHolidays =
     isFeatureEnabled(state, 'calendarHoliday') && state.generalSettings.showHkHolidays !== false;
 
@@ -406,7 +405,7 @@ export function renderDashboardView(
 
   const lang = resolveLanguage(state.generalSettings.language);
 
-  // Alerts: Save failure + Backup health + Unsynced changes + 30-day Cashflow shortfall
+  // Critical-only inline banners on Dashboard (routine cashflow schedule & backup reminders live in the top-right Bell Notification Center)
   const alerts: string[] = [];
   if (opts.health?.lastSaveFailed) {
     alerts.push(`
@@ -428,40 +427,6 @@ export function renderDashboardView(
           <div style="margin-top:2px">預計於 <b>${escapeHtml(first.date)}</b>（${escapeHtml(first.label)}）後流動資金降至 <b class="tabular-nums">${formatMoney(first.projectedLiquidHKD, { hideBalance: hide })}</b>，請提前調撥資金。</div>
         </div>
         <button type="button" class="btn btn-sm btn-danger-soft" data-goto-tab="analytics">查看預測</button>
-      </div>
-    `);
-  } else if (forecast.events.length > 0) {
-    const nextEv = forecast.events[0];
-    alerts.push(`
-      <div class="alert-banner info">
-        <div>
-          <strong class="inline-icon-label">${svgIcon('calendar', 'sm')}<span>未來 30 日現金流平穩</span></strong>
-          <div style="margin-top:2px">下一筆排程：${escapeHtml(nextEv.date)} ${escapeHtml(nextEv.label)}（${formatMoney(nextEv.deltaHKD, { showSign: true, hideBalance: hide })}）；預計月底流動資金 ${formatMoney(forecast.endingLiquidHKD, { hideBalance: hide })}。</div>
-        </div>
-      </div>
-    `);
-  }
-
-  const unsyncedCount = Number(state.cloudSync?.unsyncedChangesCount || 0);
-  if (syncReminderEnabled && unsyncedCount >= 5) {
-    alerts.push(`
-      <div class="alert-banner warning">
-        <div>
-          <strong class="inline-icon-label">${svgIcon('keyLock', 'sm')}<span>尚有 ${unsyncedCount} ${escapeHtml(t(lang, 'unsyncedChangesBanner'))}</span></strong>
-          <div style="margin-top:2px">點一下立即匯出 AES-256 加密備份至 iCloud Drive / Google Drive，確保多裝置同步。</div>
-        </div>
-        <button type="button" class="btn btn-sm btn-secondary" data-action="export-encrypted-vault">${escapeHtml(t(lang, 'syncNowBtn'))}</button>
-      </div>
-    `);
-  } else if (opts.health?.backupReminderDue) {
-    const daysTxt = opts.health.daysSinceBackup == null ? '尚未匯出加密備份' : `距離上次備份已 ${opts.health.daysSinceBackup} 日`;
-    alerts.push(`
-      <div class="alert-banner warning">
-        <div>
-          <strong class="inline-icon-label">${svgIcon('shield', 'sm')}<span>資料備份提醒</span></strong>
-          <div style="margin-top:2px">${daysTxt}，建議匯出 AES-256 加密 Vault 存至 iCloud Drive 或 Google Drive。</div>
-        </div>
-        <button type="button" class="btn btn-sm btn-secondary" data-goto-tab="settings">前往備份</button>
       </div>
     `);
   }
@@ -567,12 +532,7 @@ export function renderDashboardView(
         <div class="hero-inner">
           <div class="row-between">
             <span class="hero-label">${escapeHtml(t(lang, 'netWorthLabel'))}</span>
-            <div class="row-gap" style="gap:6px">
-              <span class="hero-rebate-pill tabular-nums">${escapeHtml(t(lang, 'availableRebate'))} ${formatMoney(nw.totalRebateHKD, { hideBalance: hide })}</span>
-              <button type="button" class="btn btn-sm" style="background:rgba(51,65,85,0.7);color:#e2e8f0;padding:3px 9px;font-size:10.5px;border-radius:999px" data-action="toggle-privacy" aria-label="${hide ? '顯示資產金額' : '隱藏資產金額'}">
-                ${escapeHtml(hide ? t(lang, 'showAssets') : t(lang, 'hideAssets'))}
-              </button>
-            </div>
+            <span class="hero-rebate-pill tabular-nums">${escapeHtml(t(lang, 'availableRebate'))} ${formatMoney(nw.totalRebateHKD, { hideBalance: hide })}</span>
           </div>
           <div class="hero-amount tabular-nums">${formatMoney(nw.netWorthHKD, { hideBalance: hide })}</div>
           <div class="hero-metrics">
@@ -586,7 +546,7 @@ export function renderDashboardView(
             </div>
             <div>
               <div class="hero-metric-label">${nw.loanDebtHKD > 0 ? escapeHtml(t(lang, 'cardAndLoanDebt')) : escapeHtml(t(lang, 'cardDebt'))}</div>
-              <div class="hero-metric-val debt tabular-nums">${nw.totalDebtHKD > 0 ? '-' : ''}${formatMoney(nw.totalDebtHKD, { hideBalance: hide })}</div>
+              <div class="hero-metric-val debt tabular-nums">${formatMoney(nw.totalDebtHKD > 0 ? -nw.totalDebtHKD : 0, { hideBalance: hide })}</div>
             </div>
           </div>
         </div>
@@ -654,11 +614,6 @@ export function renderDashboardView(
               : ''
           }
         </section>`
-          : safeToSpendEnabled && safeSpend.noSpendDaysThisCycle > 0
-          ? `<div class="safe-spend-strip tabular-nums">
-              <span>本週期已達成 <strong>${safeSpend.noSpendDaysThisCycle}</strong> 個無消費日 · 距下月糧期 ${safeSpend.daysRemaining} 日</span>
-              ${budgetEnabled ? `<button type="button" class="btn btn-sm btn-secondary" data-action="open-budget-sheet">設定月度預算</button>` : ''}
-            </div>`
           : ''
       }
 

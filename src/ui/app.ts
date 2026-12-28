@@ -52,6 +52,7 @@ import {
   exportAnnualTaxSummaryCsv,
   type TaxYearBasis,
 } from '../core/insights.ts';
+import { buildAppNotifications } from '../core/notifications.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
 import { mountLockScreen } from './lockScreen.ts';
@@ -1446,6 +1447,19 @@ export class Tai2Sou3App {
         this.state.activeTab = 'settings';
         this.render(true);
         break;
+      case 'open-notifications': {
+        const entity = await this.loadEntitySheets();
+        entity.openNotificationsSheet(this.ctx, this.health, {
+          onGotoTab: (nextTab) => {
+            this.state.activeTab = nextTab;
+            this.render(true);
+          },
+          onExportVault: async () => {
+            (await this.loadSettingsSheets()).openExportEncryptedVaultSheet(this.ctx, false);
+          },
+        });
+        break;
+      }
       case 'open-card-advisor': {
         const entity = await this.loadEntitySheets();
         const txMod = await this.loadTxSheets();
@@ -1842,11 +1856,13 @@ export class Tai2Sou3App {
     const cardAdvisorEnabled = isFeatureEnabled(this.state, 'cardAdvisor');
     const showSyncDot =
       isFeatureEnabled(this.state, 'syncReminder') && Number(this.state.cloudSync?.unsyncedChangesCount || 0) >= 5;
+    const notifSummary = buildAppNotifications(this.state, this.health);
 
     const iconHome = svgIcon('home', 'lg');
     const iconAnalytics = svgIcon('analytics', 'lg');
     const iconAssets = svgIcon('card', 'lg');
     const iconSettings = svgIcon('settings', 'lg');
+    const iconBell = svgIcon('bell', 'sm');
     const iconAdvisor = svgIcon('award', 'sm');
     const iconEye = svgIcon(this.state.hideBalance ? 'eyeOff' : 'eye', 'sm');
     const iconTheme = svgIcon(isDark ? 'sun' : 'moon', 'sm');
@@ -1887,7 +1903,16 @@ export class Tai2Sou3App {
     }
 
     if (headerActions) {
+      const bellBadge =
+        notifSummary.urgentCount > 0
+          ? `<span class="icon-badge-dot ${notifSummary.hasDanger ? 'danger' : ''}" aria-hidden="true">${notifSummary.urgentCount}</span>`
+          : '';
+      const bellAria =
+        notifSummary.urgentCount > 0
+          ? `通知與提醒中心（${notifSummary.urgentCount} 項待處理提醒）`
+          : '通知與提醒中心（現金流與備份狀態）';
       headerActions.innerHTML = `
+        <button type="button" class="icon-btn ${notifSummary.urgentCount > 0 ? 'active' : ''}" data-action="open-notifications" title="通知與提醒中心" aria-label="${bellAria}">${iconBell}${bellBadge}</button>
         ${
           cardAdvisorEnabled
             ? `<button type="button" class="icon-btn emerald-pill" data-action="open-card-advisor" title="${escapeHtml(t(lang, 'cardAdvisorBtn'))}" aria-label="${escapeHtml(t(lang, 'cardAdvisorBtn'))}">${iconAdvisor}</button>`
