@@ -1,6 +1,6 @@
 import type { LedgerState, Transaction } from '../types/ledger.ts';
 import { createUniqueId, financeMoney, getCurrencyRate, getLocalDateStr, safeDateISO } from './money.ts';
-import { accountCurrency, commitTransaction } from './ledger.ts';
+import { accountCurrency, commitTransaction, getAccountCurrencyBalances } from './ledger.ts';
 
 export interface ReconcileSummary {
   ref: string;
@@ -15,7 +15,8 @@ export interface ReconcileSummary {
 export function computeReconcileSummary(
   state: LedgerState,
   accountRef: string,
-  statementBalance?: number | null
+  statementBalance?: number | null,
+  targetCurrency?: string
 ): ReconcileSummary {
   const isCard = accountRef.startsWith('card:');
   const id = accountRef.slice(isCard ? 5 : 4);
@@ -27,8 +28,10 @@ export function computeReconcileSummary(
   } else {
     const a = state.accounts.find((x) => x.id === id);
     if (a) {
-      bookBalanceHKD = financeMoney(a.balance);
-      currency = accountCurrency(a);
+      const requestedCcy = String(targetCurrency || '').trim().toUpperCase();
+      const pockets = getAccountCurrencyBalances(a);
+      currency = requestedCcy && requestedCcy in pockets ? requestedCcy : accountCurrency(a);
+      bookBalanceHKD = financeMoney(pockets[currency] ?? a.balance);
     }
   }
 
@@ -70,9 +73,10 @@ export function createCalibrationTransaction(
   state: LedgerState,
   accountRef: string,
   statementBalance: number,
-  dateISO = getLocalDateStr()
+  dateISO = getLocalDateStr(),
+  targetCurrency?: string
 ): { ok: boolean; error?: string; diff?: number; currency?: string } {
-  const summary = computeReconcileSummary(state, accountRef, statementBalance);
+  const summary = computeReconcileSummary(state, accountRef, statementBalance, targetCurrency);
   const diff = summary.statementDiffHKD || 0;
   const ccy = summary.currency || 'HKD';
   if (Math.abs(diff) < 0.005) {
@@ -97,7 +101,7 @@ export function createCalibrationTransaction(
     id: createUniqueId('txcal'),
     date: safeDateISO(dateISO),
     type: txType,
-    title: `對帳餘額校準 · ${entityName}`,
+    title: `對帳餘額校準 · ${entityName}${!isCard && targetCurrency ? ` (${ccy})` : ''}`,
     category: '其他',
     amountHKD: absHKDDiff,
     grossAmountHKD: absHKDDiff,
@@ -106,6 +110,7 @@ export function createCalibrationTransaction(
     txFxRate: fx,
     accountRef,
     accountName: entityName,
+    accountCurrency: !isCard ? ccy : null,
     isCard,
     reconciled: true,
     excludeFromStats: true,

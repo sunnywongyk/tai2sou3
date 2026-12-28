@@ -10,15 +10,19 @@ import {
   parseFormAmount,
 } from '../../core/money.ts';
 import {
+  accountCurrency,
   commitTransaction,
   deleteAccountSafely,
   deleteCardSafely,
+  getAccountCurrencyBalances,
+  getAccountOpeningBalances,
   isFeatureEnabled,
   manualStatementRollover,
   registerBaseAccount,
   registerBaseCard,
   settleInstallmentPlanEarly,
   settleMaturedDeposit,
+  updateAccountOpeningBalances,
   updateHoldingPrice,
 } from '../../core/ledger.ts';
 import { HK_CARD_CATALOG, recommendBestCards } from '../../core/cards.ts';
@@ -148,6 +152,70 @@ function collectInitialStockRows(container: HTMLElement): InitialHoldingInput[] 
   return out;
 }
 
+function createExtraCurrencyRowElement(
+  state: LedgerState,
+  primaryCcy: string,
+  presetCcy = '',
+  presetOpening?: number,
+  currentBalHint?: number
+): HTMLElement {
+  const active = getActiveCurrencies(state.enabledCurrencies, presetCcy ? [presetCcy] : []);
+  const normPrimary = String(primaryCcy || 'HKD').trim().toUpperCase();
+  const defaultCode =
+    presetCcy ||
+    (normPrimary !== 'USD' ? 'USD' : 'HKD');
+  const optsHtml = active
+    .map(
+      (c) =>
+        `<option value="${c.code}" ${c.code === defaultCode ? 'selected' : ''}>${c.code} ${escapeHtml(c.name)}</option>`
+    )
+    .join('');
+
+  const row = document.createElement('div');
+  row.className = 'stack-sm';
+  row.dataset.extraCcyRow = '1';
+  row.style.cssText = 'padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--bg-surface)';
+  row.innerHTML = `
+    <div class="row-gap" style="gap:8px;align-items:flex-end">
+      <label class="field" style="flex:1;min-width:110px">
+        <span class="field-label" style="font-size:11px">外幣子倉幣種</span>
+        <select class="select" data-extra-ccy>${optsHtml}</select>
+      </label>
+      <label class="field" style="flex:1.2;min-width:110px">
+        <span class="field-label" style="font-size:11px">期初現金結餘</span>
+        <input class="input tabular-nums" data-extra-bal type="text" inputmode="none" data-open-calc data-allow-negative="1" placeholder="0.00" value="${presetOpening != null && presetOpening !== 0 ? String(presetOpening) : ''}" />
+      </label>
+      <button type="button" class="icon-btn" style="width:34px;height:38px;flex-shrink:0" data-remove-extra-ccy aria-label="移除此幣種子倉">${svgIcon('close', 'xs')}</button>
+    </div>
+    ${
+      currentBalHint != null
+        ? `<div class="muted tabular-nums" style="font-size:11px">現時結餘：${escapeHtml(defaultCode)} ${currentBalHint.toFixed(2)}</div>`
+        : ''
+    }
+  `;
+  row.querySelector('[data-remove-extra-ccy]')?.addEventListener('click', () => row.remove());
+  return row;
+}
+
+function collectExtraCurrencyBalances(
+  container: HTMLElement | null,
+  primaryCcy: string,
+  primaryOpening: number
+): Record<string, number> {
+  const normPrimary = String(primaryCcy || 'HKD').trim().toUpperCase() || 'HKD';
+  const out: Record<string, number> = { [normPrimary]: financeMoney(primaryOpening) };
+  if (!container) return out;
+  container.querySelectorAll<HTMLElement>('[data-extra-ccy-row]').forEach((row) => {
+    const ccy = String(row.querySelector<HTMLSelectElement>('[data-extra-ccy]')?.value || '')
+      .trim()
+      .toUpperCase();
+    const amt = financeMoney(parseFormAmount(row.querySelector<HTMLInputElement>('[data-extra-bal]')?.value, 0, { allowNegative: true }));
+    if (!ccy || ccy === normPrimary) return;
+    out[ccy] = amt;
+  });
+  return out;
+}
+
 export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string) => void): void {
   const s = ctx.getState();
   const presetOptionsHtml =
@@ -183,7 +251,7 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         </label>
         <label class="field">
           <span class="field-label">戶口備註（選填，將以細字顯示於戶口下方）</span>
-          <input class="input" name="note" placeholder="例如：出糧戶口、儲蓄、美股 USD 倉" />
+          <input class="input" name="note" placeholder="例如：出糧戶口、儲蓄、港美股綜合倉" />
         </label>
         <div class="form-grid-2">
           <label class="field">
@@ -199,14 +267,31 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
             </select>
           </label>
           <label class="field">
-            <span class="field-label">幣種</span>
+            <span class="field-label">主幣種</span>
             <select class="select" name="currency">${curOptsHtml}</select>
           </label>
         </div>
         <label class="field">
-          <span class="field-label">期初現金結餘／本金／結欠（按所選幣種，支援負數透支）</span>
+          <span class="field-label">主幣種期初現金結餘／本金／結欠（支援負數透支）</span>
           <input class="input tabular-nums" name="balance" type="text" inputmode="none" data-open-calc data-allow-negative="1" value="" placeholder="0.00" />
         </label>
+
+        <div data-multi-ccy-section class="card stack-sm hidden" style="background:var(--bg-surface-muted);padding:12px">
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <div>
+              <strong style="font-size:13px">多幣種現金子倉（選填）</strong>
+              <div class="muted" style="font-size:11.5px">同一戶口可同時持有 HKD／USD／CNY 等現金，買賣股票自動按幣種扣款</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-secondary" data-add-extra-ccy>+ 新增幣種</button>
+          </div>
+          <div class="row-gap" style="flex-wrap:wrap;gap:6px">
+            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="USD">+ USD 美元</button>
+            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="CNY">+ CNY 人民幣</button>
+            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="HKD">+ HKD 港幣</button>
+            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 9px;font-size:11px;border-radius:999px" data-quick-ccy="JPY">+ JPY 日圓</button>
+          </div>
+          <div data-extra-ccy-list class="stack-sm"></div>
+        </div>
 
         <div data-deposit-section class="card stack-sm hidden" style="background:var(--bg-surface-muted);padding:12px">
           <strong style="font-size:13px">定期存款設定（到期自動回流現金流預測）</strong>
@@ -247,6 +332,8 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
       const noteInput = form.querySelector<HTMLInputElement>('input[name="note"]')!;
       const typeSel = form.querySelector<HTMLSelectElement>('select[name="type"]')!;
       const ccySel = form.querySelector<HTMLSelectElement>('select[name="currency"]')!;
+      const multiCcySection = panel.querySelector<HTMLElement>('[data-multi-ccy-section]')!;
+      const extraCcyList = panel.querySelector<HTMLElement>('[data-extra-ccy-list]')!;
       const brokerSection = panel.querySelector<HTMLElement>('[data-broker-section]')!;
       const depositSection = panel.querySelector<HTMLElement>('[data-deposit-section]')!;
       const mpfSection = panel.querySelector<HTMLElement>('[data-mpf-section]')!;
@@ -258,10 +345,28 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
 
       const syncTypeVisibility = () => {
         const t = typeSel.value;
+        multiCcySection.classList.toggle('hidden', t !== 'broker' && t !== 'bank');
         brokerSection.classList.toggle('hidden', t !== 'broker');
         depositSection.classList.toggle('hidden', t !== 'deposit');
         mpfSection.classList.toggle('hidden', t !== 'mpf');
       };
+
+      const addExtraCurrencyIfNew = (code?: string) => {
+        const primary = ccySel.value || 'HKD';
+        const used = new Set<string>([primary]);
+        extraCcyList.querySelectorAll<HTMLSelectElement>('[data-extra-ccy]').forEach((el) => used.add(el.value));
+        const pick = code || ['USD', 'CNY', 'HKD', 'JPY', 'EUR', 'GBP'].find((c) => !used.has(c)) || 'USD';
+        if (code && used.has(code)) {
+          ctx.showToast(`${code} 已在現金子倉清單中`);
+          return;
+        }
+        extraCcyList.appendChild(createExtraCurrencyRowElement(ctx.getState(), primary, pick));
+      };
+
+      panel.querySelector('[data-add-extra-ccy]')?.addEventListener('click', () => addExtraCurrencyIfNew());
+      panel.querySelectorAll<HTMLElement>('[data-quick-ccy]').forEach((btn) => {
+        btn.addEventListener('click', () => addExtraCurrencyIfNew(btn.dataset.quickCcy));
+      });
 
       const syncPresetSelection = () => {
         const val = presetSel.value;
@@ -306,6 +411,14 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         }
 
         const type = String(fd.get('type') || 'bank') as LedgerState['accounts'][number]['type'];
+        const primaryCcy = String(fd.get('currency') || 'HKD').trim().toUpperCase();
+        const primaryBal = financeMoney(parseFormAmount(fd.get('balance'), 0, { allowNegative: true }));
+        const multiBalances =
+          type === 'broker' || type === 'bank'
+            ? collectExtraCurrencyBalances(extraCcyList, primaryCcy, primaryBal)
+            : { [primaryCcy]: primaryBal };
+        const hasMultiCcy = Object.keys(multiBalances).length > 1;
+
         const aprVal = parseFormAmount(fd.get('depositApr'), 0);
         const matDate = String(fd.get('maturityDate') || '').trim();
         const trustee = String(fd.get('mpfTrustee') || '').trim();
@@ -315,8 +428,9 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
           name: resolvedName,
           note: note || undefined,
           type,
-          currency: String(fd.get('currency') || 'HKD'),
-          balance: financeMoney(parseFormAmount(fd.get('balance'), 0, { allowNegative: true })),
+          currency: primaryCcy,
+          balance: primaryBal,
+          ...(hasMultiCcy ? { currencyBalances: multiBalances } : {}),
           icon: type,
           brokerId: type === 'broker' ? String(fd.get('brokerId') || 'futu') : undefined,
           interestRateApr: type === 'deposit' && aprVal > 0 ? aprVal : undefined,
@@ -342,6 +456,8 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         ctx.showToast(
           addedHoldings > 0
             ? `已新增證券戶口「${acc.name}」並登錄 ${addedHoldings} 隻期初持股`
+            : hasMultiCcy
+            ? `已新增多幣種戶口「${acc.name}」（${Object.keys(multiBalances).join(' / ')}）`
             : `已新增戶口「${acc.name}」`
         );
         if (onCreated) onCreated(acc.id);
@@ -356,9 +472,16 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
   const acc = s.accounts.find((a) => a.id === accountId);
   if (!acc) return;
   const isBroker = acc.type === 'broker';
+  const isBank = acc.type === 'bank';
+  const supportsMultiCcy = isBroker || isBank;
   const isDeposit = acc.type === 'deposit';
   const isMpf = acc.type === 'mpf';
   const canSwitchLiquidType = acc.type === 'bank' || acc.type === 'wallet' || acc.type === 'cash';
+  const primaryCcy = accountCurrency(acc);
+  const openingMap = getAccountOpeningBalances(s, acc.id);
+  const currentMap = getAccountCurrencyBalances(acc);
+  const openingPrimary = openingMap[primaryCcy] ?? 0;
+
   const brokerOptsHtml = s.brokers
     .map((b) => `<option value="${escapeHtml(b.id)}" ${acc.brokerId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`)
     .join('');
@@ -372,12 +495,37 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
       <form id="sheet-edit-acc" class="stack-sm">
         <div class="form-grid-2">
           <label class="field"><span class="field-label">戶口名稱</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
-          <label class="field"><span class="field-label">幣種</span><input class="input" value="${escapeHtml(acc.currency)}" readonly /></label>
+          <label class="field"><span class="field-label">主幣種</span><input class="input" value="${escapeHtml(primaryCcy)}" readonly /></label>
         </div>
         <label class="field">
           <span class="field-label">戶口備註（選填，以細字顯示於戶口下方）</span>
-          <input class="input" name="note" value="${escapeHtml(acc.note || '')}" placeholder="例如：出糧戶口、儲蓄、美股 USD 倉" />
+          <input class="input" name="note" value="${escapeHtml(acc.note || '')}" placeholder="例如：出糧戶口、儲蓄、港美股綜合倉" />
         </label>
+
+        <div class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px">
+          <label class="field">
+            <span class="field-label">期初現金結餘（主幣種 ${escapeHtml(primaryCcy)}）</span>
+            <input class="input tabular-nums" name="openingBalance" type="text" inputmode="none" data-open-calc data-allow-negative="${acc.type === 'loan' ? '0' : '1'}" value="${openingPrimary !== 0 ? String(openingPrimary) : ''}" placeholder="0.00" />
+          </label>
+          <div class="muted tabular-nums" style="font-size:11.5px">
+            現時結餘：${escapeHtml(primaryCcy)} ${acc.balance.toFixed(2)} · 修改期初結餘後，系統會自動依全部歷史流水重算現時餘額。
+          </div>
+          ${
+            supportsMultiCcy
+              ? `<div style="padding-top:8px;border-top:1px solid var(--border-subtle)" class="stack-sm">
+                  <div class="row-between" style="flex-wrap:wrap;gap:6px">
+                    <div>
+                      <strong style="font-size:12.5px">多幣種現金子倉（期初結餘）</strong>
+                      <div class="muted" style="font-size:11px">同一戶口可同時持有 USD／CNY／JPY 等現金，無需另開戶口</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-secondary" data-edit-add-ccy>+ 新增幣種</button>
+                  </div>
+                  <div data-edit-extra-ccy-list class="stack-sm"></div>
+                </div>`
+              : ''
+          }
+        </div>
+
         ${
           canSwitchLiquidType
             ? `<label class="field">
@@ -436,6 +584,22 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
         stocksList?.appendChild(createInitialStockRowElement(ctx.getState()));
       });
 
+      const editExtraList = panel.querySelector<HTMLElement>('[data-edit-extra-ccy-list]');
+      if (editExtraList && supportsMultiCcy) {
+        for (const [code, openAmt] of Object.entries(openingMap)) {
+          if (code === primaryCcy) continue;
+          editExtraList.appendChild(
+            createExtraCurrencyRowElement(ctx.getState(), primaryCcy, code, openAmt, currentMap[code] ?? 0)
+          );
+        }
+        panel.querySelector('[data-edit-add-ccy]')?.addEventListener('click', () => {
+          const used = new Set<string>([primaryCcy]);
+          editExtraList.querySelectorAll<HTMLSelectElement>('[data-extra-ccy]').forEach((el) => used.add(el.value));
+          const nextPick = ['USD', 'CNY', 'HKD', 'JPY', 'EUR', 'GBP'].find((c) => !used.has(c)) || 'USD';
+          editExtraList.appendChild(createExtraCurrencyRowElement(ctx.getState(), primaryCcy, nextPick));
+        });
+      }
+
       panel.querySelector<HTMLFormElement>('#sheet-edit-acc')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
@@ -470,14 +634,27 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
             }
           }
         }
+
+        const nextOpeningPrimary = financeMoney(
+          parseFormAmount(fd.get('openingBalance'), 0, { allowNegative: acc.type !== 'loan' })
+        );
+        const nextOpeningMap = supportsMultiCcy
+          ? collectExtraCurrencyBalances(editExtraList, primaryCcy, nextOpeningPrimary)
+          : { [primaryCcy]: nextOpeningPrimary };
+        const updRes = updateAccountOpeningBalances(ctx.getState(), acc.id, nextOpeningMap);
+        if (!updRes.ok) {
+          ctx.showToast(updRes.error || '更新期初現金失敗', { isError: true });
+          return;
+        }
+
         acc.updatedAt = new Date().toISOString();
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
         ctx.showToast(
           addedHoldings > 0
-            ? `已更新「${acc.name}」並補錄 ${addedHoldings} 隻期初持股`
-            : `已更新戶口「${acc.name}」`
+            ? `已更新「${acc.name}」期初現金並補錄 ${addedHoldings} 隻期初持股`
+            : `已更新「${acc.name}」並重算結餘`
         );
       });
       panel.querySelector('[data-del-acc]')?.addEventListener('click', () => {

@@ -1,4 +1,4 @@
-# LookUp$ 睇數 v5.6 — Capacitor iOS App Store & Google Play 上架清單
+# LookUp$ 睇數 v5.7 — Capacitor iOS App Store & Google Play 上架清單
 
 本專案核心 UI、IndexedDB v3（含離線 WebP 收據附件、Safe-Recovery 寫入鎖定與加密 Vault 同步打包）、嚴格 CSP、WebAuthn 生物辨識、檔案匯出、App 生命週期（`appUrlOpen` 深層連結與 Android 硬體返回鍵）及主畫面 Widget 橋接已透過 `src/platform/bridge.ts` 完整抽象，打包原生 iOS / Android 時無需改寫業務邏輯。
 

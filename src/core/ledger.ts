@@ -202,6 +202,161 @@ export function accountCurrency(acc: Partial<Account> | undefined): string {
   return String(acc?.currency || 'HKD').trim().toUpperCase() || 'HKD';
 }
 
+/**
+ * Returns a normalized map of all cash currency pockets for an account.
+ * Always keeps primary currency aligned with `acc.balance` for 100% single-currency compatibility.
+ */
+export function getAccountCurrencyBalances(acc: Pick<Account, 'currency' | 'balance' | 'currencyBalances' | 'type'>): Record<string, number> {
+  const primary = accountCurrency(acc);
+  const primaryBal = acc.type === 'loan' ? Math.abs(financeMoney(acc.balance)) : financeMoney(acc.balance);
+  const out: Record<string, number> = { [primary]: primaryBal };
+  if (acc.currencyBalances && typeof acc.currencyBalances === 'object') {
+    for (const [rawCode, rawAmt] of Object.entries(acc.currencyBalances)) {
+      const code = String(rawCode || '').trim().toUpperCase();
+      if (!code || code === primary) continue;
+      out[code] = financeMoney(rawAmt);
+    }
+  }
+  return out;
+}
+
+export function getAccountCurrencies(acc: Pick<Account, 'currency' | 'balance' | 'currencyBalances' | 'type'>): string[] {
+  return Object.keys(getAccountCurrencyBalances(acc));
+}
+
+export function isMultiCurrencyAccount(acc: Pick<Account, 'currency' | 'currencyBalances'>): boolean {
+  const primary = accountCurrency(acc);
+  if (!acc.currencyBalances) return false;
+  return Object.keys(acc.currencyBalances).some((k) => String(k || '').trim().toUpperCase() !== primary);
+}
+
+export function adjustAccountCurrencyBalance(
+  acc: Account,
+  targetCurrency: string,
+  delta: number,
+  clampNonNegative = false
+): void {
+  const primary = accountCurrency(acc);
+  const ccy = String(targetCurrency || primary).trim().toUpperCase() || primary;
+  const applyDelta = (cur: number) => {
+    const next = financeMoney(cur + delta);
+    return clampNonNegative ? Math.max(0, next) : next;
+  };
+  if (ccy === primary) {
+    acc.balance = applyDelta(acc.balance);
+    if (acc.currencyBalances) {
+      acc.currencyBalances[primary] = acc.balance;
+    }
+    return;
+  }
+  const map = getAccountCurrencyBalances(acc);
+  map[ccy] = applyDelta(map[ccy] ?? 0);
+  acc.currencyBalances = map;
+}
+
+export function computeAccountTotalHKD(
+  acc: Pick<Account, 'currency' | 'balance' | 'currencyBalances' | 'type'>,
+  fxRates: Record<string, number>,
+  fxManualOverrides?: Record<string, number>
+): number {
+  const map = getAccountCurrencyBalances(acc);
+  let total = 0;
+  for (const [ccy, amt] of Object.entries(map)) {
+    const fx = getCurrencyRate(ccy, fxRates, fxManualOverrides) || 0;
+    total += financeMoney(amt * fx);
+  }
+  return acc.type === 'loan' ? Math.abs(financeMoney(total)) : financeMoney(total);
+}
+
+export function getAccountOpeningBalances(state: LedgerState, accountId: string): Record<string, number> {
+  ensureFinanceEngine(state);
+  const acc = state.accounts.find((a) => a.id === accountId);
+  const baseRec = state.financeEngine.base.accounts.find((b) => b.id === accountId);
+  if (!acc) return {};
+  const primary = accountCurrency(acc);
+  const out: Record<string, number> = {
+    [primary]: financeMoney(baseRec ? baseRec.balance : acc.balance),
+  };
+  if (baseRec?.currencyBalances) {
+    for (const [k, v] of Object.entries(baseRec.currencyBalances)) {
+      const c = String(k || '').trim().toUpperCase();
+      if (c && c !== primary) out[c] = financeMoney(v);
+    }
+  }
+  // Also include any currency pockets currently on `acc` (defaulting opening to 0 if created via later FX transfer)
+  if (acc.currencyBalances) {
+    for (const k of Object.keys(acc.currencyBalances)) {
+      const c = String(k || '').trim().toUpperCase();
+      if (c && !(c in out)) out[c] = 0;
+    }
+  }
+  return out;
+}
+
+/**
+ * Updates an account's opening cash balance(s) (primary + optional multi-currency pockets)
+ * in `financeEngine.base.accounts` and atomically replays all transactions cleanly.
+ */
+export function updateAccountOpeningBalances(
+  state: LedgerState,
+  accountId: string,
+  openingBalances: Record<string, number>
+): { ok: boolean; error?: string } {
+  ensureFinanceEngine(state);
+  const acc = state.accounts.find((a) => a.id === accountId);
+  if (!acc) return { ok: false, error: '找不到指定的戶口' };
+
+  const primary = accountCurrency(acc);
+  const cleaned: Record<string, number> = {};
+  for (const [rawCode, rawVal] of Object.entries(openingBalances || {})) {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) continue;
+    const val = financeMoney(rawVal);
+    if (!Number.isFinite(val)) continue;
+    cleaned[code] = acc.type === 'loan' ? Math.abs(val) : val;
+  }
+  if (!(primary in cleaned)) {
+    cleaned[primary] = acc.type === 'loan' ? Math.abs(financeMoney(acc.balance)) : financeMoney(acc.balance);
+  }
+
+  const backup = deepClone(state);
+  const hasMulti = Object.keys(cleaned).length > 1;
+  let baseRec = state.financeEngine.base.accounts.find((b) => b.id === accountId);
+  if (!baseRec) {
+    baseRec = { id: accountId, balance: cleaned[primary], currency: primary };
+    state.financeEngine.base.accounts.push(baseRec);
+  }
+  baseRec.balance = cleaned[primary];
+  if (hasMulti) {
+    baseRec.currencyBalances = { ...cleaned };
+  } else {
+    delete baseRec.currencyBalances;
+  }
+
+  acc.updatedAt = new Date().toISOString();
+  state.financeEngine.checkpoints = [];
+  const res = rebuildFinanceState(state);
+  if (!res.ok) {
+    Object.assign(state, backup);
+    return res;
+  }
+  state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
+  state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + 1;
+  return { ok: true };
+}
+
+function serializeAccountBaseSnap(a: Account): FinanceBaseSnapshot['accounts'][number] {
+  const primary = accountCurrency(a);
+  const bal = a.type === 'loan' ? Math.abs(financeMoney(a.balance)) : financeMoney(a.balance);
+  const multi = isMultiCurrencyAccount(a) ? getAccountCurrencyBalances(a) : undefined;
+  return {
+    id: a.id,
+    balance: bal,
+    currency: primary,
+    ...(multi ? { currencyBalances: multi } : {}),
+  };
+}
+
 export function findHoldingSlot(holdings: Holding[], ticker: string, accountId = ''): Holding | undefined {
   const norm = normalizeTicker(ticker);
   const acc = String(accountId || '');
@@ -210,11 +365,7 @@ export function findHoldingSlot(holdings: Holding[], ticker: string, accountId =
 
 export function snapshotFinanceBase(state: LedgerState): FinanceBaseSnapshot {
   return {
-    accounts: state.accounts.map((a) => ({
-      id: a.id,
-      balance: a.type === 'loan' ? Math.abs(financeMoney(a.balance)) : financeMoney(a.balance),
-      currency: accountCurrency(a),
-    })),
+    accounts: state.accounts.map(serializeAccountBaseSnap),
     creditCards: state.creditCards.map((c) => ({
       id: c.id,
       billedAmount: financeMoney(c.billedAmount),
@@ -231,11 +382,7 @@ export function snapshotFinanceBase(state: LedgerState): FinanceBaseSnapshot {
 export function registerBaseAccount(state: LedgerState, acc: Account): void {
   ensureFinanceEngine(state);
   if (!state.financeEngine.base.accounts.some((x) => x.id === acc.id)) {
-    state.financeEngine.base.accounts.push({
-      id: acc.id,
-      balance: acc.type === 'loan' ? Math.abs(financeMoney(acc.balance)) : financeMoney(acc.balance),
-      currency: accountCurrency(acc),
-    });
+    state.financeEngine.base.accounts.push(serializeAccountBaseSnap(acc));
   }
   state.financeEngine.checkpoints = [];
 }
@@ -322,11 +469,7 @@ export function ensureFinanceEngine(state: LedgerState): void {
     if (!Array.isArray(state.financeEngine.checkpoints)) state.financeEngine.checkpoints = [];
     for (const a of state.accounts) {
       if (!state.financeEngine.base.accounts.some((x) => x.id === a.id)) {
-        state.financeEngine.base.accounts.push({
-          id: a.id,
-          balance: a.type === 'loan' ? Math.abs(financeMoney(a.balance)) : financeMoney(a.balance),
-          currency: accountCurrency(a),
-        });
+        state.financeEngine.base.accounts.push(serializeAccountBaseSnap(a));
       }
     }
     for (const c of state.creditCards) {
@@ -419,17 +562,17 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
   return merged;
 }
 
-function accountUnitsFromHKD(
+function unitsInCurrencyFromHKD(
   state: LedgerState,
   amountHKD: number,
-  acc: Account,
+  targetCurrency: string,
   explicitUnits?: number | null,
   lockedAccountFxRate?: number | null
 ): number {
   if (explicitUnits != null && Number.isFinite(Number(explicitUnits)) && Number(explicitUnits) >= 0) {
     return financeMoney(explicitUnits);
   }
-  const ccy = accountCurrency(acc);
+  const ccy = String(targetCurrency || 'HKD').trim().toUpperCase() || 'HKD';
   if (ccy === 'HKD') return financeMoney(amountHKD);
   if (lockedAccountFxRate != null && Number.isFinite(Number(lockedAccountFxRate)) && Number(lockedAccountFxRate) > 0) {
     return financeMoney(amountHKD / Number(lockedAccountFxRate));
@@ -437,6 +580,21 @@ function accountUnitsFromHKD(
   const fx = getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides);
   if (!(fx > 0)) throw new Error(`缺少戶口貨幣 ${ccy} 的有效匯率`);
   return financeMoney(amountHKD / fx);
+}
+
+function resolveAccountTargetCurrency(
+  acc: Account,
+  explicitCcy?: string | null,
+  preferredCcy?: string | null
+): string {
+  const primary = accountCurrency(acc);
+  const exp = String(explicitCcy || '').trim().toUpperCase();
+  if (exp) return exp;
+  const pref = String(preferredCcy || '').trim().toUpperCase();
+  if (pref && acc.currencyBalances && pref in acc.currencyBalances) {
+    return pref;
+  }
+  return primary;
 }
 
 function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs?: Transaction[]): void {
@@ -532,62 +690,69 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
           tx._financeError = '貸款戶口不能作為一般收支付款來源，請使用轉帳還款';
           return;
         }
+        const loanCcy = accountCurrency(a);
         let units: number;
         try {
-          units = accountUnitsFromHKD(state, amount, a, tx.accountAmount, tx.accountFxRate);
+          units = unitsInCurrencyFromHKD(state, amount, loanCcy, tx.accountAmount, tx.accountFxRate);
         } catch (err) {
           tx._financeError = (err as Error).message;
           return;
         }
-        tx.accountCurrency = accountCurrency(a);
-        tx.accountFxRate = tx.accountFxRate || getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides);
+        tx.accountCurrency = loanCcy;
+        tx.accountFxRate = tx.accountFxRate || getCurrencyRate(loanCcy, state.fxRates, state.fxManualOverrides);
         tx.accountAmount = units;
         // For loan calibration: expense increases loan debt, income reduces loan debt
-        a.balance = Math.max(0, financeMoney(a.balance + (tx.type === 'expense' ? units : -units)));
+        adjustAccountCurrencyBalance(a, loanCcy, tx.type === 'expense' ? units : -units, true);
         return;
       }
-      const accCcy = accountCurrency(a);
       const txOrigCcy = String(tx.originalCurrency || 'HKD').trim().toUpperCase();
+      const targetCcy = resolveAccountTargetCurrency(a, tx.accountCurrency, txOrigCcy);
       const sameCcyUnits =
-        tx.accountAmount == null && txOrigCcy === accCcy && Number(tx.originalAmount || 0) > 0 && !(Number(tx.rebateOffset || 0) > 0)
+        tx.accountAmount == null && txOrigCcy === targetCcy && Number(tx.originalAmount || 0) > 0 && !(Number(tx.rebateOffset || 0) > 0)
           ? financeMoney(tx.originalAmount)
           : tx.accountAmount;
       let units: number;
       try {
-        units = accountUnitsFromHKD(state, amount, a, sameCcyUnits, tx.accountFxRate);
+        units = unitsInCurrencyFromHKD(state, amount, targetCcy, sameCcyUnits, tx.accountFxRate);
       } catch (err) {
         tx._financeError = (err as Error).message;
         return;
       }
-      tx.accountCurrency = accCcy;
-      tx.accountFxRate = tx.accountFxRate || getCurrencyRate(accCcy, state.fxRates, state.fxManualOverrides);
+      tx.accountCurrency = targetCcy;
+      tx.accountFxRate = tx.accountFxRate || getCurrencyRate(targetCcy, state.fxRates, state.fxManualOverrides);
       tx.accountAmount = units;
-      a.balance = financeMoney(a.balance + (tx.type === 'expense' ? -units : units));
+      adjustAccountCurrencyBalance(a, targetCcy, tx.type === 'expense' ? -units : units);
     }
   } else if (tx.type === 'transfer') {
     const from = findAcc(tx.fromAccountId || accIdFromRef(tx.accountRef));
     const to = findAcc(tx.toAccountId);
-    if (!Number.isFinite(amount) || amount <= 0 || !from || !to || from.id === to.id) {
+    if (!Number.isFinite(amount) || amount <= 0 || !from || !to) {
       tx._financeError = '轉帳金額或轉出／轉入戶口無效';
+      return;
+    }
+    const fromCcy = resolveAccountTargetCurrency(from, tx.fromCurrency, null);
+    const toCcy = resolveAccountTargetCurrency(to, tx.toCurrency, from.id === to.id ? null : fromCcy);
+    if (from.id === to.id && fromCcy === toCcy) {
+      tx._financeError = '同戶口轉帳必須選擇不同幣種（戶口內換匯）';
       return;
     }
     let fromUnits: number;
     let toUnits: number;
     try {
-      fromUnits = accountUnitsFromHKD(state, amount, from, tx.fromAmount);
-      toUnits = accountUnitsFromHKD(state, amount, to, tx.toAmount);
+      fromUnits = unitsInCurrencyFromHKD(state, amount, fromCcy, tx.fromAmount);
+      toUnits = unitsInCurrencyFromHKD(state, amount, toCcy, tx.toAmount);
     } catch (err) {
       tx._financeError = (err as Error).message;
       return;
     }
     tx.fromAmount = fromUnits;
     tx.toAmount = toUnits;
-    tx.fromCurrency = accountCurrency(from);
-    tx.toCurrency = accountCurrency(to);
+    tx.fromCurrency = fromCcy;
+    tx.toCurrency = toCcy;
 
     if (from.type === 'loan' && to.type !== 'loan') {
-      from.balance = financeMoney(from.balance + fromUnits);
-      to.balance = financeMoney(to.balance + toUnits);
+      adjustAccountCurrencyBalance(from, fromCcy, fromUnits);
+      adjustAccountCurrencyBalance(to, toCcy, toUnits);
     } else if (from.type !== 'loan' && to.type === 'loan') {
       // Loan repayment with optional Principal / Interest split!
       const interestHKD = Math.max(0, financeMoney(tx.loanInterestHKD || 0));
@@ -598,18 +763,18 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         return;
       }
       const lockedLoanFx = toUnits > 0 ? amount / toUnits : tx.accountFxRate;
-      const principalLoanUnits = accountUnitsFromHKD(state, principalHKD, to, null, lockedLoanFx);
+      const principalLoanUnits = unitsInCurrencyFromHKD(state, principalHKD, toCcy, null, lockedLoanFx);
       if (principalLoanUnits > to.balance + 0.005) {
         tx._financeError = '償還本金不可超過貸款結欠';
         return;
       }
-      from.balance = financeMoney(from.balance - fromUnits);
-      to.balance = Math.max(0, financeMoney(to.balance - principalLoanUnits));
+      adjustAccountCurrencyBalance(from, fromCcy, -fromUnits);
+      adjustAccountCurrencyBalance(to, toCcy, -principalLoanUnits, true);
       tx.loanPrincipalHKD = principalHKD;
       tx.loanInterestHKD = interestHKD;
     } else {
-      from.balance = financeMoney(from.balance - fromUnits);
-      to.balance = financeMoney(to.balance + toUnits);
+      adjustAccountCurrencyBalance(from, fromCcy, -fromUnits);
+      adjustAccountCurrencyBalance(to, toCcy, toUnits);
     }
   } else if (tx.type === 'repay') {
     const from = findAcc(tx.fromAccountId || accIdFromRef(tx.accountRef));
@@ -618,16 +783,17 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       tx._financeError = '還款金額、扣款戶口或信用卡無效';
       return;
     }
+    const fromCcy = resolveAccountTargetCurrency(from, tx.fromCurrency || tx.accountCurrency, 'HKD');
     let fromUnits: number;
     try {
-      fromUnits = accountUnitsFromHKD(state, amount, from, tx.fromAmount, tx.accountFxRate);
+      fromUnits = unitsInCurrencyFromHKD(state, amount, fromCcy, tx.fromAmount, tx.accountFxRate);
     } catch (err) {
       tx._financeError = (err as Error).message;
       return;
     }
     tx.fromAmount = fromUnits;
-    tx.fromCurrency = accountCurrency(from);
-    from.balance = financeMoney(from.balance - fromUnits);
+    tx.fromCurrency = fromCcy;
+    adjustAccountCurrencyBalance(from, fromCcy, -fromUnits);
 
     let remaining = amount;
     const billedPaid = Math.min(remaining, Math.max(0, c.billedAmount));
@@ -648,15 +814,17 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       return;
     }
     c.unbilledAmount = financeMoney(c.unbilledAmount + amount);
+    const destCcy = resolveAccountTargetCurrency(destination, tx.accountCurrency, 'HKD');
     let destUnits: number;
     try {
-      destUnits = accountUnitsFromHKD(state, netCash, destination, tx.destinationAmount, tx.accountFxRate);
+      destUnits = unitsInCurrencyFromHKD(state, netCash, destCcy, tx.destinationAmount, tx.accountFxRate);
     } catch (err) {
       tx._financeError = (err as Error).message;
       return;
     }
-    destination.balance = financeMoney(destination.balance + destUnits);
+    adjustAccountCurrencyBalance(destination, destCcy, destUnits);
     tx.destinationAmount = destUnits;
+    tx.accountCurrency = destCcy;
     tx.feeHKD = fee;
     tx.netCashAmt = netCash;
   } else if (tx.type === 'stock') {
@@ -682,19 +850,19 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       const totalHKD = financeMoney(totalOrig * fx);
       tx.amountHKD = totalHKD;
       if (a) {
-        const accCcy = accountCurrency(a);
-        const explicitCashUnits = accCcy === ccy ? financeMoney(totalOrig) : tx.accountAmount;
+        const targetCcy = resolveAccountTargetCurrency(a, tx.accountCurrency, ccy);
+        const explicitCashUnits = targetCcy === ccy ? financeMoney(totalOrig) : tx.accountAmount;
         let cashUnits: number;
         try {
-          cashUnits = accountUnitsFromHKD(state, totalHKD, a, explicitCashUnits, tx.accountFxRate);
+          cashUnits = unitsInCurrencyFromHKD(state, totalHKD, targetCcy, explicitCashUnits, tx.accountFxRate);
         } catch (err) {
           tx._financeError = (err as Error).message;
           return;
         }
-        tx.accountCurrency = accCcy;
-        tx.accountFxRate = tx.accountFxRate || (accCcy === ccy ? fx : getCurrencyRate(accCcy, state.fxRates, state.fxManualOverrides));
+        tx.accountCurrency = targetCcy;
+        tx.accountFxRate = tx.accountFxRate || (targetCcy === ccy ? fx : getCurrencyRate(targetCcy, state.fxRates, state.fxManualOverrides));
         tx.accountAmount = cashUnits;
-        a.balance = financeMoney(a.balance - cashUnits);
+        adjustAccountCurrencyBalance(a, targetCcy, -cashUnits);
       }
       if (!h) {
         h = {
@@ -746,19 +914,19 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       const netProceedsHKD = financeMoney(netProceedsOrig * fx);
       tx.amountHKD = netProceedsHKD;
       if (a) {
-        const accCcy = accountCurrency(a);
-        const explicitCashUnits = accCcy === ccy ? financeMoney(netProceedsOrig) : tx.accountAmount;
+        const targetCcy = resolveAccountTargetCurrency(a, tx.accountCurrency, ccy);
+        const explicitCashUnits = targetCcy === ccy ? financeMoney(netProceedsOrig) : tx.accountAmount;
         let cashUnits: number;
         try {
-          cashUnits = accountUnitsFromHKD(state, netProceedsHKD, a, explicitCashUnits, tx.accountFxRate);
+          cashUnits = unitsInCurrencyFromHKD(state, netProceedsHKD, targetCcy, explicitCashUnits, tx.accountFxRate);
         } catch (err) {
           tx._financeError = (err as Error).message;
           return;
         }
-        tx.accountCurrency = accCcy;
-        tx.accountFxRate = tx.accountFxRate || (accCcy === ccy ? fx : getCurrencyRate(accCcy, state.fxRates, state.fxManualOverrides));
+        tx.accountCurrency = targetCcy;
+        tx.accountFxRate = tx.accountFxRate || (targetCcy === ccy ? fx : getCurrencyRate(targetCcy, state.fxRates, state.fxManualOverrides));
         tx.accountAmount = cashUnits;
-        a.balance = financeMoney(a.balance + cashUnits);
+        adjustAccountCurrencyBalance(a, targetCcy, cashUnits);
       }
       const sellFraction = Math.min(1, shares / h.shares);
       const curAvg = h.weightedAvgCost ?? h.avgCost;
@@ -806,19 +974,19 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
     const a = accId ? findAcc(accId) : undefined;
     const netDivOrig = netOrig > 0 ? netOrig : netHKD / fx;
     if (a) {
-      const accCcy = accountCurrency(a);
-      const explicitCashUnits = accCcy === ccy ? financeMoney(netDivOrig) : tx.accountAmount;
+      const targetCcy = resolveAccountTargetCurrency(a, tx.accountCurrency, ccy);
+      const explicitCashUnits = targetCcy === ccy ? financeMoney(netDivOrig) : tx.accountAmount;
       let cashUnits: number;
       try {
-        cashUnits = accountUnitsFromHKD(state, netHKD, a, explicitCashUnits, tx.accountFxRate);
+        cashUnits = unitsInCurrencyFromHKD(state, netHKD, targetCcy, explicitCashUnits, tx.accountFxRate);
       } catch (err) {
         tx._financeError = (err as Error).message;
         return;
       }
-      tx.accountCurrency = accCcy;
-      tx.accountFxRate = tx.accountFxRate || (accCcy === ccy ? fx : getCurrencyRate(accCcy, state.fxRates, state.fxManualOverrides));
+      tx.accountCurrency = targetCcy;
+      tx.accountFxRate = tx.accountFxRate || (targetCcy === ccy ? fx : getCurrencyRate(targetCcy, state.fxRates, state.fxManualOverrides));
       tx.accountAmount = cashUnits;
-      a.balance = financeMoney(a.balance + cashUnits);
+      adjustAccountCurrencyBalance(a, targetCcy, cashUnits);
     }
     const h = findHoldingSlot(state.holdings, ticker, accId);
     if (h && h.shares > 0) {
@@ -930,7 +1098,7 @@ function captureSnapshot(state: LedgerState, monthKey: string, upToDate: string,
     monthKey,
     upToDate,
     upToSeq,
-    accounts: state.accounts.map((a) => ({ id: a.id, balance: a.balance, currency: accountCurrency(a) })),
+    accounts: state.accounts.map(serializeAccountBaseSnap),
     creditCards: state.creditCards.map((c) => ({
       id: c.id,
       billedAmount: c.billedAmount,
@@ -951,7 +1119,20 @@ function restoreFromBaseOrCheckpoint(
 ): void {
   for (const b of snap.accounts) {
     const acc = state.accounts.find((a) => a.id === b.id);
-    if (acc) acc.balance = financeMoney(b.balance);
+    if (acc) {
+      acc.balance = financeMoney(b.balance);
+      if (b.currencyBalances && Object.keys(b.currencyBalances).length > 1) {
+        const primary = accountCurrency(acc);
+        const restored: Record<string, number> = { [primary]: acc.balance };
+        for (const [k, v] of Object.entries(b.currencyBalances)) {
+          const c = String(k || '').trim().toUpperCase();
+          if (c && c !== primary) restored[c] = financeMoney(v);
+        }
+        acc.currencyBalances = restored;
+      } else {
+        delete acc.currencyBalances;
+      }
+    }
   }
   for (const b of snap.creditCards) {
     const c = state.creditCards.find((x) => x.id === b.id);
@@ -1465,8 +1646,7 @@ export function computeNetWorthSummary(state: LedgerState): NetWorthSummary {
   let mpfHKD = 0;
   let loanDebtHKD = 0;
   for (const a of state.accounts) {
-    const fx = getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides);
-    const valHKD = financeMoney(a.balance * (fx || 0));
+    const valHKD = computeAccountTotalHKD(a, state.fxRates, state.fxManualOverrides);
     if (a.type === 'loan') loanDebtHKD += Math.abs(valHKD);
     else if (a.type === 'deposit') depositHKD += valHKD;
     else if (a.type === 'mpf') mpfHKD += valHKD;

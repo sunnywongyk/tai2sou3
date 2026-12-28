@@ -191,6 +191,14 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
         existing.maturityDate = acc.maturityDate;
         existing.mpfTrustee = acc.mpfTrustee;
         existing.updatedAt = acc.updatedAt;
+        // Sync updated opening balances / multi-currency pockets via LWW
+        const incBase = incomingState.financeEngine.base.accounts.find((b) => b.id === acc.id);
+        const locBase = merged.financeEngine.base.accounts.find((b) => b.id === acc.id);
+        if (incBase && locBase) {
+          locBase.balance = incBase.balance;
+          if (incBase.currencyBalances) locBase.currencyBalances = JSON.parse(JSON.stringify(incBase.currencyBalances));
+          else delete locBase.currencyBalances;
+        }
       } else {
         if (!existing.note && acc.note) existing.note = acc.note;
         if (!existing.groupId && acc.groupId) existing.groupId = acc.groupId;
@@ -199,7 +207,14 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
     if (!localBaseAccIds.has(acc.id)) {
       const incBase = incomingState.financeEngine.base.accounts.find((b) => b.id === acc.id);
       merged.financeEngine.base.accounts.push(
-        incBase ? JSON.parse(JSON.stringify(incBase)) : { id: acc.id, balance: acc.balance, currency: acc.currency }
+        incBase
+          ? JSON.parse(JSON.stringify(incBase))
+          : {
+              id: acc.id,
+              balance: acc.balance,
+              currency: acc.currency,
+              ...(acc.currencyBalances ? { currencyBalances: JSON.parse(JSON.stringify(acc.currencyBalances)) } : {}),
+            }
       );
       localBaseAccIds.add(acc.id);
     }

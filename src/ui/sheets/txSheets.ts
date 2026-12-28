@@ -6,11 +6,21 @@ import {
   evalSafeAmountExpression,
   financeMoney,
   formatCrossFxQuote,
+  getActiveCurrencies,
   getCurrencyRate,
   getLocalDateStr,
   parseFormAmount,
 } from '../../core/money.ts';
-import { commitTransaction, duplicateTransaction, editTransaction, isFeatureEnabled, softDeleteTransaction } from '../../core/ledger.ts';
+import {
+  commitTransaction,
+  duplicateTransaction,
+  editTransaction,
+  getAccountCurrencies,
+  getAccountCurrencyBalances,
+  isFeatureEnabled,
+  isMultiCurrencyAccount,
+  softDeleteTransaction,
+} from '../../core/ledger.ts';
 import { computeCardRebate } from '../../core/cards.ts';
 import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, lookupStockName, normalizeTicker, rememberStockName } from '../../core/stocks.ts';
 import { fetchLiveStockQuote } from '../../core/liveQuotes.ts';
@@ -228,20 +238,27 @@ export function openAddTxSheet(
         </div>
 
         <div data-pane="transfer" class="stack-sm hidden">
-          <div class="row-between">
-            <span class="muted">戶口間內部轉帳或償還貸款</span>
-            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>+ 新增戶口</button>
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <span class="muted">戶口轉帳、同戶口倉內換匯或償還貸款</span>
+            <div class="row-gap" style="gap:6px">
+              <button type="button" class="btn btn-sm btn-secondary hidden" style="padding:2px 8px;font-size:11px" data-xfer-same-acc-fx>倉內換匯</button>
+              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>+ 新增戶口</button>
+            </div>
           </div>
           <div class="form-grid-2">
             <label class="field"><span class="field-label">轉出戶口</span><select class="select" name="fromAcc">${allAccOpts}</select></label>
-            <label class="field"><span class="field-label">轉入戶口（可選貸款）</span><select class="select" name="toAcc">${allAccOpts}</select></label>
+            <label class="field"><span class="field-label">轉入戶口（可選同戶口換匯或貸款）</span><select class="select" name="toAcc">${allAccOpts}</select></label>
+          </div>
+          <div class="form-grid-2 hidden" data-xfer-ccy-row>
+            <label class="field"><span class="field-label">轉出幣種（現金子倉）</span><select class="select" name="fromCurrency"></select></label>
+            <label class="field"><span class="field-label">轉入幣種（可自動開啟新子倉）</span><select class="select" name="toCurrency"></select></label>
           </div>
           <div class="form-grid-2">
             <label class="field"><span class="field-label">轉出金額（按轉出幣種）</span><input class="input tabular-nums" name="xferFromAmt" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
             <label class="field"><span class="field-label">實際到帳（跨幣種選填）</span><input class="input tabular-nums" name="xferToAmt" type="text" inputmode="none" data-open-calc placeholder="留空自動換算" /></label>
           </div>
           <label class="field"><span class="field-label">其中貸款利息（HKD · 還貸款選填）</span><input class="input tabular-nums" name="loanInterest" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
-          <div class="chart-tooltip-bar" data-live-xfer-preview>跨幣轉帳可輸入實際到帳金額以統一檢視隱含匯率</div>
+          <div class="chart-tooltip-bar" data-live-xfer-preview>跨幣轉帳或倉內換匯可輸入實際到帳金額以檢視隱含匯率</div>
         </div>
 
         <div data-pane="repay" class="stack-sm hidden">
@@ -304,6 +321,10 @@ export function openAddTxSheet(
             <label class="field"><span class="field-label">扣款／入帳券商戶口</span><select class="select" name="stockAcc">${allAccOpts}</select></label>
             <label class="field"><span class="field-label">券商費率範本</span><select class="select" name="brokerId">${state.brokers.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('')}</select></label>
           </div>
+          <label class="field hidden" data-stock-cash-ccy-wrap>
+            <span class="field-label">結算現金子倉幣種</span>
+            <select class="select" name="stockCashCurrency"></select>
+          </label>
           <div class="form-grid-2">
             <label class="field"><span class="field-label">實際手續費覆寫（原幣，留空自動計）</span><input class="input tabular-nums" name="customFeeOrig" type="text" inputmode="none" data-open-calc placeholder="自動套用券商費率" /></label>
             <label class="field"><span class="field-label">股息預扣稅（原幣）</span><input class="input tabular-nums" name="taxOrig" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
@@ -422,6 +443,14 @@ export function openAddTxSheet(
         } else {
           const netHKD = Math.max(0, financeMoney(grossHKD - offsetAmt));
           parts.push(`折算港幣 $${netHKD.toFixed(2)}${ccy !== 'HKD' ? ` (1 ${ccy} ≈ ${fx.toFixed(4)} HKD)` : ''}`);
+          if (accRef.startsWith('acc:')) {
+            const acc = s.accounts.find((a) => a.id === accRef.slice(4));
+            if (acc && isMultiCurrencyAccount(acc)) {
+              const pockets = getAccountCurrencyBalances(acc);
+              const matched = ccy in pockets ? ccy : acc.currency;
+              parts.push(`${modeInput.value === 'income' ? '入帳' : '扣款'} ${matched} 子倉`);
+            }
+          }
         }
         livePreview.textContent = parts.join(' · ');
       };
@@ -431,16 +460,37 @@ export function openAddTxSheet(
         const fd = new FormData(form);
         const fromAcc = s.accounts.find((a) => a.id === fd.get('fromAcc'));
         const toAcc = s.accounts.find((a) => a.id === fd.get('toAcc'));
+        const fromCcy = String(fd.get('fromCurrency') || fromAcc?.currency || 'HKD').toUpperCase();
+        const toCcy = String(fd.get('toCurrency') || toAcc?.currency || 'HKD').toUpperCase();
         const fAmt = parseFormAmount(fd.get('xferFromAmt'), 0);
         const tAmt = parseFormAmount(fd.get('xferToAmt'), 0);
-        if (fromAcc && toAcc && fromAcc.currency !== toAcc.currency && fAmt > 0 && tAmt > 0) {
-          const q = formatCrossFxQuote(fromAcc.currency, fAmt, toAcc.currency, tAmt);
-          xferPreview.textContent = `隱含實際匯率：${q.text}`;
-        } else if (fromAcc && toAcc && toAcc.type === 'loan' && fAmt > 0) {
+        if (!fromAcc || !toAcc) {
+          xferPreview.textContent = '請先選擇轉出及轉入戶口';
+          return;
+        }
+        const isSameAcc = fromAcc.id === toAcc.id;
+        if (isSameAcc && fromCcy === toCcy) {
+          xferPreview.textContent = '同戶口換匯請選擇不同的轉入幣種（例如 HKD → USD）';
+          return;
+        }
+        if (fromCcy !== toCcy) {
+          const prefix = isSameAcc ? `倉內換匯（${fromAcc.name}）` : `${fromAcc.name} → ${toAcc.name}`;
+          if (fAmt > 0 && tAmt > 0) {
+            const q = formatCrossFxQuote(fromCcy, fAmt, toCcy, tAmt);
+            xferPreview.textContent = `${prefix}：${fromCcy} ${fAmt.toFixed(2)} → ${toCcy} ${tAmt.toFixed(2)} · 隱含匯率：${q.text}`;
+          } else if (fAmt > 0) {
+            const fromFx = getCurrencyRate(fromCcy, s.fxRates, s.fxManualOverrides) || 1;
+            const toFx = getCurrencyRate(toCcy, s.fxRates, s.fxManualOverrides) || 1;
+            const estTo = financeMoney((fAmt * fromFx) / toFx);
+            xferPreview.textContent = `${prefix}：${fromCcy} ${fAmt.toFixed(2)} → 約 ${toCcy} ${estTo.toFixed(2)}（可填實際到帳鎖定匯率）`;
+          } else {
+            xferPreview.textContent = `${prefix}（${fromCcy} → ${toCcy}）· 輸入金額以試算匯率`;
+          }
+        } else if (toAcc.type === 'loan' && fAmt > 0) {
           const interest = Math.max(0, parseFormAmount(fd.get('loanInterest'), 0));
           xferPreview.textContent = `償還本金 $${Math.max(0, financeMoney(fAmt - interest)).toFixed(2)} · 利息支出 $${interest.toFixed(2)}`;
         } else {
-          xferPreview.textContent = '跨幣轉帳可輸入實際到帳金額以統一檢視隱含匯率';
+          xferPreview.textContent = '跨幣轉帳或倉內換匯可輸入實際到帳金額以檢視隱含匯率';
         }
       };
 
@@ -458,10 +508,18 @@ export function openAddTxSheet(
         }
         const info = getTickerInfo(ticker);
         const fx = getCurrencyRate(info.currency, s.fxRates, s.fxManualOverrides) || 1;
+        const pickedAcc = s.accounts.find((a) => a.id === fd.get('stockAcc'));
+        let pocketHint = '';
+        if (pickedAcc && isMultiCurrencyAccount(pickedAcc)) {
+          const explicitCcy = String(fd.get('stockCashCurrency') || '').trim().toUpperCase();
+          const pockets = getAccountCurrencyBalances(pickedAcc);
+          const resolvedCcy = explicitCcy || (info.currency in pockets ? info.currency : pickedAcc.currency);
+          pocketHint = ` · ${action === 'buy' ? '扣' : '入'} ${resolvedCcy} 子倉`;
+        }
         if (action === 'dividend') {
           const tax = Math.max(0, parseFormAmount(fd.get('taxOrig'), 0));
           const net = Math.max(0, price - tax);
-          stockPreview.textContent = `${info.label} (${info.currency}) 淨股息 ${net.toFixed(2)} ≈ $${financeMoney(net * fx).toFixed(2)} HKD`;
+          stockPreview.textContent = `${info.label} (${info.currency}) 淨股息 ${net.toFixed(2)} ≈ $${financeMoney(net * fx).toFixed(2)} HKD${pocketHint}`;
           return;
         }
         if (!(shares > 0)) return;
@@ -470,7 +528,7 @@ export function openAddTxSheet(
         const customFeeRaw = String(fd.get('customFeeOrig') || '').trim();
         const fee = customFeeRaw !== '' ? Math.max(0, parseFormAmount(customFeeRaw, 0)) : q.total;
         const totalOrig = action === 'buy' ? shares * price + fee : Math.max(0, shares * price - fee);
-        stockPreview.textContent = `${info.label} (${info.currency})${stampExempt ? ' · 免印花稅 ETF' : ''} · 費用 ${fee.toFixed(2)} · 總額 ${totalOrig.toFixed(2)} (≈ $${financeMoney(totalOrig * fx).toFixed(2)})`;
+        stockPreview.textContent = `${info.label} (${info.currency})${stampExempt ? ' · 免印花稅 ETF' : ''} · 費用 ${fee.toFixed(2)} · 總額 ${totalOrig.toFixed(2)} (≈ $${financeMoney(totalOrig * fx).toFixed(2)})${pocketHint}`;
       };
 
       const titleInput = form.querySelector<HTMLInputElement>('input[name="title"]')!;
@@ -766,9 +824,104 @@ export function openAddTxSheet(
         });
       });
 
+      const fromAccSel = form.querySelector<HTMLSelectElement>('select[name="fromAcc"]');
+      const toAccSel = form.querySelector<HTMLSelectElement>('select[name="toAcc"]');
+      const xferCcyRow = panel.querySelector<HTMLElement>('[data-xfer-ccy-row]');
+      const fromCcySel = form.querySelector<HTMLSelectElement>('select[name="fromCurrency"]');
+      const toCcySel = form.querySelector<HTMLSelectElement>('select[name="toCurrency"]');
+      const sameAccFxBtn = panel.querySelector<HTMLButtonElement>('[data-xfer-same-acc-fx]');
+
+      const syncXferCurrencySelectors = (preferDifferentTo = false) => {
+        if (!fromAccSel || !toAccSel || !fromCcySel || !toCcySel) return;
+        const s = ctx.getState();
+        const fromAcc = s.accounts.find((a) => a.id === fromAccSel.value);
+        const toAcc = s.accounts.find((a) => a.id === toAccSel.value);
+        const prevFromCcy = fromCcySel.value;
+        const prevToCcy = toCcySel.value;
+
+        const canSameAccFx = Boolean(fromAcc && (fromAcc.type === 'broker' || fromAcc.type === 'bank'));
+        sameAccFxBtn?.classList.toggle('hidden', !canSameAccFx);
+
+        const isSameAcc = Boolean(fromAcc && toAcc && fromAcc.id === toAcc.id);
+        const showRow = Boolean(
+          (fromAcc && isMultiCurrencyAccount(fromAcc)) ||
+            (toAcc && isMultiCurrencyAccount(toAcc)) ||
+            (isSameAcc && canSameAccFx)
+        );
+        xferCcyRow?.classList.toggle('hidden', !showRow);
+
+        if (fromAcc) {
+          const pockets = getAccountCurrencyBalances(fromAcc);
+          const ccys = getAccountCurrencies(fromAcc);
+          fromCcySel.innerHTML = ccys
+            .map((c) => `<option value="${c}">${c}（餘額 ${Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 })}）</option>`)
+            .join('');
+          fromCcySel.value = ccys.includes(prevFromCcy) ? prevFromCcy : fromAcc.currency;
+        } else {
+          fromCcySel.innerHTML = '<option value="HKD">HKD</option>';
+        }
+
+        if (toAcc) {
+          const pockets = getAccountCurrencyBalances(toAcc);
+          const existingCcys = getAccountCurrencies(toAcc);
+          const activeList = getActiveCurrencies(s.enabledCurrencies, existingCcys);
+          const allowNewPocket = toAcc.type === 'broker' || toAcc.type === 'bank';
+          const optHtml = [
+            ...existingCcys.map(
+              (c) => `<option value="${c}">${c}（現有子倉 · 餘額 ${Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 })}）</option>`
+            ),
+            ...(allowNewPocket
+              ? activeList
+                  .filter((c) => !existingCcys.includes(c.code))
+                  .map((c) => `<option value="${c.code}">${c.code} ${c.name}（自動開啟新子倉）</option>`)
+              : []),
+          ].join('');
+          toCcySel.innerHTML = optHtml;
+          const allToVals = Array.from(toCcySel.options).map((o) => o.value);
+          const chosenFromCcy = fromCcySel.value || fromAcc?.currency || 'HKD';
+          if (preferDifferentTo || (isSameAcc && (!prevToCcy || prevToCcy === chosenFromCcy))) {
+            const alt =
+              existingCcys.find((c) => c !== chosenFromCcy) ||
+              (chosenFromCcy !== 'USD' && allToVals.includes('USD') ? 'USD' : allToVals.find((c) => c !== chosenFromCcy)) ||
+              toAcc.currency;
+            toCcySel.value = alt;
+          } else if (allToVals.includes(prevToCcy)) {
+            toCcySel.value = prevToCcy;
+          } else if (!isSameAcc && existingCcys.includes(chosenFromCcy)) {
+            toCcySel.value = chosenFromCcy;
+          } else {
+            toCcySel.value = toAcc.currency;
+          }
+        } else {
+          toCcySel.innerHTML = '<option value="HKD">HKD</option>';
+        }
+        updateXferPreview();
+      };
+
+      fromAccSel?.addEventListener('change', () => syncXferCurrencySelectors(false));
+      toAccSel?.addEventListener('change', () => syncXferCurrencySelectors(false));
+      fromCcySel?.addEventListener('change', () => {
+        if (fromAccSel && toAccSel && fromAccSel.value === toAccSel.value && toCcySel && toCcySel.value === fromCcySel.value) {
+          syncXferCurrencySelectors(true);
+          return;
+        }
+        updateXferPreview();
+      });
+      toCcySel?.addEventListener('change', updateXferPreview);
+      sameAccFxBtn?.addEventListener('click', () => {
+        if (!fromAccSel || !toAccSel) return;
+        toAccSel.value = fromAccSel.value;
+        syncXferCurrencySelectors(true);
+      });
+
       // Apply initial mode & card/account preselection
-      if (initialOpts?.accountId && Array.from(accSel.options).some((o) => o.value === `acc:${initialOpts.accountId}`)) {
-        accSel.value = `acc:${initialOpts.accountId}`;
+      if (initialOpts?.accountId) {
+        if (Array.from(accSel.options).some((o) => o.value === `acc:${initialOpts.accountId}`)) {
+          accSel.value = `acc:${initialOpts.accountId}`;
+        }
+        if (fromAccSel && Array.from(fromAccSel.options).some((o) => o.value === initialOpts.accountId)) {
+          fromAccSel.value = initialOpts.accountId;
+        }
       }
       if (initialOpts?.cardId) {
         if (Array.from(accSel.options).some((o) => o.value === `card:${initialOpts.cardId}`)) {
@@ -782,6 +935,7 @@ export function openAddTxSheet(
         }
       }
       switchMode(startMode);
+      syncXferCurrencySelectors(false);
       updateRepayDebtHint();
       makeRecCb.addEventListener('change', () => inlineRecWrap.classList.toggle('hidden', !makeRecCb.checked));
       aaCb.addEventListener('change', () => {
@@ -815,17 +969,44 @@ export function openAddTxSheet(
       });
       const stockAccSel = form.querySelector<HTMLSelectElement>('select[name="stockAcc"]');
       const stockBrokerSel = form.querySelector<HTMLSelectElement>('select[name="brokerId"]');
+      const stockCashCcyWrap = panel.querySelector<HTMLElement>('[data-stock-cash-ccy-wrap]');
+      const stockCashCcySel = form.querySelector<HTMLSelectElement>('select[name="stockCashCurrency"]');
+      if (initialOpts?.accountId && stockAccSel && Array.from(stockAccSel.options).some((o) => o.value === initialOpts.accountId)) {
+        stockAccSel.value = initialOpts.accountId;
+      }
+      const syncStockCashCurrencySelector = () => {
+        if (!stockAccSel || !stockCashCcyWrap || !stockCashCcySel) return;
+        const pickedAcc = ctx.getState().accounts.find((a) => a.id === stockAccSel.value);
+        const isMulti = Boolean(pickedAcc && isMultiCurrencyAccount(pickedAcc));
+        stockCashCcyWrap.classList.toggle('hidden', !isMulti);
+        if (!pickedAcc || !isMulti) {
+          stockCashCcySel.innerHTML = '<option value="">自動</option>';
+          stockCashCcySel.value = '';
+          return;
+        }
+        const prev = stockCashCcySel.value;
+        const pockets = getAccountCurrencyBalances(pickedAcc);
+        const ccys = getAccountCurrencies(pickedAcc);
+        stockCashCcySel.innerHTML =
+          `<option value="">自動配對（優先按股票計價幣種，否則 ${escapeHtml(pickedAcc.currency)}）</option>` +
+          ccys
+            .map((c) => `<option value="${c}">${c} 子倉（餘額 ${Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 })}）</option>`)
+            .join('');
+        stockCashCcySel.value = ccys.includes(prev) ? prev : '';
+      };
       const syncStockBrokerFromAccount = () => {
         if (!stockAccSel || !stockBrokerSel) return;
         const pickedAcc = ctx.getState().accounts.find((a) => a.id === stockAccSel.value);
         if (pickedAcc?.brokerId && Array.from(stockBrokerSel.options).some((o) => o.value === pickedAcc.brokerId)) {
           stockBrokerSel.value = pickedAcc.brokerId;
         }
+        syncStockCashCurrencySelector();
       };
       stockAccSel?.addEventListener('change', () => {
         syncStockBrokerFromAccount();
         updateStockPreview();
       });
+      stockCashCcySel?.addEventListener('change', updateStockPreview);
       syncStockBrokerFromAccount();
       form.addEventListener('input', () => {
         if (modeInput.value === 'expense' || modeInput.value === 'income') {
@@ -1042,27 +1223,43 @@ export function openAddTxSheet(
           const toId = String(fd.get('toAcc') || '');
           const fromAcc = s.accounts.find((a) => a.id === fromId);
           const toAcc = s.accounts.find((a) => a.id === toId);
+          const fromCcy = String(fd.get('fromCurrency') || fromAcc?.currency || 'HKD').trim().toUpperCase();
+          const toCcy = String(fd.get('toCurrency') || toAcc?.currency || 'HKD').trim().toUpperCase();
           const fromAmt = financeMoney(parseFormAmount(fd.get('xferFromAmt'), 0));
           const toAmtCustom = parseFormAmount(fd.get('xferToAmt'), 0);
           const loanInterest = financeMoney(parseFormAmount(fd.get('loanInterest'), 0));
-          if (!fromAcc || !toAcc || fromId === toId || !(fromAmt > 0)) {
-            ctx.showToast('請選擇不同戶口並輸入大於零的轉出金額', { isError: true });
+          const isSameAcc = fromId === toId;
+          if (!fromAcc || !toAcc || !(fromAmt > 0)) {
+            ctx.showToast('請選擇戶口並輸入大於零的轉出金額', { isError: true });
             return;
           }
-          const fromFx = getCurrencyRate(fromAcc.currency, s.fxRates, s.fxManualOverrides) || 1;
+          if (isSameAcc && fromCcy === toCcy) {
+            ctx.showToast('同戶口換匯必須選擇不同幣種（例如 HKD → USD）', { isError: true });
+            return;
+          }
+          const fromFx = getCurrencyRate(fromCcy, s.fxRates, s.fxManualOverrides) || 1;
           const amountHKD = financeMoney(fromAmt * fromFx);
-          const quote = toAmtCustom > 0 ? formatCrossFxQuote(fromAcc.currency, fromAmt, toAcc.currency, toAmtCustom) : { rate: null, text: '' };
+          const quote = toAmtCustom > 0 && fromCcy !== toCcy ? formatCrossFxQuote(fromCcy, fromAmt, toCcy, toAmtCustom) : { rate: null, text: '' };
+          const xferTitle = isSameAcc
+            ? `倉內換匯：${fromAcc.name} (${fromCcy} → ${toCcy})`
+            : toAcc.type === 'loan'
+            ? `貸款還款：${fromAcc.name} → ${toAcc.name}`
+            : fromCcy !== toCcy
+            ? `跨幣轉帳：${fromAcc.name} (${fromCcy}) → ${toAcc.name} (${toCcy})`
+            : `戶口轉帳：${fromAcc.name} → ${toAcc.name}`;
           const res = commitTransaction(s, {
             id: createUniqueId('tx'),
             date,
             type: 'transfer',
-            title: `${toAcc.type === 'loan' ? '貸款還款' : '戶口轉帳'}：${fromAcc.name} → ${toAcc.name}`,
-            category: toAcc.type === 'loan' ? '貸款還款' : '戶口轉帳',
+            title: xferTitle,
+            category: isSameAcc ? '貨幣兌換' : toAcc.type === 'loan' ? '貸款還款' : '戶口轉帳',
             amountHKD,
             accountRef: `acc:${fromAcc.id}`,
             accountName: fromAcc.name,
             fromAccountId: fromAcc.id,
             toAccountId: toAcc.id,
+            fromCurrency: fromCcy,
+            toCurrency: toCcy,
             fromAmount: fromAmt,
             toAmount: toAmtCustom > 0 ? financeMoney(toAmtCustom) : null,
             impliedFxRate: quote.rate,
@@ -1140,6 +1337,7 @@ export function openAddTxSheet(
           const info = getTickerInfo(ticker);
           const fx = getCurrencyRate(info.currency, s.fxRates, s.fxManualOverrides) || 1;
           const accId = String(fd.get('stockAcc') || '');
+          const stockCashCcy = String(fd.get('stockCashCurrency') || '').trim().toUpperCase() || undefined;
           const brokerId = String(fd.get('brokerId') || 'futu');
           const price = parseFormAmount(fd.get('price'), 0, { precision: 6 });
           const shares = parseFormAmount(fd.get('shares'), 0, { precision: 6 });
@@ -1156,6 +1354,7 @@ export function openAddTxSheet(
               ticker,
               stockName: resolvedStockName,
               accountId: accId,
+              accountCurrency: stockCashCcy,
               originalCurrency: info.currency,
               originalAmount: price,
               taxOrig,
@@ -1180,6 +1379,7 @@ export function openAddTxSheet(
               ticker,
               stockName: resolvedStockName,
               accountId: accId,
+              accountCurrency: stockCashCcy,
               brokerId,
               shares,
               price,
@@ -1245,7 +1445,10 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
   const accSelectOpts = [
     ...state.accounts
       .filter((a) => a.type !== 'loan')
-      .map((a) => `<option value="acc:${escapeHtml(a.id)}" ${tx.accountRef === `acc:${a.id}` ? 'selected' : ''}>[${accountTypeTag(a.type)}] ${escapeHtml(a.name)} (${a.currency})</option>`),
+      .map((a) => {
+        const ccyTag = isMultiCurrencyAccount(a) ? getAccountCurrencies(a).join('/') : a.currency;
+        return `<option value="acc:${escapeHtml(a.id)}" ${tx.accountRef === `acc:${a.id}` ? 'selected' : ''}>[${accountTypeTag(a.type)}] ${escapeHtml(a.name)} (${escapeHtml(ccyTag)})</option>`;
+      }),
     ...(tx.type === 'expense'
       ? state.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}" ${tx.accountRef === `card:${c.id}` ? 'selected' : ''}>[信用卡] ${escapeHtml(c.name)}</option>`)
       : []),
@@ -1325,7 +1528,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         ${
           tx.type === 'transfer'
             ? `<div class="form-grid-2">
-                <label class="field"><span class="field-label">實際到帳金額（轉入幣種）</span><input class="input tabular-nums" name="toAmount" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.toAmount && tx.toAmount > 0 ? tx.toAmount : ''}" /></label>
+                <label class="field"><span class="field-label">實際到帳金額（${escapeHtml(tx.toCurrency || '轉入幣種')}）</span><input class="input tabular-nums" name="toAmount" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.toAmount && tx.toAmount > 0 ? tx.toAmount : ''}" /></label>
                 <label class="field"><span class="field-label">其中貸款利息 (HKD)</span><input class="input tabular-nums" name="loanInterestHKD" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.loanInterestHKD && tx.loanInterestHKD > 0 ? tx.loanInterestHKD : ''}" /></label>
               </div>`
             : ''

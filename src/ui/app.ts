@@ -135,7 +135,7 @@ export class Tai2Sou3App {
     try {
       const activeTab = this.state.activeTab;
       this.state = hydrateAndMigrateState(fresh.raw);
-      this.state.appVersion = '5.6.1 PWA';
+      this.state.appVersion = '5.7.0 PWA';
       this.state.activeTab = activeTab;
       rebuildFinanceState(this.state);
       this.storage.unlockWrites();
@@ -191,7 +191,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '5.6.1 PWA';
+        this.state.appVersion = '5.7.0 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -724,7 +724,7 @@ export class Tai2Sou3App {
       applyOnboardingForm(this.state, form);
       await this.persist('完成初次開帳設定');
       this.render();
-      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.6！');
+      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.7！');
     }
   }
 
@@ -1142,7 +1142,7 @@ export class Tai2Sou3App {
             this.storage.unlockWrites();
             this.stateLoadError = false;
             this.state = hydrateAndMigrateState(snap.payload);
-            this.state.appVersion = '5.6.1 PWA';
+            this.state.appVersion = '5.7.0 PWA';
             rebuildFinanceState(this.state);
             await this.persist(undefined, true);
             this.render(true);
@@ -1356,7 +1356,7 @@ export class Tai2Sou3App {
             this.storage.unlockWrites();
             this.stateLoadError = false;
             this.state = createEmptyState();
-            this.state.appVersion = '5.6.1 PWA';
+            this.state.appVersion = '5.7.0 PWA';
             await this.persist('由安全恢復模式重設全新帳本', true);
             this.render(true);
             this.showToast('已解除寫入保護並建立全新帳本');
@@ -1425,7 +1425,7 @@ export class Tai2Sou3App {
         this.storage.unlockWrites();
         this.stateLoadError = false;
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '5.6.1 PWA';
+        this.state.appVersion = '5.7.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本（含定期、MPF、拆單與港美股）');
@@ -1862,7 +1862,7 @@ export class Tai2Sou3App {
     const bottomNav = this.root.querySelector<HTMLElement>('[data-shell-bottom-nav]');
 
     if (sidebarTitle) sidebarTitle.textContent = t(lang, 'brandTitle');
-    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.6.1`;
+    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.7.0`;
     if (sidebarCta) sidebarCta.textContent = t(lang, 'quickAdd');
     if (headerTitle) headerTitle.textContent = t(lang, 'brandTitle');
     if (headerSub) headerSub.textContent = t(lang, 'brandSub');

@@ -1,6 +1,6 @@
 import type { CreditCard, LedgerState } from '../types/ledger.ts';
 import { financeMoney, getCurrencyRate, getLocalDateStr, safeDateISO } from './money.ts';
-import { accountCurrency } from './ledger.ts';
+import { computeAccountTotalHKD } from './ledger.ts';
 import { addRecurringDate } from './recurring.ts';
 import { computeNextDueDateISO } from './cards.ts';
 
@@ -70,8 +70,7 @@ export function computeCashflowForecast(
 
   for (const a of state.accounts) {
     if (a.type === 'loan' || a.type === 'mpf') continue;
-    const fx = getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides);
-    const valHKD = financeMoney(a.balance * (fx || 0));
+    const valHKD = computeAccountTotalHKD(a, state.fxRates, state.fxManualOverrides);
     if (a.type === 'deposit') {
       const mat = a.maturityDate ? safeDateISO(a.maturityDate, '') : '';
       if (mat && mat >= todayISO && mat <= endISO && valHKD > 0) {

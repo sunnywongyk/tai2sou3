@@ -34,6 +34,8 @@ export interface Account {
   type: AccountType;
   balance: number;
   currency: string;
+  /** Optional multi-currency cash pockets (e.g. { HKD: 25000, USD: 3200, CNY: 5000 }) for broker & multi-currency bank accounts */
+  currencyBalances?: Record<string, number>;
   icon?: string;
   color?: string;
   groupId?: string;
@@ -318,7 +320,7 @@ export interface BudgetConfig {
 }
 
 export interface FinanceBaseSnapshot {
-  accounts: Array<{ id: string; balance: number; currency: string }>;
+  accounts: Array<{ id: string; balance: number; currency: string; currencyBalances?: Record<string, number> }>;
   creditCards: Array<{
     id: string;
     billedAmount: number;
@@ -335,7 +337,7 @@ export interface MonthlyCheckpoint {
   monthKey: string; // YYYY-MM
   upToDate: string; // YYYY-MM-DD
   upToSeq: number;
-  accounts: Array<{ id: string; balance: number; currency: string }>;
+  accounts: Array<{ id: string; balance: number; currency: string; currencyBalances?: Record<string, number> }>;
   creditCards: Array<{
     id: string;
     billedAmount: number;

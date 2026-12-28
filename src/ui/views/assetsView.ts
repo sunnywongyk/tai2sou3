@@ -1,10 +1,17 @@
 import type { AccountType, AssetsSubTab, LedgerState } from '../../types/ledger.ts';
-import { accountCurrency, computeNetWorthSummary, isFeatureEnabled } from '../../core/ledger.ts';
+import {
+  accountCurrency,
+  computeAccountTotalHKD,
+  computeNetWorthSummary,
+  getAccountCurrencyBalances,
+  isFeatureEnabled,
+  isMultiCurrencyAccount,
+} from '../../core/ledger.ts';
 import { ACCOUNT_TYPE_ORDER, sortAccountsByType } from '../../core/accountCatalog.ts';
 import { getCardAvailableLimitHKD, getCardInstallmentReservedHKD } from '../../core/cards.ts';
 import { evaluateHoldingPnL, getTickerInfo, isHKStampExemptETF, mergeHoldingsByTicker } from '../../core/stocks.ts';
 import { computeReconcileSummary } from '../../core/reconcile.ts';
-import { escapeHtml, financeMoney, formatMoney, getCurrencyRate, getLocalDateStr } from '../../core/money.ts';
+import { escapeHtml, financeMoney, formatMoney, getLocalDateStr } from '../../core/money.ts';
 import { resolveLanguage, t, tr } from '../../core/i18n.ts';
 import { accountTypeIcon, svgIcon } from '../icons.ts';
 
@@ -49,8 +56,10 @@ export function renderAssetsView(state: LedgerState): string {
 
     const renderAccountCard = (a: LedgerState['accounts'][number]) => {
       const ccy = accountCurrency(a);
-      const fx = getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides);
-      const hkdVal = a.balance * (fx || 0);
+      const multi = isMultiCurrencyAccount(a);
+      const pocketMap = getAccountCurrencyBalances(a);
+      const pocketEntries = Object.entries(pocketMap);
+      const hkdVal = computeAccountTotalHKD(a, state.fxRates, state.fxManualOverrides);
       const rec = computeReconcileSummary(state, `acc:${a.id}`);
       const typeLabel = accountTypeDisplayLabel(a.type, lang);
       const isMaturedDeposit =
@@ -61,6 +70,19 @@ export function renderAssetsView(state: LedgerState): string {
           : a.type === 'mpf' && a.mpfTrustee
           ? ` · ${escapeHtml(a.mpfTrustee)}`
           : '';
+      const currencyMeta = multi
+        ? `${tr(lang, '多幣種', 'Multi-CCY')} (${pocketEntries.map(([code]) => escapeHtml(code)).join(' / ')})`
+        : escapeHtml(ccy);
+      const pocketsStripHtml = multi
+        ? `<div class="row-gap" style="flex-wrap:wrap;gap:6px;padding:8px 10px;border-radius:10px;background:var(--bg-surface-muted)">
+            ${pocketEntries
+              .map(
+                ([code, amt]) =>
+                  `<span class="badge tabular-nums" style="background:var(--bg-surface);border:1px solid var(--border-subtle);color:var(--text-primary)">${escapeHtml(code)} ${formatMoney(amt, { hideBalance: hide, currency: code === 'HKD' ? 'HKD' : code }).replace(`${code} `, '')}</span>`
+              )
+              .join('')}
+          </div>`
+        : '';
       return `
         <div class="card stack-sm">
           <div class="row-between">
@@ -72,16 +94,23 @@ export function renderAssetsView(state: LedgerState): string {
                   ${isMaturedDeposit ? `<span class="badge warning">${tr(lang, '已到期', 'Matured')}</span>` : ''}
                 </div>
                 ${a.note ? `<div class="muted" style="font-size:11.5px;margin-top:2px;line-height:1.35">${escapeHtml(a.note)}</div>` : ''}
-                <div class="muted">${typeLabel} · ${escapeHtml(ccy)}${extraMeta}</div>
+                <div class="muted">${typeLabel} · ${currencyMeta}${extraMeta}</div>
               </div>
             </div>
             <div style="text-align:right">
               <div class="tabular-nums" style="font-size:17px;font-weight:800;color:${a.type === 'loan' ? 'var(--danger)' : 'var(--text-primary)'}">
-                ${formatMoney(a.balance, { hideBalance: hide, currency: ccy })}
+                ${multi ? formatMoney(hkdVal, { hideBalance: hide }) : formatMoney(a.balance, { hideBalance: hide, currency: ccy })}
               </div>
-              ${ccy !== 'HKD' ? `<div class="muted tabular-nums">≈ ${formatMoney(hkdVal, { hideBalance: hide })}</div>` : ''}
+              ${
+                multi
+                  ? `<div class="muted" style="font-size:11px">${tr(lang, '折合港幣總現金', 'Total Cash (HKD)')}</div>`
+                  : ccy !== 'HKD'
+                  ? `<div class="muted tabular-nums">≈ ${formatMoney(hkdVal, { hideBalance: hide })}</div>`
+                  : ''
+              }
             </div>
           </div>
+          ${pocketsStripHtml}
           <div class="row-between" style="padding-top:8px;border-top:1px solid var(--border-subtle);flex-wrap:wrap;gap:6px">
             <span class="muted">${tr(lang, `已核對 ${rec.reconciledCount} · 未對帳 ${rec.unreconciledCount}`, `Matched ${rec.reconciledCount} · Pending ${rec.unreconciledCount}`)}</span>
             <div class="row-gap" style="flex-wrap:wrap;gap:6px">
@@ -101,8 +130,8 @@ export function renderAssetsView(state: LedgerState): string {
     const calcGroupTotalHKD = (members: LedgerState['accounts']) =>
       financeMoney(
         members.reduce((sum, a) => {
-          const fx = getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides) || 0;
-          return sum + (a.type === 'loan' ? -Math.abs(a.balance * fx) : a.balance * fx);
+          const val = computeAccountTotalHKD(a, state.fxRates, state.fxManualOverrides);
+          return sum + (a.type === 'loan' ? -Math.abs(val) : val);
         }, 0)
       );
 

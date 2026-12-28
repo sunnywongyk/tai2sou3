@@ -1,5 +1,6 @@
 import type { LedgerState } from '../../types/ledger.ts';
 import { escapeHtml, getActiveCurrencies, getLocalDateStr } from '../../core/money.ts';
+import { getAccountCurrencies, isMultiCurrencyAccount } from '../../core/ledger.ts';
 import { sortAccountsByType } from '../../core/accountCatalog.ts';
 import { accountTypeTag } from '../icons.ts';
 
@@ -53,10 +54,12 @@ export function buildTxFormOptionGroups(
   const sortedAccounts = sortAccountsByType(state.accounts);
   const accLabel = (a: LedgerState['accounts'][number]) =>
     `${escapeHtml(a.name)}${a.note ? `（${escapeHtml(a.note)}）` : ''}`;
+  const accCcyTag = (a: LedgerState['accounts'][number]) =>
+    isMultiCurrencyAccount(a) ? getAccountCurrencies(a).join('/') : a.currency;
 
   const accOpts = sortedAccounts
     .filter((a) => a.type !== 'loan')
-    .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${a.currency})</option>`)
+    .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${escapeHtml(accCcyTag(a))})</option>`)
     .join('');
 
   const cardOpts = state.creditCards
@@ -66,7 +69,7 @@ export function buildTxFormOptionGroups(
   const allAccOpts = sortedAccounts
     .map(
       (a) =>
-        `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${a.currency}${a.type === 'loan' ? ' · 貸款' : ''})</option>`
+        `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${escapeHtml(accCcyTag(a))}${a.type === 'loan' ? ' · 貸款' : ''})</option>`
     )
     .join('');
 
