@@ -230,8 +230,11 @@ export function processDueCardStatements(state: LedgerState, todayISO = getLocal
   let closed = 0;
   const [ty, tm, td] = todayISO.split('-').map(Number);
 
+  const lastDayOfMonth = new Date(ty, tm, 0).getDate();
+
   for (const c of state.creditCards || []) {
-    const stmtDay = Math.min(28, Math.max(1, Number(c.statementDay || 18)));
+    const rawStmtDay = Math.min(31, Math.max(1, Number(c.statementDay || 18)));
+    const stmtDay = Math.min(rawStmtDay, lastDayOfMonth);
     if (td < stmtDay) continue;
     const stmtDate = `${ty}-${String(tm).padStart(2, '0')}-${String(stmtDay).padStart(2, '0')}`;
     const periodKey = `${c.id}:${stmtDate}`;

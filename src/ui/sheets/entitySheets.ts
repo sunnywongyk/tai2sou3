@@ -7,6 +7,7 @@ import {
   getActiveCurrencies,
   getCurrencyRate,
   getLocalDateStr,
+  parseFormAmount,
 } from '../../core/money.ts';
 import {
   commitTransaction,
@@ -95,9 +96,11 @@ function createInitialStockRowElement(state: LedgerState): HTMLElement {
     if (nameEl.dataset.userEdited !== '1') {
       nameEl.value = localName || '';
     }
-    badgeEl.textContent = fetchOnline ? `${info.label} · ${info.currency} · 查詢現價中…` : `${info.label} · ${info.currency}`;
+    const liveEnabled = isFeatureEnabled(state, 'liveStockQuotes');
+    badgeEl.textContent =
+      fetchOnline && liveEnabled ? `${info.label} · ${info.currency} · 查詢現價中…` : `${info.label} · ${info.currency}`;
 
-    if (!fetchOnline) return;
+    if (!fetchOnline || !liveEnabled) return;
     const seq = ++lookupSeq;
     void fetchLiveStockQuote(norm).then((quote) => {
       if (seq !== lookupSeq || !row.isConnected) return;
@@ -134,10 +137,10 @@ function collectInitialStockRows(container: HTMLElement): InitialHoldingInput[] 
   container.querySelectorAll<HTMLElement>('[data-init-stock-row]').forEach((row) => {
     const ticker = row.querySelector<HTMLInputElement>('[data-st-ticker]')?.value.trim() || '';
     const name = row.querySelector<HTMLInputElement>('[data-st-name]')?.value.trim() || '';
-    const shares = Number(row.querySelector<HTMLInputElement>('[data-st-shares]')?.value || 0);
-    const avgCost = Number(row.querySelector<HTMLInputElement>('[data-st-avg]')?.value || 0);
+    const shares = parseFormAmount(row.querySelector<HTMLInputElement>('[data-st-shares]')?.value, 0);
+    const avgCost = parseFormAmount(row.querySelector<HTMLInputElement>('[data-st-avg]')?.value, 0);
     const currentPriceRaw = row.querySelector<HTMLInputElement>('[data-st-price]')?.value.trim() || '';
-    const currentPrice = currentPriceRaw ? Number(currentPriceRaw) : undefined;
+    const currentPrice = currentPriceRaw ? parseFormAmount(currentPriceRaw, 0) : undefined;
     if (ticker && shares > 0 && avgCost > 0) {
       out.push({ ticker, name, shares, avgCost, currentPrice });
     }
@@ -201,8 +204,8 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
           </label>
         </div>
         <label class="field">
-          <span class="field-label">期初現金結餘／本金／結欠（按所選幣種）</span>
-          <input class="input tabular-nums" name="balance" type="text" inputmode="none" data-open-calc value="" placeholder="0.00" />
+          <span class="field-label">期初現金結餘／本金／結欠（按所選幣種，支援負數透支）</span>
+          <input class="input tabular-nums" name="balance" type="text" inputmode="none" data-open-calc data-allow-negative="1" value="" placeholder="0.00" />
         </label>
 
         <div data-deposit-section class="card stack-sm hidden" style="background:var(--bg-surface-muted);padding:12px">
@@ -303,22 +306,24 @@ export function openAddAccountSheet(ctx: AppContext, onCreated?: (accId: string)
         }
 
         const type = String(fd.get('type') || 'bank') as LedgerState['accounts'][number]['type'];
-        const aprVal = Number(fd.get('depositApr') || 0);
+        const aprVal = parseFormAmount(fd.get('depositApr'), 0);
         const matDate = String(fd.get('maturityDate') || '').trim();
         const trustee = String(fd.get('mpfTrustee') || '').trim();
+        const nowIso = new Date().toISOString();
         const acc = {
           id: createUniqueId('acc'),
           name: resolvedName,
           note: note || undefined,
           type,
           currency: String(fd.get('currency') || 'HKD'),
-          balance: financeMoney(Number(fd.get('balance') || 0)),
+          balance: financeMoney(parseFormAmount(fd.get('balance'), 0, { allowNegative: true })),
           icon: type,
           brokerId: type === 'broker' ? String(fd.get('brokerId') || 'futu') : undefined,
           interestRateApr: type === 'deposit' && aprVal > 0 ? aprVal : undefined,
           maturityDate: type === 'deposit' && matDate ? matDate : undefined,
           mpfTrustee: type === 'mpf' && trustee ? trustee : undefined,
           createdDate: getLocalDateStr(),
+          updatedAt: nowIso,
         };
         const state = ctx.getState();
         state.accounts.push(acc);
@@ -353,6 +358,7 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
   const isBroker = acc.type === 'broker';
   const isDeposit = acc.type === 'deposit';
   const isMpf = acc.type === 'mpf';
+  const canSwitchLiquidType = acc.type === 'bank' || acc.type === 'wallet' || acc.type === 'cash';
   const brokerOptsHtml = s.brokers
     .map((b) => `<option value="${escapeHtml(b.id)}" ${acc.brokerId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`)
     .join('');
@@ -372,6 +378,18 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
           <span class="field-label">戶口備註（選填，以細字顯示於戶口下方）</span>
           <input class="input" name="note" value="${escapeHtml(acc.note || '')}" placeholder="例如：出糧戶口、儲蓄、美股 USD 倉" />
         </label>
+        ${
+          canSwitchLiquidType
+            ? `<label class="field">
+                <span class="field-label">戶口類型</span>
+                <select class="select" name="type">
+                  <option value="bank" ${acc.type === 'bank' ? 'selected' : ''}>銀行戶口</option>
+                  <option value="wallet" ${acc.type === 'wallet' ? 'selected' : ''}>電子錢包／八達通</option>
+                  <option value="cash" ${acc.type === 'cash' ? 'selected' : ''}>現金</option>
+                </select>
+              </label>`
+            : ''
+        }
         ${
           groupOptsHtml
             ? `<label class="field"><span class="field-label">戶口自訂群組</span><select class="select" name="groupId"><option value="">（依戶口類型預設）</option>${groupOptsHtml}</select></label>`
@@ -424,12 +442,19 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
         acc.name = String(fd.get('name') || acc.name).trim();
         const noteVal = String(fd.get('note') || '').trim();
         acc.note = noteVal || undefined;
+        if (canSwitchLiquidType) {
+          const nextType = String(fd.get('type') || acc.type);
+          if (nextType === 'bank' || nextType === 'wallet' || nextType === 'cash') {
+            acc.type = nextType;
+            acc.icon = nextType;
+          }
+        }
         const gid = String(fd.get('groupId') || '').trim();
         if (gid) acc.groupId = gid;
         else delete acc.groupId;
         let addedHoldings = 0;
         if (isDeposit) {
-          const apr = Number(fd.get('depositApr') || 0);
+          const apr = parseFormAmount(fd.get('depositApr'), 0);
           acc.interestRateApr = apr > 0 ? apr : undefined;
           acc.maturityDate = String(fd.get('maturityDate') || '').trim() || undefined;
         }
@@ -445,6 +470,7 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
             }
           }
         }
+        acc.updatedAt = new Date().toISOString();
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
@@ -535,9 +561,26 @@ export function openAddCardSheet(ctx: AppContext, onCreated?: (cardId: string) =
           <label class="field"><span class="field-label">信用額 (HKD)</span><input class="input tabular-nums" name="limit" type="text" inputmode="none" data-open-calc placeholder="50000" value="50000" /></label>
         </div>
         <div class="form-grid-2">
-          <label class="field"><span class="field-label">截數日</span><input class="input" name="stmtDay" type="number" min="1" max="28" value="18" /></label>
-          <label class="field"><span class="field-label">還款日</span><input class="input" name="dueDay" type="number" min="1" max="28" value="12" /></label>
+          <label class="field"><span class="field-label">截數日（1–31 號）</span><input class="input" name="stmtDay" type="number" min="1" max="31" value="18" /></label>
+          <label class="field"><span class="field-label">還款日（1–31 號）</span><input class="input" name="dueDay" type="number" min="1" max="31" value="12" /></label>
         </div>
+        <div class="form-grid-2">
+          <label class="field"><span class="field-label">已出月結單結欠（HKD · 選填）</span><input class="input tabular-nums" name="initBilled" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
+          <label class="field"><span class="field-label">未出帳單結欠（HKD · 選填）</span><input class="input tabular-nums" name="initUnbilled" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
+        </div>
+        <label class="field">
+          <span class="field-label">卡面配色（留空跟隨範本預設）</span>
+          <select class="select" name="theme">
+            <option value="">跟隨範本預設</option>
+            <option value="card-red">赤紅經典</option>
+            <option value="card-emerald">翠綠活力</option>
+            <option value="card-teal">湛藍商務</option>
+            <option value="card-indigo">靛藍旗艦</option>
+            <option value="card-midnight">曜石黑金</option>
+            <option value="card-slate">鈦灰商務</option>
+            <option value="card-amber">琥珀尊尚</option>
+          </select>
+        </label>
         <button type="submit" class="btn btn-primary btn-block">新增信用卡</button>
       </form>
     `,
@@ -571,7 +614,11 @@ export function openAddCardSheet(ctx: AppContext, onCreated?: (cardId: string) =
         const isCustom = String(fd.get('cardSource')) === 'custom';
         const tpl = HK_CARD_CATALOG[Number(fd.get('tplIdx') || 0)] || HK_CARD_CATALOG[0];
         const customUnit = String(fd.get('customRewardUnit') || '現金回贈') as RewardUnit;
-        const customRateVal = Math.max(0, Number(fd.get('customRateVal') || 0));
+        const customRateVal = Math.max(0, parseFormAmount(fd.get('customRateVal'), 0));
+        const initBilled = Math.max(0, financeMoney(parseFormAmount(fd.get('initBilled'), 0)));
+        const initUnbilled = Math.max(0, financeMoney(parseFormAmount(fd.get('initUnbilled'), 0)));
+        const pickedTheme = String(fd.get('theme') || '').trim();
+        const nowIso = new Date().toISOString();
 
         const card = isCustom
           ? {
@@ -579,31 +626,32 @@ export function openAddCardSheet(ctx: AppContext, onCreated?: (cardId: string) =
               bank: String(fd.get('customBank') || '自訂銀行').trim(),
               name: String(fd.get('customName') || '自訂信用卡').trim(),
               last4: String(fd.get('last4') || '0000').slice(0, 4),
-              limit: financeMoney(Number(fd.get('limit') || 50000)),
-              statementDay: Math.max(1, Math.min(28, Number(fd.get('stmtDay') || 18))),
-              dueDay: Math.max(1, Math.min(28, Number(fd.get('dueDay') || 12))),
-              billedAmount: 0,
-              unbilledAmount: 0,
+              limit: financeMoney(parseFormAmount(fd.get('limit'), 50000)),
+              statementDay: Math.max(1, Math.min(31, Number(fd.get('stmtDay') || 18))),
+              dueDay: Math.max(1, Math.min(31, Number(fd.get('dueDay') || 12))),
+              billedAmount: initBilled,
+              unbilledAmount: initUnbilled,
               prepaidBalance: 0,
               rebateBalance: 0,
               milesBalance: 0,
               rewardUnit: customUnit,
               baseRate: customUnit === '飛行里數' ? 0 : customRateVal / 100,
               hkdPerMile: customUnit === '飛行里數' ? Math.max(0.1, customRateVal || 6) : 0,
-              fxFeeRate: Math.max(0, Number(fd.get('customFxFeePct') || 0)) / 100,
-              theme: 'linear-gradient(135deg,#0f766e,#1e293b)',
+              fxFeeRate: Math.max(0, parseFormAmount(fd.get('customFxFeePct'), 0)) / 100,
+              theme: pickedTheme || 'card-teal',
               rules: [],
+              updatedAt: nowIso,
             }
           : {
               id: createUniqueId('cc'),
               bank: tpl.bank,
               name: tpl.name,
               last4: String(fd.get('last4') || '0000').slice(0, 4),
-              limit: financeMoney(Number(fd.get('limit') || 50000)),
-              statementDay: Math.max(1, Math.min(28, Number(fd.get('stmtDay') || 18))),
-              dueDay: Math.max(1, Math.min(28, Number(fd.get('dueDay') || 12))),
-              billedAmount: 0,
-              unbilledAmount: 0,
+              limit: financeMoney(parseFormAmount(fd.get('limit'), 50000)),
+              statementDay: Math.max(1, Math.min(31, Number(fd.get('stmtDay') || 18))),
+              dueDay: Math.max(1, Math.min(31, Number(fd.get('dueDay') || 12))),
+              billedAmount: initBilled,
+              unbilledAmount: initUnbilled,
               prepaidBalance: 0,
               rebateBalance: 0,
               milesBalance: 0,
@@ -611,8 +659,9 @@ export function openAddCardSheet(ctx: AppContext, onCreated?: (cardId: string) =
               baseRate: tpl.baseRate,
               hkdPerMile: tpl.hkdPerMile,
               fxFeeRate: tpl.fxFeeRate,
-              theme: tpl.theme,
+              theme: pickedTheme || tpl.theme,
               rules: tpl.defaultRules.map((r) => ({ ...r, id: createUniqueId('rule') })),
+              updatedAt: nowIso,
             };
 
         const s = ctx.getState();
@@ -633,6 +682,15 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
   const c = s.creditCards.find((x) => x.id === cardId);
   if (!c) return;
   const isMiles = c.rewardUnit === '飛行里數';
+  const cardThemes: Array<[string, string]> = [
+    ['card-red', '赤紅經典'],
+    ['card-emerald', '翠綠活力'],
+    ['card-teal', '湛藍商務'],
+    ['card-indigo', '靛藍旗艦'],
+    ['card-midnight', '曜石黑金'],
+    ['card-slate', '鈦灰商務'],
+    ['card-amber', '琥珀尊尚'],
+  ];
 
   ctx.openSheet(
     `管理信用卡 · ${c.name}`,
@@ -647,8 +705,8 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
           <label class="field"><span class="field-label">外幣簽帳手續費 (%)</span><input class="input tabular-nums" name="fxFeePct" type="number" step="0.01" min="0" value="${((c.fxFeeRate || 0) * 100).toFixed(2)}" /></label>
         </div>
         <div class="form-grid-2">
-          <label class="field"><span class="field-label">截數日</span><input class="input" name="stmtDay" type="number" min="1" max="28" value="${c.statementDay}" /></label>
-          <label class="field"><span class="field-label">還款日</span><input class="input" name="dueDay" type="number" min="1" max="28" value="${c.dueDay}" /></label>
+          <label class="field"><span class="field-label">截數日（1–31 號）</span><input class="input" name="stmtDay" type="number" min="1" max="31" value="${c.statementDay}" /></label>
+          <label class="field"><span class="field-label">還款日（1–31 號）</span><input class="input" name="dueDay" type="number" min="1" max="31" value="${c.dueDay}" /></label>
         </div>
         <div class="form-grid-2">
           <label class="field">
@@ -663,6 +721,12 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
             <input class="input tabular-nums" name="baseVal" type="number" step="0.01" value="${isMiles ? c.hkdPerMile : Number((c.baseRate * 100).toFixed(2))}" />
           </label>
         </div>
+        <label class="field">
+          <span class="field-label">卡面配色</span>
+          <select class="select" name="theme">
+            ${cardThemes.map(([val, label]) => `<option value="${val}" ${(c.theme || 'card-indigo') === val ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </label>
         <button type="submit" class="btn btn-primary btn-block">儲存信用卡設定</button>
         <div class="row-gap">
           <button type="button" class="btn btn-secondary btn-sm" style="flex:1" data-open-rules>管理回贈規則 (${c.rules.length})</button>
@@ -678,13 +742,14 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
         const fd = new FormData(ev.target as HTMLFormElement);
         c.name = String(fd.get('name') || c.name).trim();
         c.last4 = String(fd.get('last4') || c.last4).slice(0, 4);
-        c.limit = Math.max(0, financeMoney(Number(fd.get('limit') || c.limit)));
-        c.fxFeeRate = Math.max(0, Number(fd.get('fxFeePct') || 0) / 100);
-        c.statementDay = Math.min(28, Math.max(1, Number(fd.get('stmtDay') || c.statementDay)));
-        c.dueDay = Math.min(28, Math.max(1, Number(fd.get('dueDay') || c.dueDay)));
+        c.limit = Math.max(0, financeMoney(parseFormAmount(fd.get('limit'), c.limit)));
+        c.fxFeeRate = Math.max(0, parseFormAmount(fd.get('fxFeePct'), 0) / 100);
+        c.statementDay = Math.min(31, Math.max(1, Number(fd.get('stmtDay') || c.statementDay)));
+        c.dueDay = Math.min(31, Math.max(1, Number(fd.get('dueDay') || c.dueDay)));
+        c.theme = String(fd.get('theme') || c.theme || 'card-indigo');
         const unit = String(fd.get('rewardUnit') || '現金回贈') as RewardUnit;
         c.rewardUnit = unit;
-        const val = Number(fd.get('baseVal') || 0);
+        const val = parseFormAmount(fd.get('baseVal'), 0);
         if (unit === '飛行里數') {
           c.hkdPerMile = val > 0 ? val : 5;
           c.baseRate = 0;
@@ -692,6 +757,7 @@ export function openEditCardSheet(ctx: AppContext, cardId: string): void {
           c.baseRate = Math.max(0, val / 100);
           c.hkdPerMile = 0;
         }
+        c.updatedAt = new Date().toISOString();
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
@@ -780,6 +846,7 @@ export function openCardRulesSheet(ctx: AppContext, cardId: string): void {
       panel.querySelectorAll<HTMLElement>('[data-del-rule]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           c.rules = c.rules.filter((r) => r.id !== btn.dataset.delRule);
+          c.updatedAt = new Date().toISOString();
           await ctx.persist();
           openCardRulesSheet(ctx, cardId);
         });
@@ -787,8 +854,8 @@ export function openCardRulesSheet(ctx: AppContext, cardId: string): void {
       panel.querySelector<HTMLFormElement>('#sheet-add-rule')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
-        const val = Number(fd.get('val') || 0);
-        const cap = Number(fd.get('cap') || 0);
+        const val = parseFormAmount(fd.get('val'), 0);
+        const cap = parseFormAmount(fd.get('cap'), 0);
         c.rules.push({
           id: createUniqueId('rule'),
           name: String(fd.get('name') || '').trim(),
@@ -802,6 +869,7 @@ export function openCardRulesSheet(ctx: AppContext, cardId: string): void {
           monthlyCap: cap > 0 ? financeMoney(cap) : undefined,
           isPromo: true,
         });
+        c.updatedAt = new Date().toISOString();
         await ctx.persist();
         openCardRulesSheet(ctx, cardId);
         ctx.showToast('已新增信用卡回贈規則');
@@ -829,7 +897,7 @@ export function openRedeemRebateSheet(ctx: AppContext, cardId: string): void {
     (panel) => {
       panel.querySelector<HTMLFormElement>('#sheet-redeem-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        const amt = financeMoney(Number(new FormData(ev.target as HTMLFormElement).get('amt') || 0));
+        const amt = financeMoney(parseFormAmount(new FormData(ev.target as HTMLFormElement).get('amt'), 0));
         const res = commitTransaction(ctx.getState(), {
           id: createUniqueId('txrdm'),
           date: getLocalDateStr(),
@@ -877,7 +945,7 @@ export function openAddInstallmentSheet(ctx: AppContext): void {
       panel.querySelector<HTMLFormElement>('#sheet-add-inst')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
-        const total = financeMoney(Number(fd.get('total') || 0));
+        const total = financeMoney(parseFormAmount(fd.get('total'), 0));
         const months = Math.max(2, parseInt(String(fd.get('months') || '12'), 10));
         const startDate = String(fd.get('startDate') || getLocalDateStr());
         s.installmentPlans.push({
@@ -991,10 +1059,10 @@ export function openEditHoldingSheet(ctx: AppContext, ticker: string, accountId:
         const fd = new FormData(ev.target as HTMLFormElement);
         const name = String(fd.get('name') || h.name || h.ticker).trim();
         rememberStockName(ctx.getState(), h.ticker, name);
-        const targetShares = Math.max(0, Number(fd.get('shares') || 0));
-        const targetAvgCost = Math.max(0, Number(fd.get('avgCost') || 0));
-        const targetCurrentPrice = Math.max(0.0001, Number(fd.get('currentPrice') || h.currentPrice || targetAvgCost));
-        const targetFxRate = isForeign ? Math.max(0.0001, Number(fd.get('fxRate') || defaultFx)) : 1;
+        const targetShares = Math.max(0, parseFormAmount(fd.get('shares'), 0, { precision: 6 }));
+        const targetAvgCost = Math.max(0, parseFormAmount(fd.get('avgCost'), 0, { precision: 6 }));
+        const targetCurrentPrice = Math.max(0.0001, parseFormAmount(fd.get('currentPrice'), h.currentPrice || targetAvgCost, { precision: 6 }));
+        const targetFxRate = isForeign ? Math.max(0.0001, parseFormAmount(fd.get('fxRate'), defaultFx, { precision: 6 })) : 1;
         const targetCostBasisHKD = financeMoney(targetShares * targetAvgCost * targetFxRate);
         const res = commitTransaction(ctx.getState(), {
           id: createUniqueId('txadj'),
@@ -1029,8 +1097,13 @@ export function openEditHoldingSheet(ctx: AppContext, ticker: string, accountId:
 }
 
 export function openUpdateHoldingPriceSheet(ctx: AppContext, ticker: string, accountId: string): void {
-  const h = ctx.getState().holdings.find((x) => x.ticker === ticker && x.accountId === accountId);
+  const s = ctx.getState();
+  const h = s.holdings.find((x) => x.ticker === ticker && x.accountId === accountId);
   if (!h) return;
+  const allowLiveQuotes = isFeatureEnabled(s, 'liveStockQuotes');
+  let fetchedPrevClose: number | undefined;
+  let fetchedQuoteUpdatedAt: string | undefined;
+
   ctx.openSheet(
     `更新現價 · ${h.name} (${h.ticker})`,
     `
@@ -1038,7 +1111,7 @@ export function openUpdateHoldingPriceSheet(ctx: AppContext, ticker: string, acc
         <div class="field">
           <div class="row-between" style="gap:6px">
             <span class="field-label">最新市價（${escapeHtml(h.currency)}）</span>
-            <button type="button" class="btn btn-sm btn-secondary" data-fetch-single-quote>${svgIcon('refresh', 'xs')}<span>自動抓取現價</span></button>
+            ${allowLiveQuotes ? `<button type="button" class="btn btn-sm btn-secondary" data-fetch-single-quote>${svgIcon('refresh', 'xs')}<span>自動抓取現價</span></button>` : ''}
           </div>
           <input class="input input-lg tabular-nums" name="price" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${h.currentPrice > 0 ? h.currentPrice : ''}" required />
         </div>
@@ -1054,6 +1127,8 @@ export function openUpdateHoldingPriceSheet(ctx: AppContext, ticker: string, acc
         btn.disabled = false;
         if (quote && quote.price > 0) {
           priceInput.value = String(quote.price);
+          fetchedPrevClose = quote.prevClose;
+          fetchedQuoteUpdatedAt = new Date().toISOString();
           ctx.showToast(`已抓取 ${h.ticker} 最新市價：${h.currency} ${quote.price}`);
         } else {
           ctx.showToast(`未能自動抓取 ${h.ticker} 報價，請手動輸入`, { isError: true });
@@ -1062,8 +1137,11 @@ export function openUpdateHoldingPriceSheet(ctx: AppContext, ticker: string, acc
 
       panel.querySelector<HTMLFormElement>('#sheet-price-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        const price = Number(new FormData(ev.target as HTMLFormElement).get('price') || 0);
-        const res = updateHoldingPrice(ctx.getState(), ticker, accountId, price);
+        const price = parseFormAmount(new FormData(ev.target as HTMLFormElement).get('price'), 0, { precision: 6 });
+        const res = updateHoldingPrice(ctx.getState(), ticker, accountId, price, {
+          prevClose: fetchedPrevClose,
+          quoteUpdatedAt: fetchedQuoteUpdatedAt || new Date().toISOString(),
+        });
         if (!res.ok) {
           ctx.showToast(res.error || '更新失敗', { isError: true });
           return;
@@ -1098,7 +1176,7 @@ export function openStockSplitSheet(ctx: AppContext, ticker: string, accountId: 
       panel.querySelector<HTMLFormElement>('#sheet-split-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
-        const ratio = Number(fd.get('ratio') || 0);
+        const ratio = parseFormAmount(fd.get('ratio'), 0, { precision: 6 });
         const res = commitTransaction(ctx.getState(), {
           id: createUniqueId('txsplit'),
           date: String(fd.get('date') || getLocalDateStr()),
@@ -1131,13 +1209,16 @@ export function openBatchHoldingPricesSheet(ctx: AppContext): void {
     ctx.showToast('目前未有持股倉位', { isError: true });
     return;
   }
+  const allowLiveQuotes = isFeatureEnabled(s, 'liveStockQuotes');
+  const fetchedPrevCloseMap = new Map<string, number>();
+
   ctx.openSheet(
     `批次更新全部持股現價（${active.length} 隻）`,
     `
       <form id="sheet-batch-prices-form" class="stack-md">
         <div class="row-between" style="flex-wrap:wrap;gap:8px">
-          <p class="muted" style="margin:0;flex:1">可一鍵自動抓取港／美／A 股最新市價，或逐隻微調後儲存。</p>
-          <button type="button" class="btn btn-sm btn-secondary" data-batch-auto-fetch>${svgIcon('refresh', 'xs')}<span>自動抓取現價</span></button>
+          <p class="muted" style="margin:0;flex:1">${allowLiveQuotes ? '可一鍵自動抓取港／美／A 股最新市價，或逐隻微調後儲存。' : '逐隻填入最新市價後按下方儲存（即時自動報價已於設定關閉）。'}</p>
+          ${allowLiveQuotes ? `<button type="button" class="btn btn-sm btn-secondary" data-batch-auto-fetch>${svgIcon('refresh', 'xs')}<span>自動抓取現價</span></button>` : ''}
         </div>
         <div class="stack-sm">
           ${active
@@ -1174,6 +1255,7 @@ export function openBatchHoldingPricesSheet(ctx: AppContext): void {
           const inp = panel.querySelector<HTMLInputElement>(`input[name="hp_${idx}"]`);
           if (q && q.price > 0 && inp) {
             inp.value = String(q.price);
+            if (q.prevClose && q.prevClose > 0) fetchedPrevCloseMap.set(norm, q.prevClose);
             filled++;
           }
         });
@@ -1192,15 +1274,20 @@ export function openBatchHoldingPricesSheet(ctx: AppContext): void {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
         let updated = 0;
+        const nowIso = new Date().toISOString();
         active.forEach((h, idx) => {
-          const nextPrice = Number(fd.get(`hp_${idx}`) || 0);
-          if (Number.isFinite(nextPrice) && nextPrice > 0 && nextPrice !== h.currentPrice) {
-            const res = updateHoldingPrice(ctx.getState(), h.ticker, h.accountId, nextPrice);
+          const nextPrice = parseFormAmount(fd.get(`hp_${idx}`), 0, { precision: 6 });
+          const prevClose = fetchedPrevCloseMap.get(normalizeTicker(h.ticker));
+          if (Number.isFinite(nextPrice) && nextPrice > 0 && (nextPrice !== h.currentPrice || prevClose != null)) {
+            const res = updateHoldingPrice(ctx.getState(), h.ticker, h.accountId, nextPrice, {
+              prevClose,
+              quoteUpdatedAt: nowIso,
+            });
             if (res.ok) updated++;
           }
         });
         if (updated > 0) {
-          ctx.getState().stockQuotesUpdatedAt = new Date().toISOString();
+          ctx.getState().stockQuotesUpdatedAt = nowIso;
         }
         await ctx.persist();
         ctx.closeSheet();
@@ -1265,8 +1352,8 @@ export function openReconcileSheet(ctx: AppContext, accountRef: string): void {
 
         <form id="sheet-reconcile-form" class="stack-sm">
           <label class="field">
-            <span class="field-label">銀行／信用卡月結單實際餘額 (${escapeHtml(ccy)})</span>
-            <input class="input tabular-nums" name="stmtBalance" type="text" inputmode="none" data-open-calc required placeholder="${rec.bookBalanceHKD.toFixed(2)}" />
+            <span class="field-label">銀行／信用卡／貸款月結單實際餘額 (${escapeHtml(ccy)}，支援負數)</span>
+            <input class="input tabular-nums" name="stmtBalance" type="text" inputmode="none" data-open-calc data-allow-negative="1" required placeholder="${rec.bookBalanceHKD.toFixed(2)}" />
           </label>
           <p class="muted" style="margin:0">儲存後會按原幣 (${escapeHtml(ccy)}) 自動建立「對帳餘額校準」紀錄並標記已核對，令帳面與結單完全吻合，且不會污染本月支出與預算統計。</p>
           <button type="submit" class="btn btn-primary btn-block">確認校準餘額</button>
@@ -1306,7 +1393,11 @@ export function openReconcileSheet(ctx: AppContext, accountRef: string): void {
 
       panel.querySelector<HTMLFormElement>('#sheet-reconcile-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        const val = Number(new FormData(ev.target as HTMLFormElement).get('stmtBalance'));
+        const val = parseFormAmount(new FormData(ev.target as HTMLFormElement).get('stmtBalance'), NaN, { allowNegative: true });
+        if (!Number.isFinite(val)) {
+          ctx.showToast('請輸入有效的月結單餘額', { isError: true });
+          return;
+        }
         const res = createCalibrationTransaction(ctx.getState(), accountRef, val);
         if (!res.ok) {
           ctx.showToast(res.error || '校準失敗', { isError: true });
@@ -1383,7 +1474,7 @@ export function openCardAdvisorSheet(
 
       const renderRanking = () => {
         const st = ctx.getState();
-        const amt = Math.max(0, Number(amtEl.value || 0));
+        const amt = Math.max(0, parseFormAmount(amtEl.value, 0));
         const ccy = ccyEl.value || 'HKD';
         const fx = getCurrencyRate(ccy, st.fxRates, st.fxManualOverrides) || 1;
         const ranked = recommendBestCards(st.creditCards, st.transactions, {
@@ -1392,7 +1483,7 @@ export function openCardAdvisorSheet(
           fxRateToHKD: fx,
           category: catEl.value || '飲食',
           merchant: merchEl.value.trim(),
-          hkdPerMileValuation: Number(mileEl.value || 0.1),
+          hkdPerMileValuation: parseFormAmount(mileEl.value, 0.1),
         });
 
         listEl.innerHTML = ranked
@@ -1504,8 +1595,8 @@ export function openSettleDepositSheet(ctx: AppContext, depositAccountId: string
         const res = settleMaturedDeposit(ctx.getState(), {
           depositAccountId: dep.id,
           destinationAccountId: String(fd.get('destId') || ''),
-          principalOrig: Number(fd.get('principalOrig') || 0),
-          interestOrig: Number(fd.get('interestOrig') || 0),
+          principalOrig: parseFormAmount(fd.get('principalOrig'), 0),
+          interestOrig: parseFormAmount(fd.get('interestOrig'), 0),
           dateISO: String(fd.get('dateISO') || todayISO),
         });
         if (!res.ok) {

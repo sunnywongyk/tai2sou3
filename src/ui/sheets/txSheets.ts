@@ -9,6 +9,7 @@ import {
   getActiveCurrencies,
   getCurrencyRate,
   getLocalDateStr,
+  parseFormAmount,
 } from '../../core/money.ts';
 import { commitTransaction, duplicateTransaction, editTransaction, isFeatureEnabled, softDeleteTransaction } from '../../core/ledger.ts';
 import { computeCardRebate } from '../../core/cards.ts';
@@ -668,7 +669,7 @@ export function openAddTxSheet(
         if (stockNameInput && stockNameInput.dataset.userEdited !== '1' && localName) {
           stockNameInput.value = localName;
         }
-        if (!fetchOnline) return;
+        if (!fetchOnline || !isFeatureEnabled(ctx.getState(), 'liveStockQuotes')) return;
         const seq = ++stockLookupSeq;
         void fetchLiveStockQuote(norm).then((quote) => {
           if (seq !== stockLookupSeq || !quote) return;
@@ -1348,11 +1349,26 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
             <span class="field-label">金額 (HKD)</span>
             <input class="input tabular-nums" name="amountHKD" type="text" inputmode="none" ${tx.type === 'holding_adjustment' || tx.type === 'stock' ? 'readonly' : 'data-open-calc'} placeholder="0.00" value="${Number(tx.amountHKD || 0) > 0 ? tx.amountHKD : ''}" />
           </label>
-          <label class="field">
-            <span class="field-label">分類</span>
-            <input class="input" name="category" value="${escapeHtml(tx.category)}" />
-          </label>
+          ${
+            tx.type === 'expense' || tx.type === 'income'
+              ? `<label class="field">
+                  <span class="field-label">主分類</span>
+                  <select class="select" name="category"></select>
+                </label>`
+              : `<label class="field">
+                  <span class="field-label">分類</span>
+                  <input class="input" name="category" value="${escapeHtml(tx.category)}" />
+                </label>`
+          }
         </div>
+        ${
+          tx.type === 'expense' || tx.type === 'income'
+            ? `<label class="field">
+                <span class="field-label">子分類</span>
+                <select class="select" name="subcategory"></select>
+              </label>`
+            : ''
+        }
         ${
           canSwitchAcc
             ? `<label class="field"><span class="field-label">付款／入帳來源（可原子切換戶口↔信用卡）</span><select class="select" name="accountRef">${accSelectOpts}</select></label>`
@@ -1467,6 +1483,28 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
     `,
     (panel) => {
       const form = panel.querySelector<HTMLFormElement>('#sheet-edit-tx-form')!;
+      const editCatSel = form.querySelector<HTMLSelectElement>('select[name="category"]');
+      const editSubSel = form.querySelector<HTMLSelectElement>('select[name="subcategory"]');
+      if (editCatSel && editSubSel && (tx.type === 'expense' || tx.type === 'income')) {
+        const catMap = tx.type === 'income' ? state.customIncomeCategories : state.customCategories;
+        const mainList = Object.keys(catMap);
+        if (tx.category && !mainList.includes(tx.category)) mainList.unshift(tx.category);
+        editCatSel.innerHTML = mainList
+          .map((c) => `<option value="${escapeHtml(c)}" ${c === tx.category ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+          .join('');
+        const fillEditSubs = (selectedCat: string, initSub?: string) => {
+          const subs = [...(catMap[selectedCat] || [])];
+          if (initSub && !subs.includes(initSub)) subs.unshift(initSub);
+          editSubSel.innerHTML =
+            `<option value="">（不選子分類）</option>` +
+            subs
+              .map((sub) => `<option value="${escapeHtml(sub)}" ${sub === initSub ? 'selected' : ''}>${escapeHtml(sub)}</option>`)
+              .join('');
+        };
+        fillEditSubs(editCatSel.value || tx.category, tx.subcategory);
+        editCatSel.addEventListener('change', () => fillEditSubs(editCatSel.value, ''));
+      }
+
       const editTagsInput = form.querySelector<HTMLInputElement>('input[name="tags"]');
       panel.querySelectorAll<HTMLElement>('[data-edit-append-tag]').forEach((chip) => {
         chip.addEventListener('click', () => {
@@ -1636,7 +1674,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(form);
-        const targetAmtHKD = Number(fd.get('amountHKD'));
+        const targetAmtHKD = parseFormAmount(fd.get('amountHKD'), Number(tx.amountHKD || 0));
 
         let nextSplits: SplitCategoryItem[] | undefined = undefined;
         if (editSplitCb) {
@@ -1674,16 +1712,17 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           title: String(fd.get('title') || ''),
           date: String(fd.get('date') || ''),
           category: String(fd.get('category') || ''),
+          subcategory: fd.has('subcategory') ? String(fd.get('subcategory') || '') : undefined,
           amountHKD: targetAmtHKD,
-          originalAmount: fd.has('originalAmount') ? Number(fd.get('originalAmount')) : undefined,
+          originalAmount: fd.has('originalAmount') ? parseFormAmount(fd.get('originalAmount'), Number(tx.originalAmount || 0)) : undefined,
           txFxRate: fd.has('txFxRate') ? Number(fd.get('txFxRate')) : undefined,
           accountRef: fd.has('accountRef') ? String(fd.get('accountRef') || '') : undefined,
-          rebateOffset: fd.has('rebateOffset') ? Number(fd.get('rebateOffset')) : undefined,
-          toAmount: fd.has('toAmount') && String(fd.get('toAmount')).trim() !== '' ? Number(fd.get('toAmount')) : undefined,
-          loanInterestHKD: fd.has('loanInterestHKD') ? Number(fd.get('loanInterestHKD')) : undefined,
-          shares: fd.has('shares') ? Number(fd.get('shares')) : undefined,
-          price: fd.has('price') ? Number(fd.get('price')) : undefined,
-          feeOrig: fd.has('feeOrig') ? Number(fd.get('feeOrig')) : undefined,
+          rebateOffset: fd.has('rebateOffset') ? parseFormAmount(fd.get('rebateOffset'), 0) : undefined,
+          toAmount: fd.has('toAmount') && String(fd.get('toAmount')).trim() !== '' ? parseFormAmount(fd.get('toAmount'), 0) : undefined,
+          loanInterestHKD: fd.has('loanInterestHKD') ? parseFormAmount(fd.get('loanInterestHKD'), 0) : undefined,
+          shares: fd.has('shares') ? parseFormAmount(fd.get('shares'), 0) : undefined,
+          price: fd.has('price') ? parseFormAmount(fd.get('price'), 0) : undefined,
+          feeOrig: fd.has('feeOrig') ? parseFormAmount(fd.get('feeOrig'), 0) : undefined,
           tags: String(fd.get('tags') || '').split(/[,，]/),
           note: String(fd.get('note') || ''),
           splits: nextSplits,

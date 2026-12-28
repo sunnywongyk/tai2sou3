@@ -2,6 +2,8 @@ import { evalSafeAmountExpression, escapeHtml } from '../core/money.ts';
 
 export class PopupCalculator {
   private expr = '';
+  private originalValue = '';
+  private allowNegative = false;
   private fieldTitle = '';
   private targetInput: HTMLInputElement | null = null;
   private onApply: ((val: number) => void) | null = null;
@@ -15,7 +17,9 @@ export class PopupCalculator {
     }
     this.targetInput = input;
     this.onApply = onApply || null;
+    this.allowNegative = input.dataset.allowNegative === '1';
     const raw = String(input.value || '').trim();
+    this.originalValue = raw;
     // Never force users to delete a pre-filled zero before typing
     this.expr = raw === '0' || raw === '0.0' || raw === '0.00' ? '' : raw;
     const labelEl = input.closest('.field')?.querySelector<HTMLElement>('.field-label');
@@ -25,21 +29,32 @@ export class PopupCalculator {
   }
 
   close(apply = false): void {
-    if (apply && this.targetInput) {
-      const trimmed = this.expr.trim();
-      if (!trimmed) {
-        this.targetInput.value = '';
-        this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
-        this.targetInput.dispatchEvent(new Event('change', { bubbles: true }));
-        this.onApply?.(0);
-      } else {
-        const val = evalSafeAmountExpression(trimmed);
-        if (Number.isFinite(val) && val >= 0) {
-          this.targetInput.value = String(val);
+    if (this.targetInput) {
+      if (apply) {
+        const trimmed = this.expr.trim();
+        if (!trimmed) {
+          this.targetInput.value = '';
           this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
           this.targetInput.dispatchEvent(new Event('change', { bubbles: true }));
-          this.onApply?.(val);
+          this.onApply?.(0);
+        } else {
+          const val = evalSafeAmountExpression(trimmed);
+          const valid = Number.isFinite(val) && (this.allowNegative || val >= 0);
+          if (valid) {
+            this.targetInput.value = String(val);
+            this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+            this.targetInput.dispatchEvent(new Event('change', { bubbles: true }));
+            this.onApply?.(val);
+          } else {
+            // Never leave an unevaluated expression string behind
+            this.targetInput.value = this.originalValue;
+            this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+          }
         }
+      } else {
+        // Cancel / Collapse restores original value cleanly (no lingering raw expression like "100+50")
+        this.targetInput.value = this.originalValue;
+        this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
       }
     }
     this.unbindKeyboard();
@@ -47,6 +62,8 @@ export class PopupCalculator {
     this.root = null;
     this.targetInput = null;
     this.fieldTitle = '';
+    this.originalValue = '';
+    this.allowNegative = false;
   }
 
   getExpression(): string {
@@ -60,7 +77,7 @@ export class PopupCalculator {
       this.expr = this.expr.slice(0, -1);
     } else if (key === '=') {
       const val = evalSafeAmountExpression(this.expr);
-      if (Number.isFinite(val) && val >= 0) this.expr = String(val);
+      if (Number.isFinite(val) && (this.allowNegative || val >= 0)) this.expr = String(val);
     } else if (key === 'OK') {
       this.close(true);
       return;
@@ -68,8 +85,15 @@ export class PopupCalculator {
       const display = key === '*' ? '×' : key === '/' ? '÷' : key;
       const isOp = ['+', '-', '×', '÷'].includes(display);
       const currentSegment = this.expr.split(/[+\-×÷]/).pop() || '';
-      if (isOp && !this.expr) return;
+      if (isOp && !this.expr) {
+        if (display === '-' && this.allowNegative) {
+          this.expr = '-';
+          this.updateScreen();
+        }
+        return;
+      }
       if (isOp && ['+', '-', '×', '÷'].includes(this.expr.slice(-1))) {
+        if (this.expr === '-' && display !== '-') return;
         this.expr = this.expr.slice(0, -1) + display;
       } else if (display === '.') {
         if (currentSegment.includes('.')) return;
@@ -86,9 +110,17 @@ export class PopupCalculator {
         this.expr += display;
       }
     }
+    // Live-update input only with evaluated numeric value when safe, keeping raw expression on calc screen
     if (this.targetInput) {
-      this.targetInput.value = this.expr;
-      this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+      if (!this.expr.trim()) {
+        this.targetInput.value = '';
+      } else {
+        const evalNow = evalSafeAmountExpression(this.expr);
+        if (Number.isFinite(evalNow) && (this.allowNegative || evalNow >= 0)) {
+          this.targetInput.value = String(evalNow);
+          this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
     }
     this.updateScreen();
   }
@@ -127,11 +159,11 @@ export class PopupCalculator {
     const resEl = this.root.querySelector<HTMLElement>('[data-calc-res]');
     if (exprEl) exprEl.textContent = this.expr || ' ';
     const val = this.expr.trim() ? evalSafeAmountExpression(this.expr) : NaN;
+    const valid = Number.isFinite(val) && (this.allowNegative || val >= 0);
     if (resEl) {
-      resEl.textContent =
-        Number.isFinite(val) && val >= 0
-          ? `= ${val.toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 4 })}`
-          : '—';
+      resEl.textContent = valid
+        ? `= ${val.toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 4 })}`
+        : '—';
     }
   }
 
@@ -150,13 +182,15 @@ export class PopupCalculator {
       ['0', '0', ''], ['00', '00', ''], ['.', '.', ''], ['OK', '確定', 'confirm'],
     ];
 
-    const headerTitle = this.fieldTitle ? `小算盤 · ${this.fieldTitle}` : '小算盤（支援鍵盤與算式）';
+    const headerTitle = this.fieldTitle
+      ? `小算盤 · ${this.fieldTitle}${this.allowNegative ? '（支援負數）' : ''}`
+      : '小算盤（支援鍵盤與算式）';
 
     wrap.innerHTML = `
       <div class="calc-sheet">
         <div class="row-between" style="margin-bottom:10px;gap:8px">
           <strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(headerTitle)}</strong>
-          <button type="button" class="btn btn-secondary btn-sm" data-calc-close aria-label="關閉小算盤">收起</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-calc-close aria-label="取消並關閉小算盤">取消</button>
         </div>
         <div class="calc-screen">
           <div class="calc-expr" data-calc-expr>${escapeHtml(this.expr || ' ')}</div>

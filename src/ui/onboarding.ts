@@ -10,7 +10,7 @@ export function renderOnboardingView(state: LedgerState): string {
         <div class="row-gap" style="margin-bottom:8px">
           <div class="brand-mark" style="width:42px;height:42px;border-radius:11px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
           <div>
-            <div class="hero-label">歡迎使用 LookUp$ 睇數 v5.4</div>
+            <div class="hero-label">歡迎使用 LookUp$ 睇數 v5.5</div>
             <div style="font-size:11.5px;color:var(--text-on-hero-muted)">記賬．卡數．股票．個人理財．睇實自己盤數</div>
           </div>
         </div>
@@ -39,7 +39,7 @@ export function renderOnboardingView(state: LedgerState): string {
             <input type="radio" name="featurePreset" value="full" style="margin-top:3px" />
             <div>
               <div style="font-size:13px;font-weight:700">全功能專業版</div>
-              <div class="muted">一次啟用全部 17 項模組（含港美歐股持倉、定期存款／MPF、拆單多分類、收據相片與 PDF 報表）</div>
+              <div class="muted">一次啟用全部 18 項模組（含港美歐股即時報價、定期存款／MPF、拆單多分類、收據相片與 PDF 報表）</div>
             </div>
           </label>
         </div>

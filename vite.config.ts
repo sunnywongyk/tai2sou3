@@ -36,7 +36,7 @@ function tai2sou3SwPrecachePlugin(): Plugin {
         if (fs.existsSync(fp)) hasher.update(fs.readFileSync(fp));
       }
       const hash = hasher.digest('hex').slice(0, 10);
-      const version = `lookup-tai2sou3-v5.4-${hash}`;
+      const version = `lookup-tai2sou3-v5.5-${hash}`;
 
       const raw = fs.readFileSync(swPath, 'utf8');
       const updated = raw

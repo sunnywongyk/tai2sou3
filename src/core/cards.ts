@@ -333,10 +333,12 @@ export function getCardAvailableLimitHKD(card: CreditCard, plans: CardInstallmen
 export function computeNextDueDateISO(card: CreditCard, fromISO: string): string {
   const base = safeDateISO(fromISO);
   const [y, m, d] = base.split('-').map(Number);
-  const dueDay = Math.min(28, Math.max(1, Number(card.dueDay || 12)));
+  const dueDay = Math.min(31, Math.max(1, Number(card.dueDay || 12)));
+  const thisMonthLastDay = new Date(y, m, 0).getDate();
+  const thisMonthDue = Math.min(dueDay, thisMonthLastDay);
   let targetYear = y;
   let targetMonth = m;
-  if (d > dueDay) {
+  if (d > thisMonthDue) {
     targetMonth += 1;
     if (targetMonth > 12) {
       targetMonth = 1;

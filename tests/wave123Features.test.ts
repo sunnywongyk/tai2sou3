@@ -341,10 +341,10 @@ describe('Wave 2: Fixed Deposits, MPF, Split Categories & Recurring Burn Rate', 
   });
 });
 
-describe('Wave 3: 17 Modular Feature Toggles, Unsynced Counter & Receipt Attachments', () => {
+describe('Wave 3: 18 Modular Feature Toggles, Unsynced Counter & Receipt Attachments', () => {
   it('switches cleanly between lite, standard, and full feature presets and migrates legacy toggles', () => {
     const state = createEmptyState();
-    expect(Object.keys(DEFAULT_FEATURE_TOGGLES).length).toBe(17);
+    expect(Object.keys(DEFAULT_FEATURE_TOGGLES).length).toBe(18);
 
     applyFeatureTogglePreset(state, 'lite');
     expect(isFeatureEnabled(state, 'budget')).toBe(true);

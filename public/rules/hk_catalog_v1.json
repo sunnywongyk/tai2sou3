@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "version": "2026-12-28",
+  "source": "LookUp$ 睇數 公開唯讀香港理財範本",
+  "brokers": [
+    {
+      "id": "futu",
+      "name": "富途牛牛 Futu",
+      "platformFee": 15,
+      "minComm": 3,
+      "commRate": 0.0003,
+      "stampRate": 0.001,
+      "levyRate": 0.000105,
+      "usFeeProfile": {
+        "configured": true,
+        "commissionRate": 0,
+        "perShareFee": 0.0049,
+        "minCommission": 0.99,
+        "maxPctOfNotional": 0.005,
+        "platformFee": 1.0,
+        "secFeePer1000": 0.0278,
+        "tafPerShare": 0.000166,
+        "regulatoryFeePerOrder": 0
+      }
+    },
+    {
+      "id": "ibkr",
+      "name": "盈透證券 IBKR",
+      "platformFee": 0,
+      "minComm": 18,
+      "commRate": 0.0008,
+      "stampRate": 0.001,
+      "levyRate": 0.000105,
+      "usFeeProfile": {
+        "configured": true,
+        "commissionRate": 0,
+        "perShareFee": 0.0035,
+        "minCommission": 0.35,
+        "maxPctOfNotional": 0.01,
+        "platformFee": 0,
+        "secFeePer1000": 0.0278,
+        "tafPerShare": 0.000166,
+        "regulatoryFeePerOrder": 0
+      }
+    },
+    {
+      "id": "sofi",
+      "name": "SoFi HK",
+      "platformFee": 0,
+      "minComm": 0,
+      "commRate": 0,
+      "stampRate": 0.001,
+      "levyRate": 0.000105,
+      "usFeeProfile": {
+        "configured": true,
+        "commissionRate": 0,
+        "perShareFee": 0,
+        "minCommission": 0,
+        "maxPctOfNotional": 0,
+        "platformFee": 0,
+        "secFeePer1000": 0.0278,
+        "tafPerShare": 0.000166,
+        "regulatoryFeePerOrder": 0
+      }
+    }
+  ],
+  "cardTemplates": [
+    {
+      "name": "HSBC Red 信用卡",
+      "fxFeeRate": 0.0195,
+      "baseRate": 0.004,
+      "rules": [
+        { "name": "網上簽帳 4% 獎賞錢", "category": "網購", "merchantKeywords": ["hktvmall", "amazon", "taobao", "apple"], "rate": 0.04, "monthlyCap": 10000 },
+        { "name": "本地超市 2%", "category": "日常", "merchantKeywords": ["百佳", "惠康", "wellcome", "parknshop", "aeon"], "rate": 0.02 }
+      ]
+    },
+    {
+      "name": "恒生 MMPOWER World Mastercard",
+      "fxFeeRate": 0.0195,
+      "baseRate": 0.004,
+      "rules": [
+        { "name": "網上零售簽帳 5%", "category": "網購", "rate": 0.05, "monthlyCap": 10000 }
+      ]
+    },
+    {
+      "name": "渣打 Smart Card",
+      "fxFeeRate": 0,
+      "baseRate": 0.0056,
+      "rules": [
+        { "name": "特約商戶 5%（百佳／屈臣氏／HKTVmall 等）", "merchantKeywords": ["百佳", "parknshop", "屈臣氏", "watsons", "hktvmall", "759", "donki", "netflix", "spotify"], "rate": 0.05 }
+      ]
+    }
+  ]
+}

@@ -1,9 +1,23 @@
+import type { LedgerState } from '../types/ledger.ts';
 import type { LedgerStorage } from '../core/storage.ts';
+import { computeNetWorthSummary } from '../core/ledger.ts';
+import { computePeriodCashflowSummary, computeSafeToSpend } from '../core/analytics.ts';
+import { computeNextDueDateISO } from '../core/cards.ts';
+import { financeMoney, getLocalDateStr } from '../core/money.ts';
 
 /**
  * Platform Abstraction Bridge (PWA Web APIs ↔ Capacitor iOS / Android Native Plugins)
  * Keeps all UI & Core logic 100% platform-agnostic so packaging with Capacitor requires zero UI rewrites.
  */
+
+export interface NativeWidgetSnapshot {
+  netWorthHKD: number;
+  safeToSpendTodayHKD: number;
+  monthExpenseHKD: number;
+  nextCardDueLabel: string;
+  hideBalance: boolean;
+  updatedAt: string;
+}
 
 export interface PlatformCapabilities {
   isCapacitorNative: boolean;
@@ -47,6 +61,10 @@ interface CapacitorPluginsLike {
   };
   Share?: {
     share?: (opts: { title?: string; text?: string; url?: string; files?: string[] }) => Promise<unknown>;
+  };
+  Preferences?: {
+    set?: (opts: { key: string; value: string }) => Promise<void>;
+    configure?: (opts: { group?: string }) => Promise<void>;
   };
 }
 
@@ -465,3 +483,60 @@ export async function requestBiometricUnlock(
   }
   return { available: false, verified: false };
 }
+
+export const WIDGET_SNAPSHOT_KEY = 'lookup_widget_snapshot_v1';
+export const IOS_APP_GROUP_SUITE = 'group.hk.tai2sou3.app';
+
+/**
+ * Builds a compact, privacy-respecting JSON summary for iOS WidgetKit / Android Home Widgets.
+ */
+export function buildNativeWidgetSnapshot(state: LedgerState, refDate = new Date()): NativeWidgetSnapshot {
+  const nw = computeNetWorthSummary(state);
+  const safe = computeSafeToSpend(state, refDate);
+  const monthCf = computePeriodCashflowSummary(state, 'month', refDate);
+  const todayISO = getLocalDateStr(refDate);
+
+  let nextCardDueLabel = '';
+  const upcomingCards = state.creditCards
+    .map((c) => {
+      const debt = Math.max(0, financeMoney(c.billedAmount + c.unbilledAmount - c.prepaidBalance));
+      return { name: c.name, debt, dueISO: computeNextDueDateISO(c, todayISO) };
+    })
+    .filter((x) => x.debt > 0)
+    .sort((a, b) => a.dueISO.localeCompare(b.dueISO));
+
+  if (upcomingCards.length > 0) {
+    const first = upcomingCards[0];
+    nextCardDueLabel = `${first.name} · ${first.dueISO.slice(5)} ($${first.debt.toFixed(0)})`;
+  }
+
+  return {
+    netWorthHKD: financeMoney(nw.netWorthHKD),
+    safeToSpendTodayHKD: financeMoney(safe.dailySafeHKD),
+    monthExpenseHKD: financeMoney(monthCf.expense),
+    nextCardDueLabel,
+    hideBalance: Boolean(state.hideBalance),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Pushes the latest Widget snapshot to Capacitor Preferences (shared App Group on iOS)
+ * so native home-screen widgets refresh automatically after every save. Safe no-op on Web.
+ */
+export async function syncNativeWidgetSnapshot(state: LedgerState): Promise<boolean> {
+  const win = typeof window !== 'undefined' ? (window as WindowWithPlatform) : null;
+  const prefs = win?.Capacitor?.Plugins?.Preferences;
+  if (!win?.Capacitor?.isNativePlatform?.() || !prefs?.set) return false;
+  try {
+    if (typeof prefs.configure === 'function') {
+      await prefs.configure({ group: IOS_APP_GROUP_SUITE });
+    }
+    const snapshot = buildNativeWidgetSnapshot(state);
+    await prefs.set({ key: WIDGET_SNAPSHOT_KEY, value: JSON.stringify(snapshot) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+

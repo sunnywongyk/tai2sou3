@@ -42,6 +42,7 @@ export interface Account {
   maturityDate?: string;
   mpfTrustee?: string;
   createdDate?: string;
+  updatedAt?: string;
 }
 
 export interface AccountGroup {
@@ -100,6 +101,7 @@ export interface CreditCard {
   lastStatementDate?: string;
   lockedStatementDate?: string;
   rules: CardRewardRule[];
+  updatedAt?: string;
   _migratedLegacyMilesRate?: boolean;
 }
 
@@ -133,10 +135,13 @@ export interface Holding {
   name: string;
   shares: number;
   avgCost: number;
-  weightedAvgCost: number;
+  weightedAvgCost?: number;
   dilutedCostBasisOrig?: number;
   dilutedBreakevenPrice?: number;
   currentPrice: number;
+  prevClose?: number;
+  quoteUpdatedAt?: string;
+  updatedAt?: string;
   currency: string;
   accountId: string;
   costBasisHKD: number | null;
@@ -387,9 +392,10 @@ export interface FeatureToggles {
   recurringBurnRate: boolean;
   pdfReport: boolean;
   syncReminder: boolean;
-  // Wave 3
+  // Wave 3 & v5.5
   receiptPhotos: boolean;
   webAuthnUnlock: boolean;
+  liveStockQuotes: boolean;
 }
 
 export interface LedgerState {

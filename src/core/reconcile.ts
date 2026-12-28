@@ -80,13 +80,15 @@ export function createCalibrationTransaction(
   }
   const isCard = accountRef.startsWith('card:');
   const id = accountRef.slice(isCard ? 5 : 4);
+  const acc = !isCard ? state.accounts.find((a) => a.id === id) : undefined;
+  const isLoan = acc?.type === 'loan';
   const entityName = isCard
     ? state.creditCards.find((c) => c.id === id)?.name || '信用卡'
-    : state.accounts.find((a) => a.id === id)?.name || '戶口';
+    : acc?.name || '戶口';
 
-  // For bank/wallet/broker: positive diff = income adjustment, negative = expense adjustment
-  // For card debt: positive diff (statement debt > book debt) = expense adjustment, negative = income/refund adjustment
-  const txType: 'expense' | 'income' = isCard ? (diff > 0 ? 'expense' : 'income') : diff > 0 ? 'income' : 'expense';
+  // For bank/wallet/broker/deposit/mpf: positive diff = income adjustment, negative = expense adjustment
+  // For card debt & loan debt: positive diff (statement debt > book debt) = expense adjustment (debt increases), negative = income adjustment (debt decreases)
+  const txType: 'expense' | 'income' = isCard || isLoan ? (diff > 0 ? 'expense' : 'income') : diff > 0 ? 'income' : 'expense';
   const absOrigDiff = financeMoney(Math.abs(diff));
   const fx = ccy === 'HKD' ? 1 : getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides) || 1;
   const absHKDDiff = financeMoney(absOrigDiff * fx);
@@ -113,7 +115,7 @@ export function createCalibrationTransaction(
   return { ...res, diff, currency: ccy };
 }
 
-export type CsvBankPreset = 'generic' | 'hsbc' | 'za' | 'mox';
+export type CsvBankPreset = 'generic' | 'hsbc' | 'bochk' | 'hangseng' | 'scb' | 'citi' | 'za' | 'mox';
 
 export interface CsvImportResult {
   imported: number;
@@ -152,8 +154,33 @@ function daysBetween(isoA: string, isoB: string): number {
   return Math.abs(Math.round((a - b) / 86_400_000));
 }
 
+function parseBankDateToISO(rawDate: string): string {
+  const s = String(rawDate || '').trim();
+  if (!s) return '';
+  if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(s)) {
+    const [y, m, d] = s.slice(0, 10).split(/[-/]/);
+    return safeDateISO(`${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`, '');
+  }
+  if (/^\d{1,2}[-/]\d{1,2}[-/]\d{4}$/.test(s)) {
+    const [d, m, y] = s.split(/[-/]/);
+    return safeDateISO(`${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`, '');
+  }
+  // Support "25 Dec 2026" (HSBC / SCB / Citi HK statements)
+  const monMap: Record<string, string> = {
+    jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+    jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+  };
+  const mText = s.match(/^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/);
+  if (mText) {
+    const mm = monMap[mText[2].toLowerCase()];
+    if (mm) return safeDateISO(`${mText[3]}-${mm}-${mText[1].padStart(2, '0')}`, '');
+  }
+  return '';
+}
+
 /**
- * Smart statement CSV importer supporting HK banks (HSBC/ZA/Mox/Generic) with fuzzy deduplication (±2 days + exact amount).
+ * Smart statement CSV importer supporting HK banks (HSBC/BOCHK/Hang Seng/SCB/Citi/ZA/Mox/Generic)
+ * with fuzzy deduplication (±2 days + exact amount).
  */
 export function importStatementCsv(
   state: LedgerState,
@@ -161,6 +188,7 @@ export function importStatementCsv(
   options: { accountRef?: string; accountName?: string; preset?: CsvBankPreset; adjustBalance?: boolean } = {}
 ): CsvImportResult {
   const lines = String(csvText || '')
+    .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((l) => l.trim())
@@ -169,12 +197,12 @@ export function importStatementCsv(
 
   const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
   const colIdx = (candidates: string[]) => headers.findIndex((h) => candidates.some((c) => h.includes(c)));
-  const iDate = colIdx(['date', '日期', 'transaction date']);
-  const iTitle = colIdx(['description', 'title', '商戶', '摘要', '詳情', 'merchant', 'name']);
-  const iAmt = colIdx(['amount', '金額', 'hkd']);
-  const iDebit = colIdx(['debit', '支出', 'withdrawal', 'out']);
-  const iCredit = colIdx(['credit', '收入', 'deposit', 'in']);
-  const iCat = colIdx(['category', '分類']);
+  const iDate = colIdx(['transaction date', 'posting date', 'value date', 'date', '交易日期', '入帳日期', '日期']);
+  const iTitle = colIdx(['description', 'transaction details', 'particulars', 'narrative', 'title', '商戶', '摘要', '詳情', '備註', 'merchant', 'name']);
+  const iAmt = colIdx(['billing amount', 'transaction amount', 'amount', '金額', '交易金額', 'hkd']);
+  const iDebit = colIdx(['debit', '支出', '提款', 'withdrawal', 'paid out', 'out']);
+  const iCredit = colIdx(['credit', '收入', '存款', 'deposit', 'paid in', 'in']);
+  const iCat = colIdx(['category', '分類', '類別']);
 
   let imported = 0;
   let duplicates = 0;
@@ -185,22 +213,21 @@ export function importStatementCsv(
   for (let r = 1; r < lines.length; r++) {
     const cols = parseCsvLine(lines[r]);
     const rawDate = iDate >= 0 ? cols[iDate] : cols[0];
-    // Support DD/MM/YYYY or YYYY/MM/DD or YYYY-MM-DD
-    let isoDate = '';
-    if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(rawDate)) {
-      const [y, m, d] = rawDate.split(/[-/]/);
-      isoDate = safeDateISO(`${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`, '');
-    } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(rawDate)) {
-      const [d, m, y] = rawDate.split('/');
-      isoDate = safeDateISO(`${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`, '');
-    }
+    const isoDate = parseBankDateToISO(rawDate);
     const title = (iTitle >= 0 ? cols[iTitle] : cols[1]) || '銀行帳單交易';
     let signedAmt = 0;
-    if (iAmt >= 0 && cols[iAmt]) {
-      signedAmt = Number(cols[iAmt].replace(/[$,\sHKD]/gi, ''));
+    const rawAmtCell = iAmt >= 0 ? cols[iAmt] || '' : '';
+    if (rawAmtCell) {
+      const isCR = /\bCR\b/i.test(rawAmtCell);
+      const isDR = /\bDR\b/i.test(rawAmtCell);
+      const numVal = Number(rawAmtCell.replace(/[$,\sHKDCRDR()]/gi, ''));
+      const isParenNeg = /^\(.*\)$/.test(rawAmtCell.trim());
+      if (isDR || isParenNeg) signedAmt = -Math.abs(numVal);
+      else if (isCR) signedAmt = Math.abs(numVal);
+      else signedAmt = numVal;
     } else {
-      const deb = iDebit >= 0 ? Math.abs(Number((cols[iDebit] || '').replace(/[$,\s]/g, ''))) : 0;
-      const cre = iCredit >= 0 ? Math.abs(Number((cols[iCredit] || '').replace(/[$,\s]/g, ''))) : 0;
+      const deb = iDebit >= 0 ? Math.abs(Number((cols[iDebit] || '').replace(/[$,\sHKD]/gi, ''))) : 0;
+      const cre = iCredit >= 0 ? Math.abs(Number((cols[iCredit] || '').replace(/[$,\sHKD]/gi, ''))) : 0;
       signedAmt = cre > 0 ? cre : -deb;
     }
     const absAmt = financeMoney(Math.abs(signedAmt));

@@ -561,6 +561,9 @@ input[type="date"].input {
 .credit-card-tile.card-emerald { background: linear-gradient(135deg, #008264 0%, #004635 100%); }
 .credit-card-tile.card-teal { background: linear-gradient(135deg, #0072aa 0%, #003a70 100%); }
 .credit-card-tile.card-indigo { background: linear-gradient(135deg, #312e81 0%, #1e1b4b 100%); }
+.credit-card-tile.card-midnight { background: linear-gradient(135deg, #1e293b 0%, #090d16 100%); }
+.credit-card-tile.card-slate { background: linear-gradient(135deg, #475569 0%, #1e293b 100%); }
+.credit-card-tile.card-amber { background: linear-gradient(135deg, #b45309 0%, #78350f 100%); }
 
 /* Templates Horizontal Bar */
 .template-strip {

@@ -1,6 +1,15 @@
 import type { RecurringFrequency, RecurringTransaction } from '../../types/ledger.ts';
 import type { AppContext } from './sheetManager.ts';
-import { ALL_CURRENCIES, createUniqueId, escapeHtml, financeMoney, formatMoney, getLocalDateStr } from '../../core/money.ts';
+import {
+  ALL_CURRENCIES,
+  createUniqueId,
+  escapeHtml,
+  financeMoney,
+  formatMoney,
+  getLocalDateStr,
+  parseFormAmount,
+} from '../../core/money.ts';
+import { collectReferencedAttachmentIds } from '../../core/storage.ts';
 import { processDueSchedules, saveRecurringSchedule } from '../../core/recurring.ts';
 import { hashPin, verifyPin } from '../../core/crypto.ts';
 import { buildEncryptedCloudVault, computeStateFingerprint, inspectAndImportVault, mergeVaultStates } from '../../core/cloudSync.ts';
@@ -14,7 +23,7 @@ import {
   type FeatureToggleKey,
 } from '../../core/ledger.ts';
 import { fetchLiveFxRates } from '../../core/liveFx.ts';
-import { importStatementCsv } from '../../core/reconcile.ts';
+import { importStatementCsv, type CsvBankPreset } from '../../core/reconcile.ts';
 import { getBoundVaultFilename, hasBoundVaultHandle, saveVaultToPersonalCloud } from '../../platform/bridge.ts';
 import { svgIcon } from '../icons.ts';
 import { openEditAccountSheet } from './entitySheets.ts';
@@ -80,11 +89,11 @@ export function openBudgetAndSinkingSheet(ctx: AppContext): void {
       panel.querySelector<HTMLFormElement>('#sheet-budget-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
-        s.budgets.monthlyTotal = Math.max(0, financeMoney(Number(fd.get('monthlyTotal') || 0)));
+        s.budgets.monthlyTotal = Math.max(0, financeMoney(parseFormAmount(fd.get('monthlyTotal'), 0)));
         const nextCats: Record<string, number> = {};
         const nextRoll: Record<string, boolean> = {};
         for (const c of cats.slice(0, 10)) {
-          const v = Number(fd.get(`cat_${c}`) || 0);
+          const v = parseFormAmount(fd.get(`cat_${c}`), 0);
           if (v > 0) nextCats[c] = financeMoney(v);
           if (fd.get(`roll_${c}`) === 'on') nextRoll[c] = true;
         }
@@ -111,9 +120,9 @@ export function openBudgetAndSinkingSheet(ctx: AppContext): void {
         s.budgets.sinkingFunds.push({
           id: createUniqueId('sf'),
           name: String(fd.get('name') || '').trim(),
-          targetHKD: financeMoney(Number(fd.get('target') || 0)),
-          savedHKD: financeMoney(Number(fd.get('saved') || 0)),
-          monthlyContributionHKD: financeMoney(Number(fd.get('monthly') || 0)),
+          targetHKD: financeMoney(parseFormAmount(fd.get('target'), 0)),
+          savedHKD: financeMoney(parseFormAmount(fd.get('saved'), 0)),
+          monthlyContributionHKD: financeMoney(parseFormAmount(fd.get('monthly'), 0)),
           targetDate: String(fd.get('targetDate') || '2027-01-31'),
         });
         await ctx.persist();
@@ -174,7 +183,7 @@ export function openRecurringSheet(ctx: AppContext, editItem?: RecurringTransact
       panel.querySelector<HTMLFormElement>('#sheet-rec-form')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
-        const amt = financeMoney(Number(fd.get('amount') || 0));
+        const amt = financeMoney(parseFormAmount(fd.get('amount'), 0));
         const ref = String(fd.get('accountRef') || '');
         const accName = ref.startsWith('card:')
           ? s.creditCards.find((c) => c.id === ref.slice(5))?.name || ''
@@ -449,7 +458,7 @@ export function openTemplatesManagerSheet(ctx: AppContext): void {
           flowType: 'expense',
           title: String(fd.get('title') || '').trim(),
           category: String(fd.get('category') || '飲食'),
-          amountOriginal: financeMoney(Number(fd.get('amount') || 0)),
+          amountOriginal: financeMoney(parseFormAmount(fd.get('amount'), 0)),
           originalCurrency: 'HKD',
           accountRef: String(fd.get('accountRef') || ''),
         });
@@ -516,10 +525,10 @@ export function openBrokersFeeSheet(ctx: AppContext): void {
         const fd = new FormData(ev.target as HTMLFormElement);
         const name = String(fd.get('newBrokerName') || '').trim();
         if (!name) return;
-        const hkPlat = Math.max(0, Number(fd.get('newHkPlat') || 0));
-        const hkMinComm = Math.max(0, Number(fd.get('newHkMinComm') || 0));
-        const usShare = Math.max(0, Number(fd.get('newUsShare') || 0));
-        const usMin = Math.max(0, Number(fd.get('newUsMin') || 0));
+        const hkPlat = Math.max(0, parseFormAmount(fd.get('newHkPlat'), 0));
+        const hkMinComm = Math.max(0, parseFormAmount(fd.get('newHkMinComm'), 0));
+        const usShare = Math.max(0, parseFormAmount(fd.get('newUsShare'), 0, { precision: 6 }));
+        const usMin = Math.max(0, parseFormAmount(fd.get('newUsMin'), 0));
         s.brokers.push({
           id: createUniqueId('brk'),
           name,
@@ -563,13 +572,13 @@ export function openBrokersFeeSheet(ctx: AppContext): void {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
         for (const b of s.brokers) {
-          b.platformFee = Math.max(0, Number(fd.get(`hk_plat_${b.id}`) || 0));
-          const capPct = Number(fd.get(`us_cap_${b.id}`) || 0);
+          b.platformFee = Math.max(0, parseFormAmount(fd.get(`hk_plat_${b.id}`), 0));
+          const capPct = parseFormAmount(fd.get(`us_cap_${b.id}`), 0);
           b.usFeeProfile = {
             ...(b.usFeeProfile || {}),
             configured: true,
-            perShareFee: Math.max(0, Number(fd.get(`us_share_${b.id}`) || 0)),
-            minCommission: Math.max(0, Number(fd.get(`us_min_${b.id}`) || 0)),
+            perShareFee: Math.max(0, parseFormAmount(fd.get(`us_share_${b.id}`), 0, { precision: 6 })),
+            minCommission: Math.max(0, parseFormAmount(fd.get(`us_min_${b.id}`), 0)),
             maxPctOfNotional: capPct > 0 ? capPct / 100 : 0,
           };
         }
@@ -766,6 +775,9 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
         const pass = String(fd.get('pass') || '');
         const includeAttachments = fd.get('includeAttachments') === 'on';
         try {
+          if (includeAttachments) {
+            await ctx.storage.pruneOrphanAttachments(collectReferencedAttachmentIds(s));
+          }
           const attachments = includeAttachments ? await ctx.storage.exportAllAttachments() : undefined;
           const out = await buildEncryptedCloudVault(s, pass, attachments);
           const saved = await saveVaultToPersonalCloud(out.filename, out.jsonString, rebind);
@@ -900,9 +912,22 @@ export function openCsvImportOptionsSheet(ctx: AppContext, csvText: string): voi
     '確認銀行 CSV 匯入設定',
     `
       <form id="sheet-csv-form" class="stack-md">
+        <label class="field">
+          <span class="field-label">香港銀行月結單格式範本</span>
+          <select class="select" name="preset">
+            <option value="generic">自動偵測（標準／通用 CSV）</option>
+            <option value="hsbc">滙豐 HSBC（支援 DD MMM YYYY / CR / DR）</option>
+            <option value="bochk">中銀香港 BOCHK</option>
+            <option value="hangseng">恒生銀行 Hang Seng</option>
+            <option value="scb">渣打香港 SCB</option>
+            <option value="citi">花旗銀行 Citi HK</option>
+            <option value="za">眾安銀行 ZA Bank</option>
+            <option value="mox">Mox Bank</option>
+          </select>
+        </label>
         <label class="field"><span class="field-label">對應戶口／信用卡</span><select class="select" name="accountRef">${srcOpts}</select></label>
         <label class="row-gap" style="font-size:13px"><input type="checkbox" name="adjustBalance" /> 同時將匯入紀錄計入所選戶口／信用卡結餘</label>
-        <p class="muted" style="margin:0">系統會自動偵測 ±2 日內相同金額的重複交易並略過。</p>
+        <p class="muted" style="margin:0">系統會自動偵測 UTF-8 BOM、英文月份日期及 ±2 日內相同金額的重複交易並略過。</p>
         <button type="submit" class="btn btn-primary btn-block">開始智慧匯入</button>
       </form>
     `,
@@ -911,6 +936,7 @@ export function openCsvImportOptionsSheet(ctx: AppContext, csvText: string): voi
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
         const ref = String(fd.get('accountRef') || '');
+        const preset = String(fd.get('preset') || 'generic') as CsvBankPreset;
         const accName = ref.startsWith('card:')
           ? s.creditCards.find((c) => c.id === ref.slice(5))?.name
           : ref.startsWith('acc:')
@@ -919,6 +945,7 @@ export function openCsvImportOptionsSheet(ctx: AppContext, csvText: string): voi
         const res = importStatementCsv(s, csvText, {
           accountRef: ref || undefined,
           accountName: accName,
+          preset,
           adjustBalance: fd.get('adjustBalance') === 'on' && !!ref,
         });
         await ctx.persist('CSV 帳單匯入');
@@ -1099,6 +1126,7 @@ export function openFeatureTogglesSheet(ctx: AppContext): void {
       title: '投資、香港資產與專業工具',
       items: [
         { key: 'stocks', label: '港美歐多券商證券持倉', desc: '資產頁「證券持倉」、記帳頁「股票」分頁與浮盈匯兌拆解' },
+        { key: 'liveStockQuotes', label: '股票即時自動報價（港／美／A 股）', desc: '輸入代號自動抓取名稱與市價，並啟用「一鍵更新現價」（可關閉以達 100% 零外部連線）' },
         { key: 'mpfAndDeposit', label: 'MPF 強積金、定期存款與資產配置圖', desc: '支援定期到期息自動回流現金流、MPF 獨立資產顯示與配置圓餅圖' },
         { key: 'pdfReport', label: '一鍵列印／匯出月結財務報告 PDF', desc: '於分析頁產生乾淨的離線列印／存成 PDF 財務報表' },
         { key: 'syncReminder', label: '未同步雲端變更提醒徽章', desc: '累積 5 筆以上本機變更時於總覽與設定頁提示加密同步' },

@@ -65,6 +65,7 @@ export const DEFAULT_FEATURE_TOGGLES: NonNullable<LedgerState['featureToggles']>
   syncReminder: true,
   receiptPhotos: true,
   webAuthnUnlock: true,
+  liveStockQuotes: true,
 };
 
 export type FeaturePresetId = 'lite' | 'standard' | 'full';
@@ -89,6 +90,7 @@ export const FEATURE_TOGGLE_PRESETS: Record<FeaturePresetId, NonNullable<LedgerS
     syncReminder: false,
     receiptPhotos: false,
     webAuthnUnlock: false,
+    liveStockQuotes: false,
   },
   // 標準理財模式：日常記帳＋預算＋揀卡軍師＋月曆＋定期交易＋標籤
   standard: {
@@ -109,8 +111,9 @@ export const FEATURE_TOGGLE_PRESETS: Record<FeaturePresetId, NonNullable<LedgerS
     syncReminder: true,
     receiptPhotos: false,
     webAuthnUnlock: true,
+    liveStockQuotes: true,
   },
-  // 全功能專業模式：開啟全部 17 個模組
+  // 全功能專業模式：開啟全部 18 個模組
   full: { ...DEFAULT_FEATURE_TOGGLES },
 };
 
@@ -519,7 +522,23 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         return;
       }
       if (a.type === 'loan') {
-        tx._financeError = '貸款戶口不能作為一般收支付款來源，請使用轉帳還款';
+        const isLoanCalibration = Boolean(tx.excludeFromStats && String(tx.id || '').startsWith('txcal'));
+        if (!isLoanCalibration) {
+          tx._financeError = '貸款戶口不能作為一般收支付款來源，請使用轉帳還款';
+          return;
+        }
+        let units: number;
+        try {
+          units = accountUnitsFromHKD(state, amount, a, tx.accountAmount);
+        } catch (err) {
+          tx._financeError = (err as Error).message;
+          return;
+        }
+        tx.accountCurrency = accountCurrency(a);
+        tx.accountFxRate = tx.accountFxRate || getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides);
+        tx.accountAmount = units;
+        // For loan calibration: expense increases loan debt, income reduces loan debt
+        a.balance = Math.max(0, financeMoney(a.balance + (tx.type === 'expense' ? units : -units)));
         return;
       }
       let units: number;
@@ -676,7 +695,8 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         state.holdings.push(h);
       } else {
         const oldShares = h.shares;
-        const oldCostOrig = oldShares * h.weightedAvgCost;
+        const oldAvg = h.weightedAvgCost ?? h.avgCost;
+        const oldCostOrig = oldShares * oldAvg;
         const oldCostHKD = h.costBasisHKD != null ? h.costBasisHKD : financeMoney(oldCostOrig * (h.costBasisFxRate || fx));
         const newShares = oldShares + shares;
         const newCostOrig = oldCostOrig + totalOrig;
@@ -707,8 +727,9 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         a.balance = financeMoney(a.balance + cashUnits);
       }
       const sellFraction = Math.min(1, shares / h.shares);
-      const soldCostOrig = shares * h.weightedAvgCost;
-      const oldCostHKD = h.costBasisHKD != null ? h.costBasisHKD : financeMoney(h.shares * h.weightedAvgCost * (h.costBasisFxRate || fx));
+      const curAvg = h.weightedAvgCost ?? h.avgCost;
+      const soldCostOrig = shares * curAvg;
+      const oldCostHKD = h.costBasisHKD != null ? h.costBasisHKD : financeMoney(h.shares * curAvg * (h.costBasisFxRate || fx));
       const soldCostHKD = financeMoney(oldCostHKD * sellFraction);
       const costFx = h.costBasisFxRate > 0 ? h.costBasisFxRate : soldCostOrig > 0 ? soldCostHKD / soldCostOrig : fx;
 
@@ -724,7 +745,7 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       if (remShares <= 1e-6) {
         state.holdings = state.holdings.filter((x) => x !== h);
       } else {
-        const oldDiluted = Number(h.dilutedCostBasisOrig ?? h.shares * h.weightedAvgCost);
+        const oldDiluted = Number(h.dilutedCostBasisOrig ?? h.shares * curAvg);
         const oldDilutedHKD = h.dilutedCostBasisHKD != null ? h.dilutedCostBasisHKD : oldCostHKD;
         h.shares = remShares;
         h.costBasisHKD = financeMoney(oldCostHKD - soldCostHKD);
@@ -755,7 +776,7 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
     }
     const h = findHoldingSlot(state.holdings, ticker, accId);
     if (h && h.shares > 0) {
-      const oldDiluted = Number(h.dilutedCostBasisOrig ?? h.shares * h.weightedAvgCost);
+      const oldDiluted = Number(h.dilutedCostBasisOrig ?? h.shares * (h.weightedAvgCost ?? h.avgCost));
       const oldDilutedHKD =
         h.dilutedCostBasisHKD != null
           ? h.dilutedCostBasisHKD
@@ -785,7 +806,7 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
     }
     for (const h of targets) {
       h.shares = Number((h.shares * ratio).toFixed(6));
-      h.weightedAvgCost = Number((h.weightedAvgCost / ratio).toFixed(6));
+      h.weightedAvgCost = Number(((h.weightedAvgCost ?? h.avgCost) / ratio).toFixed(6));
       h.avgCost = h.weightedAvgCost;
       h.currentPrice = Number((h.currentPrice / ratio).toFixed(6));
       if (h.dilutedCostBasisOrig != null && h.shares > 0) {
@@ -1499,7 +1520,8 @@ export function updateHoldingPrice(
   state: LedgerState,
   ticker: string,
   accountId: string,
-  newPrice: number
+  newPrice: number,
+  meta?: { prevClose?: number; quoteUpdatedAt?: string }
 ): { ok: boolean; error?: string } {
   if (!Number.isFinite(newPrice) || newPrice <= 0) {
     return { ok: false, error: '現價必須大於零' };
@@ -1507,16 +1529,28 @@ export function updateHoldingPrice(
   const norm = normalizeTicker(ticker);
   const targets = state.holdings.filter((h) => h.ticker === norm && (!accountId || h.accountId === accountId));
   if (!targets.length) return { ok: false, error: '找不到對應持倉' };
-  for (const h of targets) h.currentPrice = Number(newPrice.toFixed(6));
+  const nowIso = new Date().toISOString();
+  const rounded = Number(newPrice.toFixed(6));
+  const applyMeta = (item: Holding) => {
+    item.currentPrice = rounded;
+    item.updatedAt = nowIso;
+    if (meta?.prevClose != null && Number.isFinite(meta.prevClose) && meta.prevClose > 0) {
+      item.prevClose = Number(meta.prevClose.toFixed(6));
+    }
+    if (meta?.quoteUpdatedAt) {
+      item.quoteUpdatedAt = meta.quoteUpdatedAt;
+    }
+  };
+  for (const h of targets) applyMeta(h);
   for (const bh of state.financeEngine.base.holdings) {
     if (normalizeTicker(bh.ticker) === norm && (!accountId || bh.accountId === accountId)) {
-      bh.currentPrice = Number(newPrice.toFixed(6));
+      applyMeta(bh);
     }
   }
   for (const cp of state.financeEngine.checkpoints) {
     for (const ch of cp.holdings) {
       if (normalizeTicker(ch.ticker) === norm && (!accountId || ch.accountId === accountId)) {
-        ch.currentPrice = Number(newPrice.toFixed(6));
+        applyMeta(ch);
       }
     }
   }

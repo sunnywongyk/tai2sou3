@@ -71,6 +71,40 @@ function decodeQuoteResponse(buffer: ArrayBuffer): string {
   }
 }
 
+const SIMPLIFIED_TO_HK_TRAD_MAP: Record<string, string> = {
+  银: '銀', 集: '集', 团: '團', 控: '控', 汇: '滙', 丰: '豐', 腾: '騰', 讯: '訊',
+  国: '國', 华: '華', 业: '業', 产: '產', 发: '發', 实: '實', 网: '網', 云: '雲',
+  东: '東', 亚: '亞', 马: '馬', 龙: '龍', 广: '廣', 万: '萬', 达: '達', 联: '聯',
+  资: '資', 财: '財', 险: '險', 铁: '鐵', 矿: '礦', 钢: '鋼', 气: '氣', 药: '藥',
+  医: '醫', 疗: '療', 机: '機', 软: '軟', 体: '體', 乐: '樂', 视: '視', 频: '頻',
+  购: '購', 卖: '賣', 买: '買', 兑: '兌', 红: '紅', 蓝: '藍', 绿: '綠', 黄: '黃',
+  长: '長', 兴: '興', 创: '創', 优: '優', 领: '領', 宝: '寶', 贝: '貝', 风: '風',
+  飞: '飛', 车: '車', 轮: '輪', 运: '運', 输: '輸', 贸: '貿', 饮: '飲', 饭: '飯',
+  装: '裝', 饰: '飾', 设: '設', 备: '備', 环: '環', 洁: '潔', 净: '淨', 阳: '陽',
+  电: '電', 务: '務', 筑: '築', 湾: '灣', 岛: '島', 农: '農', 粮: '糧', 贵: '貴',
+  宁: '寧', 时: '時', 携: '攜', 鹏: '鵬', 来: '來', 极: '極', 赛: '賽', 问: '問',
+  为: '為', 际: '際', 迈: '邁', 爱: '愛', 尔: '爾', 顺: '順', 韵: '韻', 捞: '撈',
+  胜: '勝', 润: '潤', 双: '雙', 师: '師', 统: '統', 铺: '鋪', 锂: '鋰', 齐: '齊',
+  邮: '郵', 储: '儲', 寿: '壽', 众: '眾', 诚: '誠', 卫: '衛', 莱: '萊', 锋: '鋒',
+  硕: '碩', 托: '託', 债: '債', 货: '貨', 权: '權', 证: '證', 数: '數', 价: '價',
+  标: '標', 纳: '納', 伟: '偉', 苹: '蘋', 逊: '遜', 导: '導', 麦: '麥', 当: '當',
+  劳: '勞', 玛: '瑪', 礼: '禮', 辉: '輝', 强: '強', 积: '積', 诺: '諾', 轩: '軒',
+  欧: '歐',
+};
+
+/**
+ * Converts common Simplified Chinese financial characters from external quote feeds into Hong Kong Traditional Chinese.
+ */
+export function normalizeStockNameToTraditionalHK(rawName: string): string {
+  const input = String(rawName || '').trim();
+  if (!input) return '';
+  let out = '';
+  for (const ch of input) {
+    out += SIMPLIFIED_TO_HK_TRAD_MAP[ch] || ch;
+  }
+  return out;
+}
+
 export function parseTencentQuotePayload(
   rawText: string,
   keyToTicker: Map<string, string>
@@ -92,7 +126,7 @@ export function parseTencentQuotePayload(
     const fields = body.split('~');
     if (fields.length < 5) continue;
 
-    const rawName = String(fields[1] || '').trim();
+    const rawName = normalizeStockNameToTraditionalHK(String(fields[1] || '').trim());
     const lastPrice = Number(fields[3]);
     const prevClose = Number(fields[4]);
     const price =
@@ -264,6 +298,7 @@ export async function syncAllHoldingPrices(
     };
   }
 
+  const nowIso = new Date().toISOString();
   let updatedCount = 0;
   let unchangedCount = 0;
 
@@ -272,7 +307,7 @@ export async function syncAllHoldingPrices(
     const quote = res.quotes.get(norm);
     if (!quote) continue;
 
-    // Prefer our local Traditional Chinese dictionary, else use fetched name if holding only had ticker code
+    // Prefer our local Traditional Chinese dictionary, else use normalized fetched name if holding only had ticker code
     if (!h.name || h.name.trim().toUpperCase() === norm) {
       const preferredName = lookupStockName(state, norm) || quote.name;
       if (preferredName) {
@@ -286,14 +321,18 @@ export async function syncAllHoldingPrices(
     }
 
     if (Math.abs(Number(h.currentPrice || 0) - quote.price) >= 0.0001) {
-      const upd = updateHoldingPrice(state, h.ticker, h.accountId, quote.price);
+      const upd = updateHoldingPrice(state, h.ticker, h.accountId, quote.price, {
+        prevClose: quote.prevClose,
+        quoteUpdatedAt: nowIso,
+      });
       if (upd.ok) updatedCount++;
     } else {
+      if (quote.prevClose && quote.prevClose > 0) h.prevClose = quote.prevClose;
+      h.quoteUpdatedAt = nowIso;
       unchangedCount++;
     }
   }
 
-  const nowIso = new Date().toISOString();
   if (res.quotes.size > 0) {
     state.stockQuotesUpdatedAt = nowIso;
   }

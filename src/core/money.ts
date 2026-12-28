@@ -147,9 +147,10 @@ export function evalSafeAmountExpression(raw: unknown): number {
   const cleaned = String(raw || '')
     .replace(/×/g, '*')
     .replace(/÷/g, '/')
+    .replace(/−/g, '-')
     .replace(/\s+/g, '');
   if (!cleaned) return NaN;
-  if (/^[0-9]+(?:\.[0-9]+)?$/.test(cleaned)) return Number(cleaned);
+  if (/^-?[0-9]+(?:\.[0-9]+)?$/.test(cleaned)) return financeMoney(Number(cleaned));
   if (!/^[0-9+\-*/.]+$/.test(cleaned)) return NaN;
   const tokens = cleaned.match(/[0-9]+(?:\.[0-9]+)?|[+\-*/]/g);
   if (!tokens || tokens.join('') !== cleaned) return NaN;
@@ -157,10 +158,16 @@ export function evalSafeAmountExpression(raw: unknown): number {
   const vals: number[] = [];
   const ops: string[] = [];
   let expectNum = true;
+  let pendingSign = 1;
   for (const tok of tokens) {
     if (expectNum) {
+      if (tok === '-' && vals.length === 0 && pendingSign === 1) {
+        pendingSign = -1;
+        continue;
+      }
       if (!/^[0-9]/.test(tok)) return NaN;
-      vals.push(Number(tok));
+      vals.push(pendingSign * Number(tok));
+      pendingSign = 1;
       expectNum = false;
     } else {
       if (!/^[+\-*/]$/.test(tok)) return NaN;
@@ -189,6 +196,20 @@ export function evalSafeAmountExpression(raw: unknown): number {
     res = mulOps[i] === '+' ? res + mulVals[i + 1] : res - mulVals[i + 1];
   }
   return Number.isFinite(res) ? financeMoney(res) : NaN;
+}
+
+/**
+ * Parses a numeric or arithmetic form input value safely (prevents NaN when an expression string is submitted).
+ */
+export function parseFormAmount(raw: unknown, fallback = 0, opts?: { allowNegative?: boolean; precision?: number }): number {
+  const str = String(raw ?? '').trim();
+  if (!str) return fallback;
+  const direct = Number(str);
+  const val = Number.isFinite(direct) ? direct : evalSafeAmountExpression(str);
+  if (!Number.isFinite(val)) return fallback;
+  if (!opts?.allowNegative && val < 0) return fallback;
+  if (opts?.precision != null) return Number(val.toFixed(opts.precision));
+  return val;
 }
 
 export function escapeHtml(str: unknown): string {

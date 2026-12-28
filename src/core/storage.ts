@@ -418,6 +418,38 @@ export class LedgerStorage {
     }
   }
 
+  /**
+   * Garbage-collect orphaned WebP receipt attachments from IndexedDB that are no longer referenced
+   * by any active transaction or 30-day recycle bin transaction.
+   */
+  async pruneOrphanAttachments(referencedIds: Set<string>): Promise<number> {
+    try {
+      const db = await openPrimaryDb();
+      const removed = await new Promise<number>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_ATTACHMENTS, 'readwrite');
+        const store = tx.objectStore(IDB_STORE_ATTACHMENTS);
+        const req = store.openCursor();
+        let count = 0;
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) return;
+          const key = String(cursor.key);
+          if (!referencedIds.has(key)) {
+            cursor.delete();
+            count++;
+          }
+          cursor.continue();
+        };
+        tx.oncomplete = () => resolve(count);
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return removed;
+    } catch {
+      return 0;
+    }
+  }
+
   async getHealth(state: LedgerState): Promise<StorageHealthReport> {
     const snapshots = await this.listSnapshots();
     const persisted = await this.requestPersistentStorage();
@@ -441,6 +473,17 @@ export class LedgerStorage {
       backupReminderDue,
     };
   }
+}
+
+export function collectReferencedAttachmentIds(state: LedgerState): Set<string> {
+  const ids = new Set<string>();
+  for (const tx of state.transactions || []) {
+    if (tx.receiptAttachmentId) ids.add(tx.receiptAttachmentId);
+  }
+  for (const tx of state.deletedTransactions || []) {
+    if (tx.receiptAttachmentId) ids.add(tx.receiptAttachmentId);
+  }
+  return ids;
 }
 
 /**

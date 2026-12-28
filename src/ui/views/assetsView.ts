@@ -346,14 +346,22 @@ export function renderAssetsView(state: LedgerState): string {
                   Number(h.dividendTotalHKD || 0) > 0
                     ? `<span class="badge warning">${tr(lang, '已派息', 'Div')} ${formatMoney(h.dividendTotalHKD || 0, { hideBalance: hide })}</span>`
                     : '';
+                const dayChgPct =
+                  Number(h.prevClose || 0) > 0 && Number(h.currentPrice || 0) > 0
+                    ? Number((((h.currentPrice - Number(h.prevClose)) / Number(h.prevClose)) * 100).toFixed(2))
+                    : null;
+                const dayBadge =
+                  dayChgPct != null
+                    ? `<span class="badge ${dayChgPct >= 0 ? 'positive' : 'danger'} tabular-nums">${tr(lang, '今日', '1D')} ${dayChgPct >= 0 ? '+' : ''}${dayChgPct}%</span>`
+                    : '';
                 return `
                   <div class="card stack-sm">
                     <div class="row-between">
                       <div>
-                        <div class="row-gap">
+                        <div class="row-gap" style="flex-wrap:wrap">
                           <span class="badge info">${escapeHtml(info.label)}</span>
                           <strong>${escapeHtml(h.name)}</strong>
-                          ${etfBadge}${divBadge}
+                          ${dayBadge}${etfBadge}${divBadge}
                         </div>
                         <div class="muted mono" style="margin-top:3px">
                           ${escapeHtml(h.ticker)} · ${hide ? '••••' : h.shares} ${tr(lang, '股', 'sh')} · ${isMultiMerged ? tr(lang, `${h._lotCount} 個券商倉`, `${h._lotCount} brokers`) : escapeHtml(accName(h.accountId))}
@@ -399,6 +407,7 @@ export function renderAssetsView(state: LedgerState): string {
           </div>`;
 
     const hasActiveHoldings = state.holdings.some((h) => h.shares > 0);
+    const liveQuotesEnabled = isFeatureEnabled(state, 'liveStockQuotes');
     const quoteUpdatedLabel = state.stockQuotesUpdatedAt
       ? tr(
           lang,
@@ -414,7 +423,7 @@ export function renderAssetsView(state: LedgerState): string {
           ${quoteUpdatedLabel ? `<div class="muted" style="font-size:11px;margin-top:2px">${escapeHtml(quoteUpdatedLabel)}</div>` : ''}
         </div>
         <div class="row-gap" style="flex-wrap:wrap;gap:6px">
-          ${hasActiveHoldings ? `<button type="button" class="btn btn-sm btn-primary" data-action="auto-update-all-stock-prices">${svgIcon('refresh', 'xs')}<span>${tr(lang, '一鍵更新現價', 'Auto-Update Prices')}</span></button>` : ''}
+          ${hasActiveHoldings && liveQuotesEnabled ? `<button type="button" class="btn btn-sm btn-primary" data-action="auto-update-all-stock-prices">${svgIcon('refresh', 'xs')}<span>${tr(lang, '一鍵更新現價', 'Auto-Update Prices')}</span></button>` : ''}
           ${hasActiveHoldings ? `<button type="button" class="btn btn-sm btn-secondary" data-action="open-batch-stock-prices">${tr(lang, '手動批次編輯', 'Manual Edit')}</button>` : ''}
           ${zeroCount > 0 ? `<button type="button" class="btn btn-sm ${hideZero ? 'btn-primary' : 'btn-secondary'}" data-action="toggle-hide-zero-holdings">${hideZero ? tr(lang, `顯示已清倉 (${zeroCount})`, `Show Closed (${zeroCount})`) : tr(lang, `隱藏零股 (${zeroCount})`, `Hide Zero (${zeroCount})`)}</button>` : ''}
           <div class="seg-tabs">

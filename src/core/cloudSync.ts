@@ -140,15 +140,33 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
   }
   merged.tombstoneTxIds = tombstones;
 
-  // Merge accounts & base snapshots
+  // Merge accounts & base snapshots (add new accounts + LWW metadata sync for existing accounts)
   let addedAccounts = 0;
-  const localAccIds = new Set(merged.accounts.map((a) => a.id));
+  const localAccMap = new Map(merged.accounts.map((a) => [a.id, a]));
   const localBaseAccIds = new Set(merged.financeEngine.base.accounts.map((a) => a.id));
   for (const acc of incomingState.accounts) {
-    if (!localAccIds.has(acc.id)) {
-      merged.accounts.push(JSON.parse(JSON.stringify(acc)));
-      localAccIds.add(acc.id);
+    const existing = localAccMap.get(acc.id);
+    if (!existing) {
+      const cloned = JSON.parse(JSON.stringify(acc));
+      merged.accounts.push(cloned);
+      localAccMap.set(acc.id, cloned);
       addedAccounts++;
+    } else {
+      const incStamp = acc.updatedAt || '';
+      const locStamp = existing.updatedAt || '';
+      if (incStamp && (!locStamp || incStamp > locStamp)) {
+        existing.name = acc.name;
+        existing.note = acc.note;
+        existing.groupId = acc.groupId;
+        existing.brokerId = acc.brokerId;
+        existing.interestRateApr = acc.interestRateApr;
+        existing.maturityDate = acc.maturityDate;
+        existing.mpfTrustee = acc.mpfTrustee;
+        existing.updatedAt = acc.updatedAt;
+      } else {
+        if (!existing.note && acc.note) existing.note = acc.note;
+        if (!existing.groupId && acc.groupId) existing.groupId = acc.groupId;
+      }
     }
     if (!localBaseAccIds.has(acc.id)) {
       const incBase = incomingState.financeEngine.base.accounts.find((b) => b.id === acc.id);
@@ -159,15 +177,35 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
     }
   }
 
-  // Merge credit cards & base snapshots
+  // Merge credit cards & base snapshots (add new cards + LWW metadata & rules sync for existing cards)
   let addedCards = 0;
-  const localCardIds = new Set(merged.creditCards.map((c) => c.id));
+  const localCardMap = new Map(merged.creditCards.map((c) => [c.id, c]));
   const localBaseCardIds = new Set(merged.financeEngine.base.creditCards.map((c) => c.id));
   for (const card of incomingState.creditCards) {
-    if (!localCardIds.has(card.id)) {
-      merged.creditCards.push(JSON.parse(JSON.stringify(card)));
-      localCardIds.add(card.id);
+    const existing = localCardMap.get(card.id);
+    if (!existing) {
+      const cloned = JSON.parse(JSON.stringify(card));
+      merged.creditCards.push(cloned);
+      localCardMap.set(card.id, cloned);
       addedCards++;
+    } else {
+      const incStamp = card.updatedAt || '';
+      const locStamp = existing.updatedAt || '';
+      if (incStamp && (!locStamp || incStamp > locStamp)) {
+        existing.name = card.name;
+        existing.last4 = card.last4;
+        existing.limit = card.limit;
+        existing.statementDay = card.statementDay;
+        existing.dueDay = card.dueDay;
+        existing.theme = card.theme;
+        existing.fxFeeRate = card.fxFeeRate;
+        existing.rewardUnit = card.rewardUnit;
+        existing.baseRate = card.baseRate;
+        existing.hkdPerMile = card.hkdPerMile;
+        existing.rules = JSON.parse(JSON.stringify(card.rules || []));
+        existing.lockedStatementDate = card.lockedStatementDate;
+        existing.updatedAt = card.updatedAt;
+      }
     }
     if (!localBaseCardIds.has(card.id)) {
       const incBase = incomingState.financeEngine.base.creditCards.find((b) => b.id === card.id);
@@ -242,11 +280,46 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
     merged.customIncomeCategories[cat] = [...new Set([...(merged.customIncomeCategories[cat] || []), ...(subs || [])])];
   }
 
+  // Merge base holdings from incoming device for broker accounts added on incoming device
+  for (const incBh of incomingState.financeEngine.base.holdings || []) {
+    const existsBase = merged.financeEngine.base.holdings.some(
+      (bh) => bh.ticker === incBh.ticker && bh.accountId === incBh.accountId
+    );
+    if (!existsBase) {
+      merged.financeEngine.base.holdings.push(JSON.parse(JSON.stringify(incBh)));
+    }
+  }
+
   merged.financeEngine.nextSeq =
     Math.max(Number(merged.financeEngine.nextSeq || 1), Number(incomingState.financeEngine.nextSeq || 1)) + 1;
   merged.financeEngine.checkpoints = [];
   merged.onboardingCompleted = true;
   rebuildFinanceState(merged);
+
+  // Reconcile latest market prices & prevClose across holdings (LWW by updatedAt / quoteUpdatedAt / stockQuotesUpdatedAt)
+  const incQuoteFallback = incomingState.stockQuotesUpdatedAt || '';
+  const locQuoteFallback = merged.stockQuotesUpdatedAt || '';
+  for (const incH of incomingState.holdings || []) {
+    if (!(Number(incH.currentPrice || 0) > 0)) continue;
+    const match = merged.holdings.find((h) => h.ticker === incH.ticker && h.accountId === incH.accountId);
+    if (!match) continue;
+    const incTs = incH.updatedAt || incH.quoteUpdatedAt || incQuoteFallback;
+    const locTs = match.updatedAt || match.quoteUpdatedAt || locQuoteFallback;
+    if (incTs && (!locTs || incTs > locTs)) {
+      match.currentPrice = incH.currentPrice;
+      if (incH.prevClose && incH.prevClose > 0) match.prevClose = incH.prevClose;
+      if (incH.quoteUpdatedAt) match.quoteUpdatedAt = incH.quoteUpdatedAt;
+      match.updatedAt = incTs;
+      if (incH.name && incH.name.toUpperCase() !== match.ticker.toUpperCase()) match.name = incH.name;
+    }
+  }
+  if (incQuoteFallback && (!locQuoteFallback || incQuoteFallback > locQuoteFallback)) {
+    merged.stockQuotesUpdatedAt = incQuoteFallback;
+  }
+  if (incomingState.fxUpdatedAt && (!merged.fxUpdatedAt || incomingState.fxUpdatedAt > merged.fxUpdatedAt)) {
+    merged.fxUpdatedAt = incomingState.fxUpdatedAt;
+    merged.fxRates = { ...merged.fxRates, ...incomingState.fxRates };
+  }
 
   return { merged, addedTx, updatedTx, addedAccounts, addedCards };
 }

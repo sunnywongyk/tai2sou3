@@ -6,7 +6,12 @@ import type {
   SummaryPeriod,
   ThemeMode,
 } from '../types/ledger.ts';
-import { LedgerStorage, type LocalSnapshotRecord, type StorageHealthReport } from '../core/storage.ts';
+import {
+  LedgerStorage,
+  collectReferencedAttachmentIds,
+  type LocalSnapshotRecord,
+  type StorageHealthReport,
+} from '../core/storage.ts';
 import {
   commitTransaction,
   createEmptyState,
@@ -20,16 +25,18 @@ import {
 import { processDueCardStatements, processDueSchedules } from '../core/recurring.ts';
 import { exportTransactionsCsv } from '../core/reconcile.ts';
 import { createUniqueId, escapeHtml, financeMoney, getCurrencyRate, getLocalDateStr } from '../core/money.ts';
-import { resolveLanguage, t } from '../core/i18n.ts';
+import { localizeElementTreeForEnglish, resolveLanguage, t } from '../core/i18n.ts';
 import {
   exportFileCrossPlatform,
   initBoundVaultHandle,
   openVaultFromPersonalCloud,
   registerWebAuthnBiometric,
   scheduleCardDueReminder,
+  syncNativeWidgetSnapshot,
   triggerHapticLight,
 } from '../platform/bridge.ts';
 import { syncAllHoldingPrices } from '../core/liveQuotes.ts';
+import { syncPublicCatalogRules } from '../core/remoteCatalog.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
 import { mountLockScreen } from './lockScreen.ts';
@@ -132,7 +139,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '5.4.0 PWA';
+        this.state.appVersion = '5.5.0 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -153,7 +160,7 @@ export class Tai2Sou3App {
         try {
           const activeTab = this.state.activeTab;
           this.state = hydrateAndMigrateState(fresh.raw);
-          this.state.appVersion = '5.4.0 PWA';
+          this.state.appVersion = '5.5.0 PWA';
           this.state.activeTab = activeTab;
           rebuildFinanceState(this.state);
           this.applyTheme(this.state.generalSettings.theme);
@@ -167,6 +174,9 @@ export class Tai2Sou3App {
     });
 
     const prunedTrash = pruneExpiredDeletedTransactions(this.state, 30);
+    if (prunedTrash > 0) {
+      await this.storage.pruneOrphanAttachments(collectReferencedAttachmentIds(this.state));
+    }
     const schedRes = processDueSchedules(this.state);
     const stmtClosed = processDueCardStatements(this.state);
     if (schedRes.posted > 0 || stmtClosed > 0 || prunedTrash > 0) {
@@ -345,6 +355,7 @@ export class Tai2Sou3App {
 
   private async persist(snapshotReason?: string, allowEmptyOverwrite = false): Promise<void> {
     await this.storage.save(this.state, { snapshotReason, allowEmptyOverwrite });
+    void syncNativeWidgetSnapshot(this.state);
     await this.refreshStorageMeta();
   }
 
@@ -459,6 +470,9 @@ export class Tai2Sou3App {
       smartFilter: this.smartFilter,
     });
     container.innerHTML = feed.html;
+    if (resolveLanguage(this.state.generalSettings.language) === 'en') {
+      localizeElementTreeForEnglish(container);
+    }
     const countEl = this.root.querySelector<HTMLElement>('[data-tx-count]');
     if (countEl) countEl.textContent = String(feed.count);
   }
@@ -540,7 +554,7 @@ export class Tai2Sou3App {
       applyOnboardingForm(this.state, form);
       await this.persist('完成初次開帳設定');
       this.render();
-      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.4！');
+      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.5！');
     }
   }
 
@@ -1065,7 +1079,7 @@ export class Tai2Sou3App {
       case 'load-demo': {
         const { buildHongKongDemoState } = await import('../core/demo.ts');
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '5.4.0 PWA';
+        this.state.appVersion = '5.5.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本（含定期、MPF、拆單與港美股）');
@@ -1132,6 +1146,10 @@ export class Tai2Sou3App {
         (await this.loadEntitySheets()).openAddInstallmentSheet(this.ctx);
         break;
       case 'auto-update-all-stock-prices': {
+        if (!isFeatureEnabled(this.state, 'liveStockQuotes')) {
+          this.showToast('股票即時自動報價已關閉，請先於「設定 → 功能模組開關」啟用', { isError: true });
+          break;
+        }
         const triggerBtn = target.closest<HTMLButtonElement>('[data-action="auto-update-all-stock-prices"]');
         if (triggerBtn) triggerBtn.disabled = true;
         this.showToast('正在自動抓取全部持股最新現價…');
@@ -1152,6 +1170,23 @@ export class Tai2Sou3App {
           extraSkipped.length > 0
             ? `${summary}（${extraSkipped.join('、')} 需手動更新）`
             : summary
+        );
+        break;
+      }
+      case 'sync-public-catalog': {
+        const triggerBtn = target.closest<HTMLButtonElement>('[data-action="sync-public-catalog"]');
+        if (triggerBtn) triggerBtn.disabled = true;
+        this.showToast('正在同步香港信用卡／券商公開費率範本…');
+        const res = await syncPublicCatalogRules(this.state);
+        if (triggerBtn) triggerBtn.disabled = false;
+        if (!res.ok) {
+          this.showToast(res.error || '未能連線同步規則範本', { isError: true });
+          break;
+        }
+        await this.persist('同步香港公開卡／券商範本');
+        this.render();
+        this.showToast(
+          `範本同步完成（${res.version || 'v1'}）：更新 ${res.updatedBrokers} 間券商、${res.updatedCards} 張信用卡規則`
         );
         break;
       }
@@ -1248,14 +1283,19 @@ export class Tai2Sou3App {
       case 'clear-trash':
         this.sheets.openConfirm({
           title: `永久清空回收筒（${this.state.deletedTransactions.length} 筆）？`,
-          message: '清空後回收筒內的交易將無法再還原，但不影響現有帳本結餘。',
+          message: '清空後回收筒內的交易與孤立收據相片將無法再還原，但不影響現有帳本結餘。',
           confirmLabel: '確認清空回收筒',
           danger: true,
           onConfirm: async () => {
             this.state.deletedTransactions = [];
+            const freed = await this.storage.pruneOrphanAttachments(collectReferencedAttachmentIds(this.state));
             await this.persist();
             this.render();
-            this.showToast('已永久清空 30 日交易回收筒');
+            this.showToast(
+              freed > 0
+                ? `已永久清空 30 日交易回收筒（同步清理 ${freed} 張孤立收據相片）`
+                : '已永久清空 30 日交易回收筒'
+            );
           },
         });
         break;
@@ -1424,7 +1464,7 @@ export class Tai2Sou3App {
     const bottomNav = this.root.querySelector<HTMLElement>('[data-shell-bottom-nav]');
 
     if (sidebarTitle) sidebarTitle.textContent = t(lang, 'brandTitle');
-    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.4`;
+    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.5`;
     if (sidebarCta) sidebarCta.textContent = t(lang, 'quickAdd');
     if (headerTitle) headerTitle.textContent = t(lang, 'brandTitle');
     if (headerSub) headerSub.textContent = t(lang, 'brandSub');
@@ -1467,6 +1507,9 @@ export class Tai2Sou3App {
 
     if (mainEl) {
       mainEl.innerHTML = `${swUpdateBanner}${mainHtml}`;
+      if (lang === 'en') {
+        localizeElementTreeForEnglish(mainEl);
+      }
     }
 
     window.scrollTo(0, savedScrollY);

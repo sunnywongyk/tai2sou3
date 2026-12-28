@@ -56,18 +56,18 @@
   ],
   "screenshots": [
     {
-      "src": "./icons/icon-512.png",
-      "sizes": "512x512",
+      "src": "./screenshots/mobile-dashboard.png",
+      "sizes": "540x960",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "LookUp$ 睇數 — 香港離線個人理財與信用卡回贈"
+      "label": "LookUp$ 睇數 — 香港離線個人理財、信用卡回贈與淨資產總覽"
     },
     {
-      "src": "./icons/icon-512.png",
-      "sizes": "512x512",
+      "src": "./screenshots/desktop-dashboard.png",
+      "sizes": "1280x720",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "LookUp$ 睇數 — 桌面與手機響應式資產總覽"
+      "label": "LookUp$ 睇數 — 桌面與平板響應式多券商股票與現金流預測"
     }
   ]
 }

@@ -35,7 +35,8 @@
         <li><strong>零後端伺服器與零帳號收集</strong>：你的所有戶口結餘、信用卡資料、交易流水、股票持倉、預算與備註，均僅儲存於你裝置本機的 IndexedDB 儲存空間內，絕不會上傳至任何開發者伺服器。</li>
         <li><strong>零第三方追蹤與廣告</strong>：本應用不包含任何廣告 SDK、行為追蹤器（Analytics）、裝置指紋或第三方資料仲介。</li>
         <li><strong>端對端加密個人雲端備份（.t2s.enc）</strong>：當你選擇將備份存至個人 iCloud Drive 或 Google Drive 時，檔案會先在你的裝置上以 <code>PBKDF2-SHA256 + AES-GCM-256</code> 完成端對端加密。密碼僅由你掌控，開發者與雲端供應商均無法解密內容。</li>
-        <li><strong>選用公開參考匯率請求</strong>：僅當你主動點擊「同步即時匯率」時，裝置會向公開免費匯率端點（<code>open.er-api.com</code> 或 <code>cdn.jsdelivr.net</code>）發送不含任何個人或帳本資料的唯讀 GET 請求。</li>
+        <li><strong>選用公開參考匯率與延遲股價請求</strong>：僅當你主動點擊「同步即時匯率」或使用「股票即時自動報價」（可於設定 → 功能模組開關隨時關閉）時，裝置才會向公開免費端點（匯率：<code>open.er-api.com</code>／<code>cdn.jsdelivr.net</code>；股價：<code>qt.gtimg.cn</code>）發送不含任何個人身分、戶口餘額或持股數量的唯讀 GET 請求（僅查詢幣種或股票代號）。股價資料屬延遲參考報價，不構成投資建議。</li>
+        <li><strong>選用公開信用卡／券商範本更新</strong>：僅當你主動點擊「同步香港信用卡／券商範本」時，裝置會讀取本專案公開唯讀 JSON 範本檔，不會上傳任何用戶資料。</li>
         <li><strong>密碼鎖與生物辨識</strong>：6 位數安全密碼經本機 PBKDF2-SHA256 單向雜湊保存；WebAuthn／原生版本之 Face ID / Touch ID 驗證完全由作業系統安全晶片處理，本應用無法存取你的生物特徵資料。</li>
         <li><strong>非金融中介聲明</strong>：LookUp$ 睇數僅為個人記帳與資產整理工具，不提供投資意見、證券買賣執行或任何資金託管服務。</li>
       </ul>
@@ -45,10 +46,10 @@
       <h2>English — Privacy Policy (App Store &amp; Google Play Compliance)</h2>
       <p><strong>LookUp$ 睇數</strong> is built on a strict <strong>Local-First, Zero-Tracking</strong> architecture. We do not operate user accounts or backend databases, and we never collect, sell, or share your personal or financial information.</p>
       <ul>
-        <li><strong>Data Not Collected</strong>: All accounts, credit cards, transactions, investment holdings, budgets, and notes remain exclusively on your device in local IndexedDB storage.</li>
+        <li><strong>Data Not Collected</strong>: All accounts, credit cards, transactions, investment holdings, budgets, receipt photos, and notes remain exclusively on your device in local IndexedDB storage.</li>
         <li><strong>No Ads or Analytics</strong>: LookUp$ 睇數 contains zero advertising SDKs, behavioral trackers, or third-party telemetry.</li>
-        <li><strong>End-to-End Encrypted Personal Cloud Backups</strong>: Optional <code>.t2s.enc</code> vault exports are encrypted locally using Web Crypto <code>PBKDF2-SHA256</code> (150,000 iterations) and <code>AES-GCM-256</code> before being saved to your personal iCloud Drive, Google Drive, or local storage.</li>
-        <li><strong>Optional Public FX Lookup</strong>: When you manually tap "Sync Live FX", the app makes an anonymous read-only GET request to public exchange-rate endpoints without transmitting any user or ledger data.</li>
+        <li><strong>End-to-End Encrypted Personal Cloud Backups</strong>: Optional <code>.t2s.enc</code> vault exports (including compressed receipt attachments) are encrypted locally using Web Crypto <code>PBKDF2-SHA256</code> (150,000 iterations) and <code>AES-GCM-256</code> before being saved to your personal iCloud Drive, Google Drive, or local storage.</li>
+        <li><strong>Optional Public FX &amp; Delayed Stock Quote Lookups</strong>: Only when you trigger "Sync Live FX" or use the optional "Live Stock Quotes" feature (which can be turned off anytime in Settings → Feature Modules), the app sends anonymous read-only GET requests to public endpoints (FX: <code>open.er-api.com</code> / <code>cdn.jsdelivr.net</code>; Stock quotes: <code>qt.gtimg.cn</code>) containing only currency codes or stock ticker symbols — never your identity, share quantities, or portfolio values. Market quotes are delayed reference data for informational use only.</li>
         <li><strong>Data Deletion</strong>: Because all data resides locally on your device, you can permanently delete all data anytime via <em>Settings → Clear All Data</em> or by uninstalling the app.</li>
       </ul>
       <p class="muted">Contact / Support: <a href="https://github.com/sunnywongyk/tai2sou3/issues">github.com/sunnywongyk/tai2sou3/issues</a></p>
