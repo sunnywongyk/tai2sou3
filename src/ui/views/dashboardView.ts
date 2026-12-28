@@ -203,13 +203,13 @@ export function renderDashboardTxFeed(
           </div>
         </div>
         <div class="row-gap" style="flex-wrap:wrap;gap:6px">
-          <select class="select" style="flex:1;min-width:130px;padding:6px 10px;font-size:12.5px" data-batch-cat-select>
+          <select class="select" style="flex:1;min-width:130px;padding:6px 10px" data-batch-cat-select>
             <option value="">批次改分類（選填）</option>
             ${Object.keys(state.customCategories)
               .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
               .join('')}
           </select>
-          <input class="input" style="flex:1;min-width:120px;padding:6px 10px;font-size:12.5px" data-batch-tag-input placeholder="批次加 #標籤（選填）" />
+          <input class="input" style="flex:1;min-width:120px;padding:6px 10px" data-batch-tag-input placeholder="批次加 #標籤（選填）" />
           <button type="button" class="btn btn-sm btn-primary" data-action="batch-apply-meta">套用修改</button>
           <button type="button" class="btn btn-sm btn-secondary" data-action="batch-mark-reimbursed">標記已報銷</button>
           <button type="button" class="btn btn-sm btn-secondary" data-action="batch-mark-reconciled">標記已對帳</button>

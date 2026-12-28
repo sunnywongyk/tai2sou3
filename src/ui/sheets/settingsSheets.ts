@@ -261,7 +261,7 @@ export function openCategoriesManagerSheet(ctx: AppContext): void {
             }
           </div>
           <form class="row-gap" style="gap:6px" data-add-subcat-form="${flow}|${escapeHtml(cat)}">
-            <input class="input" name="newSub" placeholder="新增「${escapeHtml(cat)}」子分類..." style="flex:1;padding:6px 10px;font-size:12.5px" required />
+            <input class="input" name="newSub" placeholder="新增「${escapeHtml(cat)}」子分類..." style="flex:1;padding:6px 10px" required />
             <button type="submit" class="btn btn-sm btn-secondary">+ 加入</button>
           </form>
         </div>`

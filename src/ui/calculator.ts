@@ -8,7 +8,13 @@ export class PopupCalculator {
   private targetInput: HTMLInputElement | null = null;
   private onApply: ((val: number) => void) | null = null;
   private root: HTMLElement | null = null;
+  private exprEl: HTMLElement | null = null;
+  private resEl: HTMLElement | null = null;
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private suppressClickUntil = 0;
+  private pendingInputRaf: number | null = null;
+  private backRepeatDelay: number | null = null;
+  private backRepeatInterval: number | null = null;
 
   isOpen(): boolean {
     return this.root !== null;
@@ -32,7 +38,43 @@ export class PopupCalculator {
     this.bindKeyboard();
   }
 
+  private clearBackRepeat(): void {
+    if (this.backRepeatDelay !== null) {
+      window.clearTimeout(this.backRepeatDelay);
+      this.backRepeatDelay = null;
+    }
+    if (this.backRepeatInterval !== null) {
+      window.clearInterval(this.backRepeatInterval);
+      this.backRepeatInterval = null;
+    }
+  }
+
+  private cancelPendingInputDispatch(): void {
+    if (this.pendingInputRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.pendingInputRaf);
+    }
+    this.pendingInputRaf = null;
+  }
+
+  private scheduleInputDispatch(): void {
+    if (!this.targetInput) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    if (this.pendingInputRaf !== null) return;
+    const target = this.targetInput;
+    this.pendingInputRaf = requestAnimationFrame(() => {
+      this.pendingInputRaf = null;
+      if (this.targetInput === target) {
+        target.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+  }
+
   close(apply = false): void {
+    this.clearBackRepeat();
+    this.cancelPendingInputDispatch();
     if (this.targetInput) {
       if (apply) {
         const trimmed = this.expr.trim();
@@ -64,6 +106,8 @@ export class PopupCalculator {
     this.unbindKeyboard();
     this.root?.remove();
     this.root = null;
+    this.exprEl = null;
+    this.resEl = null;
     this.targetInput = null;
     this.fieldTitle = '';
     this.originalValue = '';
@@ -114,19 +158,23 @@ export class PopupCalculator {
         this.expr += display;
       }
     }
-    // Live-update input only with evaluated numeric value when safe, keeping raw expression on calc screen
+
+    // Update display synchronously first for 0ms visual responsiveness
+    this.updateScreen();
+
+    // Update target input value synchronously and coalesce form preview recalculations via rAF
     if (this.targetInput) {
       if (!this.expr.trim()) {
         this.targetInput.value = '';
+        this.scheduleInputDispatch();
       } else {
         const evalNow = evalSafeAmountExpression(this.expr);
         if (Number.isFinite(evalNow) && (this.allowNegative || evalNow >= 0)) {
           this.targetInput.value = String(evalNow);
-          this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+          this.scheduleInputDispatch();
         }
       }
     }
-    this.updateScreen();
   }
 
   private bindKeyboard(): void {
@@ -159,13 +207,11 @@ export class PopupCalculator {
 
   private updateScreen(): void {
     if (!this.root) return;
-    const exprEl = this.root.querySelector<HTMLElement>('[data-calc-expr]');
-    const resEl = this.root.querySelector<HTMLElement>('[data-calc-res]');
-    if (exprEl) exprEl.textContent = this.expr || ' ';
+    if (this.exprEl) this.exprEl.textContent = this.expr || ' ';
     const val = this.expr.trim() ? evalSafeAmountExpression(this.expr) : NaN;
     const valid = Number.isFinite(val) && (this.allowNegative || val >= 0);
-    if (resEl) {
-      resEl.textContent = valid
+    if (this.resEl) {
+      this.resEl.textContent = valid
         ? `= ${val.toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 4 })}`
         : '—';
     }
@@ -211,6 +257,46 @@ export class PopupCalculator {
       </div>
     `;
 
+    const clearPressedState = () => {
+      this.clearBackRepeat();
+      wrap.querySelectorAll('.calc-key.is-pressed').forEach((el) => el.classList.remove('is-pressed'));
+    };
+
+    // Instant 0ms pointerdown activation for all digit/operator/edit keys: enables native-speed rapid tapping & two-thumb input
+    wrap.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const target = e.target as HTMLElement;
+      const btn = target.closest<HTMLElement>('[data-calc-key]');
+      if (!btn) return;
+      const key = btn.dataset.calcKey || '';
+      btn.classList.add('is-pressed');
+      // Let OK close on click (0ms with touch-action:manipulation) after finger lifts to prevent iOS ghost-click fallthrough onto underlying form buttons
+      if (key === 'OK') return;
+
+      e.preventDefault();
+      this.suppressClickUntil = performance.now() + 450;
+      this.press(key);
+
+      // Long-press auto-repeat on Backspace
+      this.clearBackRepeat();
+      if (key === 'BACK' && typeof window !== 'undefined') {
+        this.backRepeatDelay = window.setTimeout(() => {
+          this.backRepeatInterval = window.setInterval(() => {
+            if (!this.root || !this.expr) {
+              this.clearBackRepeat();
+              return;
+            }
+            this.press('BACK');
+          }, 65);
+        }, 360);
+      }
+    });
+
+    wrap.addEventListener('pointerup', clearPressedState);
+    wrap.addEventListener('pointercancel', clearPressedState);
+    wrap.addEventListener('pointerleave', clearPressedState);
+
+    // Zero-delay click handler for dismiss actions (OK / cancel / backdrop) and keyboard/programmatic fallback
     wrap.addEventListener('click', (e) => {
       if (e.target === wrap) {
         this.close(true);
@@ -222,11 +308,22 @@ export class PopupCalculator {
         return;
       }
       const btn = target.closest<HTMLElement>('[data-calc-key]');
-      if (btn) this.press(btn.dataset.calcKey || '');
+      if (!btn) return;
+      const key = btn.dataset.calcKey || '';
+      if (key === 'OK') {
+        this.close(true);
+        return;
+      }
+      if (e.detail !== 0 && performance.now() < this.suppressClickUntil) {
+        return;
+      }
+      this.press(key);
     });
 
     document.body.appendChild(wrap);
     this.root = wrap;
+    this.exprEl = wrap.querySelector<HTMLElement>('[data-calc-expr]');
+    this.resEl = wrap.querySelector<HTMLElement>('[data-calc-res]');
     this.updateScreen();
   }
 }

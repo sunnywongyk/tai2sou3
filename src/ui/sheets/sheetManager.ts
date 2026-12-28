@@ -72,6 +72,15 @@ export class SheetManager {
       </div>
     `;
     let allowFocusCalc = false;
+    backdrop.addEventListener('pointerdown', (e) => {
+      if (!this.calc) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const calcInput = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-open-calc]');
+      if (calcInput && !calcInput.readOnly && !calcInput.disabled) {
+        e.preventDefault();
+        this.calc.open(calcInput);
+      }
+    });
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop || (e.target as HTMLElement).closest('[data-sheet-close]')) {
         this.close();
