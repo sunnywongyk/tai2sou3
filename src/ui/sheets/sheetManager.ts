@@ -19,7 +19,12 @@ export interface AppContext {
   persist: (snapshotReason?: string, allowEmptyOverwrite?: boolean) => Promise<void>;
   render: () => void;
   showToast: (msg: string, opts?: { isError?: boolean; undoTxId?: string }) => void;
-  openSheet: (title: string, bodyHtml: string, onMount?: (panel: HTMLElement) => void) => void;
+  openSheet: (
+    title: string,
+    bodyHtml: string,
+    onMount?: (panel: HTMLElement) => void,
+    headerActionsHtml?: string
+  ) => void;
   closeSheet: () => void;
   openConfirmSheet: (opts: ConfirmSheetOpts) => void;
   calc: PopupCalculator;
@@ -48,7 +53,12 @@ export class SheetManager {
     return this.activeSheet !== null;
   }
 
-  open(title: string, bodyHtml: string, onMount?: (panel: HTMLElement) => void): void {
+  open(
+    title: string,
+    bodyHtml: string,
+    onMount?: (panel: HTMLElement) => void,
+    headerActionsHtml?: string
+  ): void {
     this.close();
     this.previousFocused = document.activeElement as HTMLElement | null;
     this.previousBodyOverflow = document.body.style.overflow;
@@ -66,7 +76,10 @@ export class SheetManager {
       <div class="sheet-panel">
         <div class="sheet-header">
           <h2 class="sheet-title">${escapeHtml(displayTitle)}</h2>
-          <button type="button" class="icon-btn" data-sheet-close aria-label="${isEn ? 'Close dialog' : '關閉視窗'}">${svgIcon('close', 'sm')}</button>
+          <div class="row-gap" style="gap:8px;flex-shrink:0">
+            ${headerActionsHtml || ''}
+            <button type="button" class="icon-btn" data-sheet-close aria-label="${isEn ? 'Close dialog' : '關閉視窗'}">${svgIcon('close', 'sm')}</button>
+          </div>
         </div>
         <div class="sheet-body">${bodyHtml}</div>
       </div>
@@ -116,9 +129,11 @@ export class SheetManager {
 
     const firstControls = getFocusable();
     if (firstControls.length > 0) {
-      // Prefer focusing the first non-close, non-calculator control so calculator doesn't auto-pop on open
+      // Prefer focusing the first non-header, non-calculator control so calculator doesn't auto-pop and header actions don't steal focus
       const preferred =
-        firstControls.find((el) => !el.hasAttribute('data-sheet-close') && !el.hasAttribute('data-open-calc')) ||
+        firstControls.find(
+          (el) => !el.closest('.sheet-header') && !el.hasAttribute('data-sheet-close') && !el.hasAttribute('data-open-calc')
+        ) ||
         firstControls.find((el) => !el.hasAttribute('data-sheet-close')) ||
         firstControls[0];
       preferred.focus();

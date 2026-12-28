@@ -171,7 +171,8 @@ export class Tai2Sou3App {
       persist: (reason?: string, allowEmptyOverwrite?: boolean) => this.persist(reason, allowEmptyOverwrite),
       render: () => this.render(),
       showToast: (msg, opts) => this.showToast(msg, opts),
-      openSheet: (title, html, onMount) => this.sheets.open(title, html, onMount),
+      openSheet: (title, html, onMount, headerActionsHtml) =>
+        this.sheets.open(title, html, onMount, headerActionsHtml),
       closeSheet: () => this.sheets.close(),
       openConfirmSheet: (opts) => this.sheets.openConfirm(opts),
       calc: this.calc,
@@ -1853,7 +1854,6 @@ export class Tai2Sou3App {
       : '';
 
     const isDark = this.getResolvedTheme() === 'dark';
-    const cardAdvisorEnabled = isFeatureEnabled(this.state, 'cardAdvisor');
     const showSyncDot =
       isFeatureEnabled(this.state, 'syncReminder') && Number(this.state.cloudSync?.unsyncedChangesCount || 0) >= 5;
     const notifSummary = buildAppNotifications(this.state, this.health);
@@ -1863,7 +1863,6 @@ export class Tai2Sou3App {
     const iconAssets = svgIcon('card', 'lg');
     const iconSettings = svgIcon('settings', 'lg');
     const iconBell = svgIcon('bell', 'sm');
-    const iconAdvisor = svgIcon('award', 'sm');
     const iconEye = svgIcon(this.state.hideBalance ? 'eyeOff' : 'eye', 'sm');
     const iconTheme = svgIcon(isDark ? 'sun' : 'moon', 'sm');
     const iconLock = svgIcon('lock', 'sm');
@@ -1913,11 +1912,6 @@ export class Tai2Sou3App {
           : '通知與提醒中心（現金流與備份狀態）';
       headerActions.innerHTML = `
         <button type="button" class="icon-btn ${notifSummary.urgentCount > 0 ? 'active' : ''}" data-action="open-notifications" title="通知與提醒中心" aria-label="${bellAria}">${iconBell}${bellBadge}</button>
-        ${
-          cardAdvisorEnabled
-            ? `<button type="button" class="icon-btn emerald-pill" data-action="open-card-advisor" title="${escapeHtml(t(lang, 'cardAdvisorBtn'))}" aria-label="${escapeHtml(t(lang, 'cardAdvisorBtn'))}">${iconAdvisor}</button>`
-            : ''
-        }
         <button type="button" class="icon-btn ${this.state.hideBalance ? 'active' : ''}" data-action="toggle-privacy" title="隱藏或顯示資產金額" aria-label="切換資產隱私模式">${iconEye}</button>
         <button type="button" class="icon-btn" data-set-theme="${isDark ? 'light' : 'dark'}" title="切換深淺色模式" aria-label="切換深淺色主題">${iconTheme}</button>
         ${

@@ -1661,7 +1661,8 @@ export function openReconcileSheet(ctx: AppContext, accountRef: string, targetCu
 
 export function openCardAdvisorSheet(
   ctx: AppContext,
-  onPickCardToRecord?: (cardId: string, amountOrig: number, currency: string, category: string, merchant: string) => void
+  onPickCardToRecord?: (cardId: string, amountOrig: number, currency: string, category: string, merchant: string) => void,
+  prefill?: { amount?: number; currency?: string; category?: string; merchant?: string }
 ): void {
   const s = ctx.getState();
   if (s.creditCards.length === 0) {
@@ -1669,8 +1670,12 @@ export function openCardAdvisorSheet(
     return;
   }
   const cats = Object.keys(s.customCategories);
-  const curOpts = getActiveCurrencies(s.enabledCurrencies)
-    .map((c) => `<option value="${c.code}">${c.code} ${c.name}</option>`)
+  const initAmt = prefill?.amount != null && Number.isFinite(prefill.amount) && prefill.amount > 0 ? String(prefill.amount) : '500';
+  const initCcy = String(prefill?.currency || 'HKD').toUpperCase();
+  const initCat = prefill?.category && cats.includes(prefill.category) ? prefill.category : cats[0] || '';
+  const initMerch = String(prefill?.merchant || '').trim();
+  const curOpts = getActiveCurrencies(s.enabledCurrencies, initCcy ? [initCcy] : [])
+    .map((c) => `<option value="${c.code}" ${c.code === initCcy ? 'selected' : ''}>${c.code} ${c.name}</option>`)
     .join('');
 
   ctx.openSheet(
@@ -1681,7 +1686,7 @@ export function openCardAdvisorSheet(
           <div class="form-grid-2">
             <label class="field">
               <span class="field-label">預計消費金額</span>
-              <input class="input tabular-nums" data-adv-amt type="text" inputmode="none" data-open-calc placeholder="500" value="500" />
+              <input class="input tabular-nums" data-adv-amt type="text" inputmode="none" data-open-calc placeholder="500" value="${escapeHtml(initAmt)}" />
             </label>
             <label class="field">
               <span class="field-label">簽帳幣種</span>
@@ -1691,11 +1696,11 @@ export function openCardAdvisorSheet(
           <div class="form-grid-2">
             <label class="field">
               <span class="field-label">消費分類</span>
-              <select class="select" data-adv-cat>${cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}</select>
+              <select class="select" data-adv-cat>${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}</select>
             </label>
             <label class="field">
               <span class="field-label">商戶關鍵字（選填）</span>
-              <input class="input" data-adv-merch placeholder="如：百佳、Starbucks、HKTVmall" />
+              <input class="input" data-adv-merch placeholder="如：百佳、Starbucks、HKTVmall" value="${escapeHtml(initMerch)}" />
             </label>
           </div>
           <label class="field">

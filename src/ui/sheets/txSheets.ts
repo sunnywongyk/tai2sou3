@@ -29,7 +29,7 @@ import { buildMerchantMemory, findMerchantMemory, settleSplitBillPeerShare } fro
 import { compressReceiptImageToWebP } from '../../core/storage.ts';
 import { triggerHapticLight } from '../../platform/bridge.ts';
 import { accountTypeTag, svgIcon } from '../icons.ts';
-import { openAddAccountSheet, openAddCardSheet } from './entitySheets.ts';
+import { openAddAccountSheet, openAddCardSheet, openCardAdvisorSheet } from './entitySheets.ts';
 import { buildTxFormOptionGroups, openReceiptLightbox } from './txFormHelpers.ts';
 
 export interface AddTxInitialOptions {
@@ -50,6 +50,7 @@ export function openAddTxSheet(
 ): void {
   const state = ctx.getState();
   const stocksEnabled = isFeatureEnabled(state, 'stocks');
+  const cardAdvisorEnabled = isFeatureEnabled(state, 'cardAdvisor');
   const tagsEnabled = isFeatureEnabled(state, 'tags');
   const notesEnabled = isFeatureEnabled(state, 'notes');
   const subEnabled = isFeatureEnabled(state, 'subscription');
@@ -76,6 +77,10 @@ export function openAddTxSheet(
     ['cashout', '套現'],
     ...(stocksEnabled ? ([['stock', '股票']] as Array<[string, string]>) : []),
   ];
+
+  const advisorHeaderBtnHtml = cardAdvisorEnabled
+    ? `<button type="button" class="btn btn-sm" data-open-advisor-from-tx title="精明揀卡軍師" aria-label="開啟精明揀卡軍師" style="background:var(--accent-soft);color:var(--accent-text);border:1px solid rgba(16,185,129,0.32);border-radius:999px;padding:4px 10px;font-size:11.5px;gap:4px">${svgIcon('award', 'xs')}<span>揀卡</span></button>`
+    : '';
 
   ctx.openSheet(
     '快速記帳',
@@ -1467,7 +1472,34 @@ export function openAddTxSheet(
         void doSubmit(false);
       });
       panel.querySelector('[data-save-another]')?.addEventListener('click', () => void doSubmit(true));
-    }
+      panel.querySelector('[data-open-advisor-from-tx]')?.addEventListener('click', () => {
+        const fd = new FormData(form);
+        const curAmt = evalSafeAmountExpression(fd.get('amount'));
+        const curCcy = String(fd.get('currency') || 'HKD').toUpperCase();
+        const curCat = String(fd.get('category') || '');
+        const curTitle = String(fd.get('title') || '').trim();
+        openCardAdvisorSheet(
+          ctx,
+          (cardId, amountOrig, currency, category, merchant) => {
+            openAddTxSheet(ctx, preset, {
+              mode: 'expense',
+              cardId,
+              amount: amountOrig,
+              currency,
+              category,
+              title: merchant,
+            });
+          },
+          {
+            amount: Number.isFinite(curAmt) && curAmt > 0 ? curAmt : undefined,
+            currency: curCcy,
+            category: curCat,
+            merchant: curTitle,
+          }
+        );
+      });
+    },
+    advisorHeaderBtnHtml
   );
 }
 
