@@ -12,7 +12,7 @@ import {
   computeTagProjectSummary,
 } from '../../core/analytics.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
-import { computeAnnualTaxAndClaimsSummary } from '../../core/insights.ts';
+import { computeAnnualTaxAndClaimsSummary, type TaxYearBasis } from '../../core/insights.ts';
 import { computeNetWorthSummary, isFeatureEnabled } from '../../core/ledger.ts';
 import { escapeHtml, formatMoney, getLocalDateStr } from '../../core/money.ts';
 import { resolveLanguage, t, tr } from '../../core/i18n.ts';
@@ -21,7 +21,8 @@ import { svgIcon } from '../icons.ts';
 export function renderAnalyticsView(
   state: LedgerState,
   forecastDays: 30 | 90 = 30,
-  taxYear = new Date().getFullYear()
+  taxYear = new Date().getFullYear(),
+  taxBasis: TaxYearBasis = 'hk_tax'
 ): string {
   const hide = state.hideBalance;
   const budgetEnabled = isFeatureEnabled(state, 'budget');
@@ -43,7 +44,7 @@ export function renderAnalyticsView(
   const forecast = computeCashflowForecast(state, forecastDays);
   const burnRate = computeRecurringBurnRate(state);
   const assetAlloc = computeAssetAllocation(nw);
-  const taxSummary = computeAnnualTaxAndClaimsSummary(state, taxYear);
+  const taxSummary = computeAnnualTaxAndClaimsSummary(state, taxYear, taxBasis);
 
   let bodyHtml = '';
   if (tab === 'budget') {
@@ -304,15 +305,19 @@ export function renderAnalyticsView(
         <div class="card stack-md">
           <div class="row-between" style="flex-wrap:wrap;gap:8px">
             <div>
-              <h2 class="section-title">${tr(langForTax, `香港年度報稅與報銷匯總（${taxYear} 年）`, `HK Annual Tax & Claims Summary (${taxYear})`)}</h2>
-              <div class="muted" style="font-size:11.5px;margin-top:2px">${tr(langForTax, '自動辨識 TVC／扣稅年金、VHIS 自願醫保、慈善捐款、按揭利息及年度報銷總額。', 'Auto-detects MPF TVC, VHIS, approved charity, loan interest, and claims totals.')}</div>
+              <h2 class="section-title">${tr(langForTax, `香港年度報稅與報銷匯總（${taxSummary.periodLabelZh}）`, `HK Tax & Claims (${taxSummary.periodLabelEn})`)}</h2>
+              <div class="muted" style="font-size:11.5px;margin-top:2px">${escapeHtml(taxSummary.rangeStart)} ～ ${escapeHtml(taxSummary.rangeEnd)} · ${tr(langForTax, '自動辨識 TVC／扣稅年金、VHIS 自願醫保、慈善捐款、按揭利息及年度報銷總額。', 'Auto-detects MPF TVC, VHIS, approved charity, loan interest, and claims totals.')}</div>
             </div>
-            <div class="row-gap" style="gap:6px">
+            <div class="row-gap" style="flex-wrap:wrap;gap:6px">
+              <div class="seg-tabs">
+                <button type="button" class="seg-tab ${taxBasis === 'hk_tax' ? 'active' : ''}" data-tax-basis="hk_tax">${tr(langForTax, '課稅年度 (4/1–3/31)', 'HK Tax Yr')}</button>
+                <button type="button" class="seg-tab ${taxBasis === 'calendar' ? 'active' : ''}" data-tax-basis="calendar">${tr(langForTax, '公曆年', 'Calendar')}</button>
+              </div>
               <div class="seg-tabs">
                 ${yearOpts
                   .map(
                     (y) =>
-                      `<button type="button" class="seg-tab ${taxYear === y ? 'active' : ''}" data-tax-year="${y}">${y}</button>`
+                      `<button type="button" class="seg-tab ${taxYear === y ? 'active' : ''}" data-tax-year="${y}">${taxBasis === 'hk_tax' ? `${y}/${String(y + 1).slice(-2)}` : y}</button>`
                   )
                   .join('')}
               </div>

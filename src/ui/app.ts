@@ -50,6 +50,7 @@ import {
   batchUpdateTransactions,
   computeAnnualTaxAndClaimsSummary,
   exportAnnualTaxSummaryCsv,
+  type TaxYearBasis,
 } from '../core/insights.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
@@ -92,8 +93,10 @@ export class Tai2Sou3App {
   private batchMode = false;
   private selectedTxIds = new Set<string>();
   private dismissedWrapUpKey = '';
-  private taxYear = new Date().getFullYear();
+  private taxYear = new Date().getMonth() < 3 ? new Date().getFullYear() - 1 : new Date().getFullYear();
+  private taxBasis: TaxYearBasis = 'hk_tax';
   private stateLoadError = false;
+  private pendingExternalSync = false;
   private pendingDeepLinkParams: URLSearchParams | null = null;
   private txViewMode: 'list' | 'calendar' = 'list';
   private calYear = new Date().getFullYear();
@@ -113,11 +116,37 @@ export class Tai2Sou3App {
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.sheets = new SheetManager(() => this.calc.close(false), this.calc);
+    this.sheets = new SheetManager(() => {
+      this.calc.close(false);
+      if (this.pendingExternalSync && !this.isLocked) {
+        this.pendingExternalSync = false;
+        void this.applyExternalSyncFromStorage();
+      }
+    }, this.calc);
     this.toastHost = document.createElement('div');
     this.toastHost.className = 'toast-host';
     this.toastHost.setAttribute('aria-live', 'polite');
     document.body.appendChild(this.toastHost);
+  }
+
+  private async applyExternalSyncFromStorage(): Promise<void> {
+    const fresh = await this.storage.loadRaw();
+    if (!fresh.raw) return;
+    try {
+      const activeTab = this.state.activeTab;
+      this.state = hydrateAndMigrateState(fresh.raw);
+      this.state.appVersion = '5.6.1 PWA';
+      this.state.activeTab = activeTab;
+      rebuildFinanceState(this.state);
+      this.storage.unlockWrites();
+      this.stateLoadError = false;
+      this.applyTheme(this.state.generalSettings.theme);
+      await this.refreshStorageMeta();
+      this.render();
+      this.showToast('已自動同步另一分頁的最新帳本變更');
+    } catch {
+      // Ignore malformed external update
+    }
   }
 
   private loadTxSheets() {
@@ -162,7 +191,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '5.6.0 PWA';
+        this.state.appVersion = '5.6.1 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -223,27 +252,16 @@ export class Tai2Sou3App {
       },
     });
 
-    // Multi-tab live sync via BroadcastChannel
+    // Multi-tab live sync via BroadcastChannel (deferred safely while a form sheet is open or app is locked)
     this.storage.onExternalUpdate(() => {
-      void (async () => {
-        const fresh = await this.storage.loadRaw();
-        if (!fresh.raw) return;
-        try {
-          const activeTab = this.state.activeTab;
-          this.state = hydrateAndMigrateState(fresh.raw);
-          this.state.appVersion = '5.6.0 PWA';
-          this.state.activeTab = activeTab;
-          rebuildFinanceState(this.state);
-          this.storage.unlockWrites();
-          this.stateLoadError = false;
-          this.applyTheme(this.state.generalSettings.theme);
-          await this.refreshStorageMeta();
-          this.render();
-          this.showToast('已自動同步另一分頁的最新帳本變更');
-        } catch {
-          // Ignore malformed external update
+      if (this.sheets.isOpen() || this.isLocked) {
+        this.pendingExternalSync = true;
+        if (!this.isLocked) {
+          this.showToast('另一分頁已更新帳本，關閉目前視窗後將自動同步');
         }
-      })();
+        return;
+      }
+      void this.applyExternalSyncFromStorage();
     });
 
     let schedRes = { posted: 0 };
@@ -412,6 +430,10 @@ export class Tai2Sou3App {
       () => {
         this.isLocked = false;
         this.lastActivityMs = Date.now();
+        if (this.pendingExternalSync) {
+          this.pendingExternalSync = false;
+          void this.applyExternalSyncFromStorage();
+        }
         onUnlock?.();
         if (this.pendingDeepLinkParams) {
           const pending = this.pendingDeepLinkParams;
@@ -729,6 +751,7 @@ export class Tai2Sou3App {
       const tx = this.state.transactions.find((x) => x.id === txId);
       if (tx) {
         tx.reconciled = !tx.reconciled;
+        tx.updatedAt = new Date().toISOString();
         triggerHapticLight();
         if (this.state.txReconcileFilter === 'all') {
           recBtn.classList.toggle('checked', tx.reconciled);
@@ -1119,7 +1142,7 @@ export class Tai2Sou3App {
             this.storage.unlockWrites();
             this.stateLoadError = false;
             this.state = hydrateAndMigrateState(snap.payload);
-            this.state.appVersion = '5.6.0 PWA';
+            this.state.appVersion = '5.6.1 PWA';
             rebuildFinanceState(this.state);
             await this.persist(undefined, true);
             this.render(true);
@@ -1151,6 +1174,13 @@ export class Tai2Sou3App {
         this.taxYear = yr;
         this.render();
       }
+      return;
+    }
+
+    const taxBasisAttr = target.closest<HTMLElement>('[data-tax-basis]')?.dataset.taxBasis;
+    if (taxBasisAttr === 'hk_tax' || taxBasisAttr === 'calendar') {
+      this.taxBasis = taxBasisAttr;
+      this.render();
       return;
     }
 
@@ -1299,7 +1329,7 @@ export class Tai2Sou3App {
         this.render();
         break;
       case 'export-tax-csv': {
-        const taxSummary = computeAnnualTaxAndClaimsSummary(this.state, this.taxYear);
+        const taxSummary = computeAnnualTaxAndClaimsSummary(this.state, this.taxYear, this.taxBasis);
         const totalBucketTx = taxSummary.buckets.reduce((s, b) => s + b.txCount, 0);
         if (
           taxSummary.totalIncomeHKD === 0 &&
@@ -1307,12 +1337,13 @@ export class Tai2Sou3App {
           taxSummary.totalDividendHKD === 0 &&
           totalBucketTx === 0
         ) {
-          this.showToast(`${this.taxYear} 年度尚無符合報稅或公司報銷條件的紀錄`, { isError: true });
+          this.showToast(`${taxSummary.periodLabelZh}尚無符合報稅或公司報銷條件的紀錄`, { isError: true });
           break;
         }
         const csv = exportAnnualTaxSummaryCsv(taxSummary);
-        this.downloadTextFile(`lookup_hk_tax_claims_${this.taxYear}.csv`, csv, 'text/csv;charset=utf-8');
-        this.showToast(`已匯出 ${this.taxYear} 年度報稅／報銷清單 CSV（涵蓋 ${taxSummary.categoryTotals.length} 個分類）`);
+        const fileTag = this.taxBasis === 'hk_tax' ? `${this.taxYear}_${String(this.taxYear + 1).slice(-2)}_ird` : String(this.taxYear);
+        this.downloadTextFile(`lookup_hk_tax_claims_${fileTag}.csv`, csv, 'text/csv;charset=utf-8');
+        this.showToast(`已匯出 ${this.taxYear} 年度報稅／報銷清單 CSV（${taxSummary.periodLabelZh}）`);
         break;
       }
       case 'unlock-corrupt-reset':
@@ -1325,7 +1356,7 @@ export class Tai2Sou3App {
             this.storage.unlockWrites();
             this.stateLoadError = false;
             this.state = createEmptyState();
-            this.state.appVersion = '5.6.0 PWA';
+            this.state.appVersion = '5.6.1 PWA';
             await this.persist('由安全恢復模式重設全新帳本', true);
             this.render(true);
             this.showToast('已解除寫入保護並建立全新帳本');
@@ -1394,7 +1425,7 @@ export class Tai2Sou3App {
         this.storage.unlockWrites();
         this.stateLoadError = false;
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '5.6.0 PWA';
+        this.state.appVersion = '5.6.1 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本（含定期、MPF、拆單與港美股）');
@@ -1741,7 +1772,7 @@ export class Tai2Sou3App {
           dismissedWrapUpKey: this.dismissedWrapUpKey,
         })
       : tab === 'analytics'
-      ? renderAnalyticsView(this.state, this.forecastDays, this.taxYear)
+      ? renderAnalyticsView(this.state, this.forecastDays, this.taxYear, this.taxBasis)
       : tab === 'assets'
       ? renderAssetsView(this.state)
       : renderSettingsView(this.state, {
@@ -1831,7 +1862,7 @@ export class Tai2Sou3App {
     const bottomNav = this.root.querySelector<HTMLElement>('[data-shell-bottom-nav]');
 
     if (sidebarTitle) sidebarTitle.textContent = t(lang, 'brandTitle');
-    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.6`;
+    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.6.1`;
     if (sidebarCta) sidebarCta.textContent = t(lang, 'quickAdd');
     if (headerTitle) headerTitle.textContent = t(lang, 'brandTitle');
     if (headerSub) headerSub.textContent = t(lang, 'brandSub');

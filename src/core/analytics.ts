@@ -163,10 +163,32 @@ export function computeBudgetSummary(state: LedgerState, refDate = new Date()): 
     map[mainCat] = financeMoney((map[mainCat] || 0) + totalExpAmt);
   };
 
+  const txById = new Map(state.transactions.map((t) => [t.id, t]));
+  const addRefundToMap = (map: Record<string, number>, refundTx: Transaction, refundAmt: number) => {
+    const orig = refundTx.refundOfTxId ? txById.get(refundTx.refundOfTxId) : undefined;
+    if (orig && orig.type === 'expense') {
+      if (Array.isArray(orig.splits) && orig.splits.length > 0) {
+        const splitSum = orig.splits.reduce((s, sp) => s + Math.max(0, Number(sp.amountHKD || 0)), 0);
+        const scale = splitSum > 0 ? refundAmt / splitSum : 0;
+        for (const sp of orig.splits) {
+          const spAmt = financeMoney(Math.max(0, Number(sp.amountHKD || 0)) * scale);
+          if (!(spAmt > 0)) continue;
+          const cat = String(sp.category || '其他').split('·')[0].trim() || '其他';
+          map[cat] = financeMoney((map[cat] || 0) + spAmt);
+        }
+        return;
+      }
+      const origCat = String(orig.category || '其他').split('·')[0].trim() || '其他';
+      map[origCat] = financeMoney((map[origCat] || 0) + refundAmt);
+      return;
+    }
+    const fallbackCat = String(refundTx.category || '其他').split('·')[0].trim() || '其他';
+    map[fallbackCat] = financeMoney((map[fallbackCat] || 0) + refundAmt);
+  };
+
   for (const tx of state.transactions) {
     if (!isTxCountedInSummary(state, tx)) continue;
     const d = String(tx.date || '').slice(0, 10);
-    const mainCat = String(tx.category || '其他').split('·')[0].trim() || '其他';
     const amt = Number(tx.amountHKD || 0);
     const expAmt = tx.type === 'expense' ? getPersonalExpenseHKD(tx) : amt;
     const isCardRefund = tx.type === 'income' && String(tx.accountRef || '').startsWith('card:');
@@ -177,13 +199,13 @@ export function computeBudgetSummary(state: LedgerState, refDate = new Date()): 
         addExpenseToMap(catGross, tx, expAmt);
       } else if (isCardRefund) {
         totalRefunds += amt;
-        catRefunds[mainCat] = financeMoney((catRefunds[mainCat] || 0) + amt);
+        addRefundToMap(catRefunds, tx, amt);
       }
     } else if ((!prevRange.start || d >= prevRange.start) && (!prevRange.end || d <= prevRange.end)) {
       if (tx.type === 'expense') {
         addExpenseToMap(prevCatGross, tx, expAmt);
       } else if (isCardRefund) {
-        prevCatRefunds[mainCat] = financeMoney((prevCatRefunds[mainCat] || 0) + amt);
+        addRefundToMap(prevCatRefunds, tx, amt);
       }
     }
   }
@@ -248,6 +270,7 @@ export function computeCategoryBreakdown(state: LedgerState, period: SummaryPeri
   const range = getPeriodRange(state, period);
   const grossMap: Record<string, number> = {};
   const refundMap: Record<string, number> = {};
+  const txById = new Map(state.transactions.map((t) => [t.id, t]));
 
   for (const tx of state.transactions) {
     if (!isTxCountedInSummary(state, tx)) continue;
@@ -271,7 +294,24 @@ export function computeCategoryBreakdown(state: LedgerState, period: SummaryPeri
         grossMap[cat] = financeMoney((grossMap[cat] || 0) + expAmt);
       }
     } else if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
-      refundMap[cat] = financeMoney((refundMap[cat] || 0) + amt);
+      const orig = tx.refundOfTxId ? txById.get(tx.refundOfTxId) : undefined;
+      if (orig && orig.type === 'expense') {
+        if (Array.isArray(orig.splits) && orig.splits.length > 0) {
+          const splitSum = orig.splits.reduce((s, sp) => s + Math.max(0, Number(sp.amountHKD || 0)), 0);
+          const scale = splitSum > 0 ? amt / splitSum : 0;
+          for (const sp of orig.splits) {
+            const spAmt = financeMoney(Math.max(0, Number(sp.amountHKD || 0)) * scale);
+            if (!(spAmt > 0)) continue;
+            const spCat = String(sp.category || '其他').split('·')[0].trim() || '其他';
+            refundMap[spCat] = financeMoney((refundMap[spCat] || 0) + spAmt);
+          }
+        } else {
+          const origCat = String(orig.category || '其他').split('·')[0].trim() || '其他';
+          refundMap[origCat] = financeMoney((refundMap[origCat] || 0) + amt);
+        }
+      } else {
+        refundMap[cat] = financeMoney((refundMap[cat] || 0) + amt);
+      }
     }
   }
 

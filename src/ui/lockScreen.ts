@@ -57,6 +57,7 @@ export function mountLockScreen(
   let entered = '';
   let errorMsg = '';
   let showForgotConfirm = false;
+  let isVerifying = false;
   let guard = loadPinGuard();
   let cooldownTimer: number | null = null;
 
@@ -126,7 +127,7 @@ export function mountLockScreen(
                 ${['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫']
                   .map(
                     (k) =>
-                      `<button type="button" class="pin-key" data-pin-key="${k}" ${lockedOut ? 'disabled style="opacity:0.45;cursor:not-allowed"' : ''} aria-label="${k === 'C' ? trLock('清除', 'Clear') : k === '⌫' ? trLock('退格', 'Backspace') : k}">${k}</button>`
+                      `<button type="button" class="pin-key" data-pin-key="${k}" ${lockedOut || isVerifying ? 'disabled style="opacity:0.45;cursor:not-allowed"' : ''} aria-label="${k === 'C' ? trLock('清除', 'Clear') : k === '⌫' ? trLock('退格', 'Backspace') : k}">${k}</button>`
                   )
                   .join('')}
               </div>
@@ -141,7 +142,7 @@ export function mountLockScreen(
   };
 
   const handleDigit = async (k: string) => {
-    if (showForgotConfirm || getRemainingSec() > 0) return;
+    if (showForgotConfirm || isVerifying || getRemainingSec() > 0) return;
     errorMsg = '';
     if (k === 'C') {
       entered = '';
@@ -152,10 +153,14 @@ export function mountLockScreen(
     }
     renderInner();
     if (entered.length === 6) {
-      const ok = await verifyPin(entered, security.pinHash, security.pinSalt, security.pinKdf);
-      if (ok) {
-        cleanupAndUnlock();
-      } else {
+      isVerifying = true;
+      renderInner();
+      try {
+        const ok = await verifyPin(entered, security.pinHash, security.pinSalt, security.pinKdf);
+        if (ok) {
+          cleanupAndUnlock();
+          return;
+        }
         entered = '';
         guard.failedAttempts += 1;
         if (guard.failedAttempts >= 5) {
@@ -172,8 +177,10 @@ export function mountLockScreen(
           errorMsg = trLock(`密碼不正確（尚餘 ${left} 次機會）`, `Incorrect PIN (${left} attempt${left > 1 ? 's' : ''} left)`);
         }
         savePinGuard(guard);
-        renderInner();
+      } finally {
+        isVerifying = false;
       }
+      renderInner();
     }
   };
 

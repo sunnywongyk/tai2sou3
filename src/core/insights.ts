@@ -101,8 +101,15 @@ export interface TaxBucketItem {
   txCount: number;
 }
 
+export type TaxYearBasis = 'calendar' | 'hk_tax';
+
 export interface AnnualTaxAndClaimsSummary {
   year: number;
+  basis: TaxYearBasis;
+  rangeStart: string;
+  rangeEnd: string;
+  periodLabelZh: string;
+  periodLabelEn: string;
   totalIncomeHKD: number;
   totalExpenseHKD: number;
   totalDividendHKD: number;
@@ -112,15 +119,24 @@ export interface AnnualTaxAndClaimsSummary {
 
 /**
  * Summarizes annual Hong Kong tax-deductible items (TVC, VHIS, Charity, Mortgage/Loan Interest)
- * plus company reimbursement / AA claims totals for tax season and expense reporting.
+ * plus company reimbursement / AA claims totals.
+ * Supports both Calendar Year (Jan 1 - Dec 31) and HK IRD Assessment Year (Apr 1 - Mar 31, e.g. 2025/26).
  */
 export function computeAnnualTaxAndClaimsSummary(
   state: LedgerState,
-  year = new Date().getFullYear()
+  year = new Date().getFullYear(),
+  basis: TaxYearBasis = 'calendar'
 ): AnnualTaxAndClaimsSummary {
-  const prefix = `${year}-`;
+  const rangeStart = basis === 'hk_tax' ? `${year}-04-01` : `${year}-01-01`;
+  const rangeEnd = basis === 'hk_tax' ? `${year + 1}-03-31` : `${year}-12-31`;
+  const periodLabelZh =
+    basis === 'hk_tax' ? `${year}/${String(year + 1).slice(-2)} 課稅年度` : `${year} 公曆年`;
+  const periodLabelEn =
+    basis === 'hk_tax' ? `HK Tax Year ${year}/${String(year + 1).slice(-2)}` : `Calendar Year ${year}`;
+
   let totalIncomeHKD = 0;
-  let totalExpenseHKD = 0;
+  let grossExpenseHKD = 0;
+  let cardRefundsHKD = 0;
   let totalDividendHKD = 0;
 
   const bucketsMap: Record<TaxBucketItem['key'], TaxBucketItem> = {
@@ -132,11 +148,26 @@ export function computeAnnualTaxAndClaimsSummary(
     claims_settled: { key: 'claims_settled', labelZh: '年度已收回報銷／AA 總額', labelEn: 'Settled Reimbursements / AA', totalHKD: 0, txCount: 0 },
   };
 
-  const catTotals = new Map<string, { amountHKD: number; txCount: number }>();
+  const catGross = new Map<string, { amountHKD: number; txCount: number }>();
+  const catRefunds = new Map<string, number>();
+  const txById = new Map(state.transactions.map((t) => [t.id, t]));
+
+  const addCatSpend = (cat: string, amt: number, countDelta: number) => {
+    const k = String(cat || '其他').split('·')[0].trim() || '其他';
+    const cur = catGross.get(k) || { amountHKD: 0, txCount: 0 };
+    cur.amountHKD = financeMoney(cur.amountHKD + amt);
+    cur.txCount += countDelta;
+    catGross.set(k, cur);
+  };
 
   for (const tx of state.transactions) {
-    if (!String(tx.date || '').startsWith(prefix)) continue;
+    const d = String(tx.date || '').slice(0, 10);
+    if (!d || d < rangeStart || d > rangeEnd) continue;
     if (tx.excludeFromStats) continue;
+    const includeCsv = state.generalSettings.includeCsvInSummary !== false;
+    const isCsv = tx.importSource === 'CSV';
+    const isFinancialValid = (!tx._nonFinancial && !tx.importSource) || (isCsv && includeCsv);
+    if (!isFinancialValid) continue;
 
     if (tx.type === 'transfer' && Number(tx.loanInterestHKD || 0) > 0) {
       bucketsMap.mortgage_interest.totalHKD = financeMoney(
@@ -151,8 +182,30 @@ export function computeAnnualTaxAndClaimsSummary(
       continue;
     }
 
-    if (tx.type === 'income' && !String(tx.accountRef || '').startsWith('card:')) {
-      totalIncomeHKD = financeMoney(totalIncomeHKD + tx.amountHKD);
+    if (tx.type === 'income') {
+      if (String(tx.accountRef || '').startsWith('card:')) {
+        const refAmt = Number(tx.amountHKD || 0);
+        cardRefundsHKD = financeMoney(cardRefundsHKD + refAmt);
+        const orig = tx.refundOfTxId ? txById.get(tx.refundOfTxId) : undefined;
+        if (orig && orig.type === 'expense') {
+          if (Array.isArray(orig.splits) && orig.splits.length > 0) {
+            const splitSum = orig.splits.reduce((s, sp) => s + Math.max(0, Number(sp.amountHKD || 0)), 0);
+            const scale = splitSum > 0 ? refAmt / splitSum : 0;
+            for (const sp of orig.splits) {
+              const spCat = String(sp.category || '其他').split('·')[0].trim() || '其他';
+              catRefunds.set(spCat, financeMoney((catRefunds.get(spCat) || 0) + financeMoney(sp.amountHKD * scale)));
+            }
+          } else {
+            const origCat = String(orig.category || '其他').split('·')[0].trim() || '其他';
+            catRefunds.set(origCat, financeMoney((catRefunds.get(origCat) || 0) + refAmt));
+          }
+        } else {
+          const refCat = String(tx.category || '其他').split('·')[0].trim() || '其他';
+          catRefunds.set(refCat, financeMoney((catRefunds.get(refCat) || 0) + refAmt));
+        }
+      } else {
+        totalIncomeHKD = financeMoney(totalIncomeHKD + tx.amountHKD);
+      }
       continue;
     }
 
@@ -160,12 +213,34 @@ export function computeAnnualTaxAndClaimsSummary(
 
     const hay = `${tx.title || ''} ${tx.category || ''} ${tx.subcategory || ''} ${tx.note || ''} ${(tx.tags || []).join(' ')}`.toLowerCase();
     const gross = Number(tx.amountHKD || 0);
-    totalExpenseHKD = financeMoney(totalExpenseHKD + getPersonalExpenseHKD(tx));
 
-    const curCat = catTotals.get(tx.category || '其他') || { amountHKD: 0, txCount: 0 };
-    curCat.amountHKD = financeMoney(curCat.amountHKD + getPersonalExpenseHKD(tx));
-    curCat.txCount++;
-    catTotals.set(tx.category || '其他', curCat);
+    // Track claims buckets regardless of hideReimbursableFromBudget
+    const peerShare = Number(tx.splitPeerShareHKD || 0);
+    if (peerShare > 0) {
+      const b = tx.splitSettled ? bucketsMap.claims_settled : bucketsMap.claims_pending;
+      b.totalHKD = financeMoney(b.totalHKD + peerShare);
+      b.txCount++;
+    } else if (tx.reimbursable) {
+      const b = tx.reimbursed ? bucketsMap.claims_settled : bucketsMap.claims_pending;
+      b.totalHKD = financeMoney(b.totalHKD + gross);
+      b.txCount++;
+    }
+
+    // Personal spend & category breakdown respect isTxCountedInSummary + split categories
+    if (isTxCountedInSummary(state, tx)) {
+      const personalAmt = getPersonalExpenseHKD(tx);
+      grossExpenseHKD = financeMoney(grossExpenseHKD + personalAmt);
+      if (Array.isArray(tx.splits) && tx.splits.length > 0) {
+        const splitSum = tx.splits.reduce((s, sp) => s + Math.max(0, Number(sp.amountHKD || 0)), 0);
+        const scale = splitSum > 0 ? personalAmt / splitSum : 0;
+        for (const sp of tx.splits) {
+          const spAmt = financeMoney(Math.max(0, Number(sp.amountHKD || 0)) * scale);
+          if (spAmt > 0) addCatSpend(sp.category, spAmt, 1);
+        }
+      } else {
+        addCatSpend(tx.category || '其他', personalAmt, 1);
+      }
+    }
 
     if (/tvc|qdap|自願性供款|扣稅年金|延期年金/.test(hay)) {
       bucketsMap.tvc.totalHKD = financeMoney(bucketsMap.tvc.totalHKD + gross);
@@ -179,25 +254,25 @@ export function computeAnnualTaxAndClaimsSummary(
       bucketsMap.charity.totalHKD = financeMoney(bucketsMap.charity.totalHKD + gross);
       bucketsMap.charity.txCount++;
     }
-
-    const peerShare = Number(tx.splitPeerShareHKD || 0);
-    if (peerShare > 0) {
-      const b = tx.splitSettled ? bucketsMap.claims_settled : bucketsMap.claims_pending;
-      b.totalHKD = financeMoney(b.totalHKD + peerShare);
-      b.txCount++;
-    } else if (tx.reimbursable) {
-      const b = tx.reimbursed ? bucketsMap.claims_settled : bucketsMap.claims_pending;
-      b.totalHKD = financeMoney(b.totalHKD + gross);
-      b.txCount++;
-    }
   }
 
-  const categoryTotals = [...catTotals.entries()]
-    .map(([category, v]) => ({ category, amountHKD: v.amountHKD, txCount: v.txCount }))
+  const totalExpenseHKD = Math.max(0, financeMoney(grossExpenseHKD - cardRefundsHKD));
+  const categoryTotals = [...catGross.entries()]
+    .map(([category, v]) => ({
+      category,
+      amountHKD: Math.max(0, financeMoney(v.amountHKD - (catRefunds.get(category) || 0))),
+      txCount: v.txCount,
+    }))
+    .filter((c) => c.amountHKD > 0)
     .sort((a, b) => b.amountHKD - a.amountHKD);
 
   return {
     year,
+    basis,
+    rangeStart,
+    rangeEnd,
+    periodLabelZh,
+    periodLabelEn,
     totalIncomeHKD,
     totalExpenseHKD,
     totalDividendHKD,
@@ -208,14 +283,19 @@ export function computeAnnualTaxAndClaimsSummary(
 
 export function exportAnnualTaxSummaryCsv(summary: AnnualTaxAndClaimsSummary): string {
   const esc = (v: unknown) => {
-    const s = String(v ?? '');
+    let s = String(v ?? '');
+    const isNumericLiteral = /^[+-]?\d+(?:\.\d+)?$/.test(s.trim());
+    if (!isNumericLiteral && /^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines: string[] = [
     ['項目類別', '名稱', '筆數', '港幣總額 (HKD)'].map(esc).join(','),
-    ['年度概覽', `${summary.year} 年總收入（含股息）`, '', summary.totalIncomeHKD.toFixed(2)].map(esc).join(','),
-    ['年度概覽', `${summary.year} 年總個人支出`, '', summary.totalExpenseHKD.toFixed(2)].map(esc).join(','),
-    ['年度概覽', `${summary.year} 年累計股息`, '', summary.totalDividendHKD.toFixed(2)].map(esc).join(','),
+    ['報稅期間', `${summary.periodLabelZh} (${summary.rangeStart} ～ ${summary.rangeEnd})`, '', ''].map(esc).join(','),
+    ['年度概覽', `${summary.periodLabelZh} 總收入（含股息）`, '', summary.totalIncomeHKD.toFixed(2)].map(esc).join(','),
+    ['年度概覽', `${summary.periodLabelZh} 總個人支出（已扣退款）`, '', summary.totalExpenseHKD.toFixed(2)].map(esc).join(','),
+    ['年度概覽', `${summary.periodLabelZh} 累計股息`, '', summary.totalDividendHKD.toFixed(2)].map(esc).join(','),
     ...summary.buckets.map((b) => ['香港扣稅／報銷', b.labelZh, b.txCount, b.totalHKD.toFixed(2)].map(esc).join(',')),
     ...summary.categoryTotals.map((c) => ['支出分類年度總計', c.category, c.txCount, c.amountHKD.toFixed(2)].map(esc).join(',')),
   ];

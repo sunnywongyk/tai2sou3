@@ -86,8 +86,9 @@ export async function inspectAndImportVault(
   const rawAtt = innerParsed?.attachments;
   const attachments: Record<string, string> = {};
   if (rawAtt && typeof rawAtt === 'object' && !Array.isArray(rawAtt)) {
+    const SAFE_IMAGE_DATA_URL = /^data:image\/(webp|png|jpe?g|gif);base64,/i;
     for (const [k, v] of Object.entries(rawAtt as Record<string, unknown>)) {
-      if (typeof v === 'string' && v.startsWith('data:image/')) {
+      if (typeof v === 'string' && SAFE_IMAGE_DATA_URL.test(v)) {
         attachments[k] = v;
       }
     }
@@ -140,11 +141,38 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
   }
   merged.tombstoneTxIds = tombstones;
 
+  // Combine entity tombstones up front so deleted accounts, cards & schedules never resurrect
+  const entityTombstones: Record<string, string> = { ...(merged.entityTombstones || {}) };
+  for (const [key, ts] of Object.entries(incomingState.entityTombstones || {})) {
+    if (!entityTombstones[key] || ts > entityTombstones[key]) {
+      entityTombstones[key] = ts;
+    }
+  }
+  merged.entityTombstones = entityTombstones;
+
+  // Prune any locally present account or card tombstoned more recently on incoming device
+  merged.accounts = merged.accounts.filter((a) => {
+    const tomb = entityTombstones[`acc:${a.id}`];
+    return !(tomb && tomb >= (a.updatedAt || ''));
+  });
+  merged.financeEngine.base.accounts = merged.financeEngine.base.accounts.filter((b) =>
+    merged.accounts.some((a) => a.id === b.id)
+  );
+  merged.creditCards = merged.creditCards.filter((c) => {
+    const tomb = entityTombstones[`card:${c.id}`];
+    return !(tomb && tomb >= (c.updatedAt || ''));
+  });
+  merged.financeEngine.base.creditCards = merged.financeEngine.base.creditCards.filter((b) =>
+    merged.creditCards.some((c) => c.id === b.id)
+  );
+
   // Merge accounts & base snapshots (add new accounts + LWW metadata sync for existing accounts)
   let addedAccounts = 0;
   const localAccMap = new Map(merged.accounts.map((a) => [a.id, a]));
   const localBaseAccIds = new Set(merged.financeEngine.base.accounts.map((a) => a.id));
   for (const acc of incomingState.accounts) {
+    const accTomb = entityTombstones[`acc:${acc.id}`];
+    if (accTomb && accTomb >= (acc.updatedAt || '')) continue;
     const existing = localAccMap.get(acc.id);
     if (!existing) {
       const cloned = JSON.parse(JSON.stringify(acc));
@@ -182,6 +210,8 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
   const localCardMap = new Map(merged.creditCards.map((c) => [c.id, c]));
   const localBaseCardIds = new Set(merged.financeEngine.base.creditCards.map((c) => c.id));
   for (const card of incomingState.creditCards) {
+    const cardTomb = entityTombstones[`card:${card.id}`];
+    if (cardTomb && cardTomb >= (card.updatedAt || '')) continue;
     const existing = localCardMap.get(card.id);
     if (!existing) {
       const cloned = JSON.parse(JSON.stringify(card));
@@ -257,15 +287,6 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
   merged.transactions = Array.from(txMap.values()).sort(
     (a, b) => (b.date || '').localeCompare(a.date || '') || Number(b._financeSeq || 0) - Number(a._financeSeq || 0)
   );
-
-  // Merge entity tombstones (latest deletion timestamp wins per entity key)
-  const entityTombstones: Record<string, string> = { ...(merged.entityTombstones || {}) };
-  for (const [key, ts] of Object.entries(incomingState.entityTombstones || {})) {
-    if (!entityTombstones[key] || ts > entityTombstones[key]) {
-      entityTombstones[key] = ts;
-    }
-  }
-  merged.entityTombstones = entityTombstones;
 
   // LWW merge by id + tombstone awareness for recurring, installments, quick templates & sinking funds
   const lwwMergeById = <T extends { id: string; updatedAt?: string }>(

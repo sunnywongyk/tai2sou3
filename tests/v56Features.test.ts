@@ -98,9 +98,9 @@ describe('v5.6 Pack G — Storage Safety, CSV Live Preview, Sync & Capacitor Lif
     const remote = structuredClone(local);
 
     // Local updates budget newer than remote
-    local.budgets.monthlyTotalHKD = 22000;
+    local.budgets.monthlyTotal = 22000;
     local.budgets.updatedAt = '2026-05-10T10:00:00.000Z';
-    remote.budgets.monthlyTotalHKD = 18000;
+    remote.budgets.monthlyTotal = 18000;
     remote.budgets.updatedAt = '2026-05-01T10:00:00.000Z';
 
     // Remote pauses a recurring schedule with a newer timestamp
@@ -164,7 +164,7 @@ describe('v5.6 Pack G — Storage Safety, CSV Live Preview, Sync & Capacitor Lif
     }
 
     const { merged } = mergeVaultStates(local, remote);
-    expect(merged.budgets.monthlyTotalHKD).toBe(22000);
+    expect(merged.budgets.monthlyTotal).toBe(22000);
     expect(merged.recurringTransactions.find((r) => r.id === recId)?.paused).toBe(true);
     expect(merged.recurringTransactions.find((r) => r.id === deletedRecId)).toBeUndefined();
     expect(merged.quickTemplates.some((q) => q.id === 'tpl_remote_coffee')).toBe(true);

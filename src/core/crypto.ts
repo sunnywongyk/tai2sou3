@@ -121,7 +121,11 @@ export async function decryptVaultPayload(envelope: EncryptedVaultEnvelope, pass
   const salt = base64ToBytes(envelope.saltB64);
   const iv = base64ToBytes(envelope.ivB64);
   const ciphertext = base64ToBytes(envelope.ciphertextB64);
-  const key = await deriveAesKey(passphrase, salt, envelope.iterations || PBKDF2_ITERATIONS);
+  const rawIterations = Number(envelope.iterations || PBKDF2_ITERATIONS);
+  if (!Number.isInteger(rawIterations) || rawIterations < 10_000 || rawIterations > 2_000_000) {
+    throw new Error('加密備份的 PBKDF2 參數異常，已拒絕解密以防安全風險');
+  }
+  const key = await deriveAesKey(passphrase, salt, rawIterations);
   let plainBuf: ArrayBuffer;
   try {
     plainBuf = await crypto.subtle.decrypt(

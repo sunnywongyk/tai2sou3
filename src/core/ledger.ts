@@ -373,6 +373,7 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
       categories: { ...(payload?.budgets?.categories || {}) },
       rolloverCategories: { ...(payload?.budgets?.rolloverCategories || {}) },
       sinkingFunds: Array.isArray(payload?.budgets?.sinkingFunds) ? payload.budgets.sinkingFunds : [],
+      ...(payload?.budgets?.updatedAt ? { updatedAt: String(payload.budgets.updatedAt) } : {}),
     },
     fxRates: { ...DEFAULT_FX_RATES, ...(payload?.fxRates || {}) },
     fxManualOverrides: { ...(payload?.fxManualOverrides || {}) },
@@ -422,13 +423,17 @@ function accountUnitsFromHKD(
   state: LedgerState,
   amountHKD: number,
   acc: Account,
-  explicitUnits?: number | null
+  explicitUnits?: number | null,
+  lockedAccountFxRate?: number | null
 ): number {
   if (explicitUnits != null && Number.isFinite(Number(explicitUnits)) && Number(explicitUnits) >= 0) {
     return financeMoney(explicitUnits);
   }
   const ccy = accountCurrency(acc);
   if (ccy === 'HKD') return financeMoney(amountHKD);
+  if (lockedAccountFxRate != null && Number.isFinite(Number(lockedAccountFxRate)) && Number(lockedAccountFxRate) > 0) {
+    return financeMoney(amountHKD / Number(lockedAccountFxRate));
+  }
   const fx = getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides);
   if (!(fx > 0)) throw new Error(`缺少戶口貨幣 ${ccy} 的有效匯率`);
   return financeMoney(amountHKD / fx);
@@ -529,7 +534,7 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         }
         let units: number;
         try {
-          units = accountUnitsFromHKD(state, amount, a, tx.accountAmount);
+          units = accountUnitsFromHKD(state, amount, a, tx.accountAmount, tx.accountFxRate);
         } catch (err) {
           tx._financeError = (err as Error).message;
           return;
@@ -541,15 +546,21 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         a.balance = Math.max(0, financeMoney(a.balance + (tx.type === 'expense' ? units : -units)));
         return;
       }
+      const accCcy = accountCurrency(a);
+      const txOrigCcy = String(tx.originalCurrency || 'HKD').trim().toUpperCase();
+      const sameCcyUnits =
+        tx.accountAmount == null && txOrigCcy === accCcy && Number(tx.originalAmount || 0) > 0 && !(Number(tx.rebateOffset || 0) > 0)
+          ? financeMoney(tx.originalAmount)
+          : tx.accountAmount;
       let units: number;
       try {
-        units = accountUnitsFromHKD(state, amount, a, tx.accountAmount);
+        units = accountUnitsFromHKD(state, amount, a, sameCcyUnits, tx.accountFxRate);
       } catch (err) {
         tx._financeError = (err as Error).message;
         return;
       }
-      tx.accountCurrency = accountCurrency(a);
-      tx.accountFxRate = tx.accountFxRate || getCurrencyRate(accountCurrency(a), state.fxRates, state.fxManualOverrides);
+      tx.accountCurrency = accCcy;
+      tx.accountFxRate = tx.accountFxRate || getCurrencyRate(accCcy, state.fxRates, state.fxManualOverrides);
       tx.accountAmount = units;
       a.balance = financeMoney(a.balance + (tx.type === 'expense' ? -units : units));
     }
@@ -586,7 +597,8 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         tx._financeError = '貸款本金與利息總和必須等於還款總額';
         return;
       }
-      const principalLoanUnits = accountUnitsFromHKD(state, principalHKD, to, null);
+      const lockedLoanFx = toUnits > 0 ? amount / toUnits : tx.accountFxRate;
+      const principalLoanUnits = accountUnitsFromHKD(state, principalHKD, to, null, lockedLoanFx);
       if (principalLoanUnits > to.balance + 0.005) {
         tx._financeError = '償還本金不可超過貸款結欠';
         return;
@@ -608,7 +620,7 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
     }
     let fromUnits: number;
     try {
-      fromUnits = accountUnitsFromHKD(state, amount, from, tx.fromAmount);
+      fromUnits = accountUnitsFromHKD(state, amount, from, tx.fromAmount, tx.accountFxRate);
     } catch (err) {
       tx._financeError = (err as Error).message;
       return;
@@ -638,7 +650,7 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
     c.unbilledAmount = financeMoney(c.unbilledAmount + amount);
     let destUnits: number;
     try {
-      destUnits = accountUnitsFromHKD(state, netCash, destination, tx.destinationAmount);
+      destUnits = accountUnitsFromHKD(state, netCash, destination, tx.destinationAmount, tx.accountFxRate);
     } catch (err) {
       tx._financeError = (err as Error).message;
       return;
@@ -670,7 +682,18 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       const totalHKD = financeMoney(totalOrig * fx);
       tx.amountHKD = totalHKD;
       if (a) {
-        const cashUnits = accountUnitsFromHKD(state, totalHKD, a, null);
+        const accCcy = accountCurrency(a);
+        const explicitCashUnits = accCcy === ccy ? financeMoney(totalOrig) : tx.accountAmount;
+        let cashUnits: number;
+        try {
+          cashUnits = accountUnitsFromHKD(state, totalHKD, a, explicitCashUnits, tx.accountFxRate);
+        } catch (err) {
+          tx._financeError = (err as Error).message;
+          return;
+        }
+        tx.accountCurrency = accCcy;
+        tx.accountFxRate = tx.accountFxRate || (accCcy === ccy ? fx : getCurrencyRate(accCcy, state.fxRates, state.fxManualOverrides));
+        tx.accountAmount = cashUnits;
         a.balance = financeMoney(a.balance - cashUnits);
       }
       if (!h) {
@@ -723,7 +746,18 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       const netProceedsHKD = financeMoney(netProceedsOrig * fx);
       tx.amountHKD = netProceedsHKD;
       if (a) {
-        const cashUnits = accountUnitsFromHKD(state, netProceedsHKD, a, null);
+        const accCcy = accountCurrency(a);
+        const explicitCashUnits = accCcy === ccy ? financeMoney(netProceedsOrig) : tx.accountAmount;
+        let cashUnits: number;
+        try {
+          cashUnits = accountUnitsFromHKD(state, netProceedsHKD, a, explicitCashUnits, tx.accountFxRate);
+        } catch (err) {
+          tx._financeError = (err as Error).message;
+          return;
+        }
+        tx.accountCurrency = accCcy;
+        tx.accountFxRate = tx.accountFxRate || (accCcy === ccy ? fx : getCurrencyRate(accCcy, state.fxRates, state.fxManualOverrides));
+        tx.accountAmount = cashUnits;
         a.balance = financeMoney(a.balance + cashUnits);
       }
       const sellFraction = Math.min(1, shares / h.shares);
@@ -770,8 +804,20 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
     state.totalDividendHKD = financeMoney(state.totalDividendHKD + netHKD);
     const accId = String(tx.accountId || accIdFromRef(tx.accountRef) || '');
     const a = accId ? findAcc(accId) : undefined;
+    const netDivOrig = netOrig > 0 ? netOrig : netHKD / fx;
     if (a) {
-      const cashUnits = accountUnitsFromHKD(state, netHKD, a, null);
+      const accCcy = accountCurrency(a);
+      const explicitCashUnits = accCcy === ccy ? financeMoney(netDivOrig) : tx.accountAmount;
+      let cashUnits: number;
+      try {
+        cashUnits = accountUnitsFromHKD(state, netHKD, a, explicitCashUnits, tx.accountFxRate);
+      } catch (err) {
+        tx._financeError = (err as Error).message;
+        return;
+      }
+      tx.accountCurrency = accCcy;
+      tx.accountFxRate = tx.accountFxRate || (accCcy === ccy ? fx : getCurrencyRate(accCcy, state.fxRates, state.fxManualOverrides));
+      tx.accountAmount = cashUnits;
       a.balance = financeMoney(a.balance + cashUnits);
     }
     const h = findHoldingSlot(state.holdings, ticker, accId);
@@ -927,12 +973,43 @@ function restoreFromBaseOrCheckpoint(
  */
 export function rebuildFinanceState(state: LedgerState, dirtyFromDate?: string): { ok: boolean; error?: string } {
   ensureFinanceEngine(state);
+
+  // Preserve latest live / manually updated stock market prices so full reloads or backdated edits
+  // never overwrite currentPrice / prevClose / quoteUpdatedAt back to historical trade prices.
+  const preservedQuotes = new Map<
+    string,
+    { currentPrice: number; prevClose?: number; quoteUpdatedAt?: string; updatedAt?: string }
+  >();
+  for (const h of state.holdings || []) {
+    const quoteTs = h.quoteUpdatedAt || h.updatedAt || '';
+    if (quoteTs && Number(h.currentPrice) > 0) {
+      const slotKey = `${normalizeTicker(h.ticker)}|${String(h.accountId || '')}`;
+      preservedQuotes.set(slotKey, {
+        currentPrice: h.currentPrice,
+        prevClose: h.prevClose,
+        quoteUpdatedAt: h.quoteUpdatedAt,
+        updatedAt: h.updatedAt,
+      });
+    }
+  }
+
   const events = state.transactions
     .filter((tx) => tx._financeEngineVersion === 1)
     .sort((a, b) => {
       const cmp = String(a.date || '').localeCompare(String(b.date || ''));
       return cmp || Number(a._financeSeq || 0) - Number(b._financeSeq || 0);
     });
+
+  // Track latest stock-price-setting event timestamp per holding slot
+  const latestStockEventTs = new Map<string, string>();
+  for (const ev of events) {
+    if (ev.type === 'stock' || ev.type === 'holding_adjustment') {
+      const slotKey = `${normalizeTicker(ev.ticker || '')}|${String(ev.accountId || (String(ev.accountRef || '').startsWith('acc:') ? String(ev.accountRef).slice(4) : '') || '')}`;
+      const ts = ev.updatedAt || ev.createdAt || '';
+      const prev = latestStockEventTs.get(slotKey) || '';
+      if (ts > prev) latestStockEventTs.set(slotKey, ts);
+    }
+  }
 
   // Always start replay at or before the 1st of dirtyFromDate's month so same-month monthlyCap rewards stay exact
   const dirtyMonthStart = dirtyFromDate ? `${dirtyFromDate.slice(0, 7)}-01` : undefined;
@@ -977,6 +1054,21 @@ export function rebuildFinanceState(state: LedgerState, dirtyFromDate?: string):
       return { ok: false, error: tx._financeError };
     }
     currentMonthEvents.push(tx);
+  }
+
+  // Re-apply preserved live/manual quotes if they are newer than the latest trade/adjustment on that slot
+  for (const h of state.holdings || []) {
+    const slotKey = `${normalizeTicker(h.ticker)}|${String(h.accountId || '')}`;
+    const saved = preservedQuotes.get(slotKey);
+    if (!saved) continue;
+    const savedTs = saved.quoteUpdatedAt || saved.updatedAt || '';
+    const evTs = latestStockEventTs.get(slotKey) || '';
+    if (savedTs && (!evTs || savedTs >= evTs)) {
+      h.currentPrice = saved.currentPrice;
+      if (saved.prevClose != null) h.prevClose = saved.prevClose;
+      if (saved.quoteUpdatedAt) h.quoteUpdatedAt = saved.quoteUpdatedAt;
+      if (saved.updatedAt) h.updatedAt = saved.updatedAt;
+    }
   }
 
   // Keep last 24 monthly checkpoints to bound storage overhead
@@ -1072,6 +1164,7 @@ export function editTransaction(
 
   const backup = deepClone(state);
   const oldDate = tx.date;
+  const origAccountRef = tx.accountRef;
   const newDate = patch.date ? safeDateISO(patch.date, '') : tx.date;
   if (!newDate) return { ok: false, error: '交易日期無效' };
 
@@ -1100,6 +1193,7 @@ export function editTransaction(
   if (patch.reconciled != null) tx.reconciled = patch.reconciled;
   if (patch.reimbursable != null) tx.reimbursable = patch.reimbursable;
   if (patch.reimbursed != null) tx.reimbursed = patch.reimbursed;
+  tx.updatedAt = new Date().toISOString();
   state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
   state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + 1;
 
@@ -1193,6 +1287,7 @@ export function editTransaction(
         tx.isCard = false;
         tx.accountName = acc.name;
         tx.accountAmount = null;
+        tx.accountFxRate = undefined;
         tx.rebateEarned = 0;
         tx.rebateRuleId = null;
       } else if (patch.accountRef.startsWith('card:') && tx.type === 'expense') {
@@ -1208,8 +1303,14 @@ export function editTransaction(
       }
     }
 
+    const financialMutated =
+      patch.amountHKD != null ||
+      patch.originalAmount != null ||
+      patch.txFxRate != null ||
+      patch.rebateOffset != null ||
+      tx.accountRef !== origAccountRef;
     if (String(tx.accountRef || '').startsWith('acc:')) {
-      tx.accountAmount = null; // Recompute cleanly during replay
+      if (financialMutated) tx.accountAmount = null; // Recompute only when amount/FX/source actually changed
     } else if (String(tx.accountRef || '').startsWith('card:') && tx.type === 'expense') {
       const card = state.creditCards.find((c) => c.id === String(tx.accountRef).slice(5));
       if (card) {
@@ -1242,17 +1343,21 @@ export function editTransaction(
       Object.assign(state, backup);
       return { ok: false, error: `套現金額必須大於手續費（$${fee.toFixed(2)}）` };
     }
+    if (patch.amountHKD != null) tx.destinationAmount = null;
     tx.amountHKD = newAmt;
     tx.netCashAmt = financeMoney(newAmt - fee);
-    tx.destinationAmount = null;
   } else if (tx.type === 'transfer') {
     if (!(newAmt > 0)) {
       Object.assign(state, backup);
       return { ok: false, error: '轉帳金額必須大於零' };
     }
+    if (patch.amountHKD != null) tx.fromAmount = null;
     tx.amountHKD = newAmt;
-    tx.fromAmount = null;
-    tx.toAmount = patch.toAmount != null && patch.toAmount > 0 ? financeMoney(patch.toAmount) : null;
+    if (patch.toAmount != null && patch.toAmount > 0) {
+      tx.toAmount = financeMoney(patch.toAmount);
+    } else if (patch.amountHKD != null) {
+      tx.toAmount = null;
+    }
     if (patch.loanInterestHKD != null) {
       tx.loanInterestHKD = Math.max(0, financeMoney(patch.loanInterestHKD));
       tx.loanPrincipalHKD = financeMoney(newAmt - tx.loanInterestHKD);
@@ -1262,12 +1367,14 @@ export function editTransaction(
       Object.assign(state, backup);
       return { ok: false, error: '還款金額必須大於零' };
     }
+    if (patch.amountHKD != null) tx.fromAmount = null;
     tx.amountHKD = newAmt;
-    tx.fromAmount = null;
   } else if (tx.type === 'stock') {
+    const stockChanged = patch.shares != null || patch.price != null || patch.feeOrig != null;
     if (patch.shares != null && patch.shares > 0) tx.shares = Number(patch.shares);
     if (patch.price != null && patch.price > 0) tx.price = Number(patch.price);
     if (patch.feeOrig != null && patch.feeOrig >= 0) tx.feeOrig = Number(patch.feeOrig);
+    if (stockChanged) tx.accountAmount = null;
   }
 
   const dirtyDate = oldDate < newDate ? oldDate : newDate;
@@ -1289,6 +1396,8 @@ export function softDeleteTransaction(
   const idx = state.transactions.findIndex((x) => x.id === txId);
   if (idx < 0) return { ok: false, error: '找不到此交易紀錄' };
   const tx = state.transactions[idx];
+  const lockErr = checkPeriodLockViolation(state, tx);
+  if (lockErr) return { ok: false, error: lockErr };
   const backup = deepClone(state);
   const removed = { ...deepClone(tx), deletedAt: new Date().toISOString() };
   state.transactions.splice(idx, 1);
@@ -1497,6 +1606,8 @@ export function deleteAccountSafely(state: LedgerState, accountId: string): { ok
   state.accounts = state.accounts.filter((a) => a.id !== accountId);
   state.financeEngine.base.accounts = state.financeEngine.base.accounts.filter((a) => a.id !== accountId);
   state.financeEngine.checkpoints = [];
+  if (!state.entityTombstones) state.entityTombstones = {};
+  state.entityTombstones[`acc:${accountId}`] = new Date().toISOString();
   return { ok: true };
 }
 
@@ -1514,6 +1625,8 @@ export function deleteCardSafely(state: LedgerState, cardId: string): { ok: bool
   state.creditCards = state.creditCards.filter((c) => c.id !== cardId);
   state.financeEngine.base.creditCards = state.financeEngine.base.creditCards.filter((c) => c.id !== cardId);
   state.financeEngine.checkpoints = [];
+  if (!state.entityTombstones) state.entityTombstones = {};
+  state.entityTombstones[`card:${cardId}`] = new Date().toISOString();
   return { ok: true };
 }
 
@@ -1757,15 +1870,20 @@ export function renameMainCategory(
   if (flow === 'income') state.customIncomeCategories = rebuilt;
   else state.customCategories = rebuilt;
 
+  const nowIso = new Date().toISOString();
   if (flow === 'expense') {
+    let budgetTouched = false;
     if (state.budgets.categories[from] != null) {
       state.budgets.categories[to] = state.budgets.categories[from];
       delete state.budgets.categories[from];
+      budgetTouched = true;
     }
     if (state.budgets.rolloverCategories?.[from]) {
       state.budgets.rolloverCategories[to] = true;
       delete state.budgets.rolloverCategories[from];
+      budgetTouched = true;
     }
+    if (budgetTouched) state.budgets.updatedAt = nowIso;
   }
 
   let updatedTxCount = 0;
@@ -1785,13 +1903,22 @@ export function renameMainCategory(
         }
       }
     }
-    if (changed) updatedTxCount++;
+    if (changed) {
+      tx.updatedAt = nowIso;
+      updatedTxCount++;
+    }
   }
   for (const r of state.recurringTransactions) {
-    if (r.flowType === flow && r.category === from) r.category = to;
+    if (r.flowType === flow && r.category === from) {
+      r.category = to;
+      r.updatedAt = nowIso;
+    }
   }
   for (const tpl of state.quickTemplates) {
-    if (tpl.flowType === flow && tpl.category === from) tpl.category = to;
+    if (tpl.flowType === flow && tpl.category === from) {
+      tpl.category = to;
+      tpl.updatedAt = nowIso;
+    }
   }
   return { ok: true, updatedTxCount };
 }

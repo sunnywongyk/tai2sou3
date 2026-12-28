@@ -1,9 +1,9 @@
 {
   "name": "tai2sou3-pwa",
   "private": true,
-  "version": "5.6.0",
+  "version": "5.6.1",
   "type": "module",
-  "description": "LookUp$ 睇數 v5.6 — 記賬．卡數．股票即時報價．定期與 MPF．精明揀卡．個人理財（離線 PWA & Capacitor 上架就緒）",
+  "description": "LookUp$ 睇數 v5.6.1 — 記賬．卡數．股票即時報價．定期與 MPF．精明揀卡．個人理財（離線 PWA & Capacitor 上架就緒）",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

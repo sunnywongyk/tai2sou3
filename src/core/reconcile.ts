@@ -417,7 +417,12 @@ export function importStatementCsv(
 }
 
 function csvCell(val: unknown): string {
-  const s = String(val ?? '');
+  let s = String(val ?? '');
+  // Neutralize Excel/Sheets CSV Formula Injection on non-numeric text starting with =, +, -, @, tab, or CR
+  const isNumericLiteral = /^[+-]?\d+(?:\.\d+)?$/.test(s.trim());
+  if (!isNumericLiteral && /^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
   if (/[",\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
