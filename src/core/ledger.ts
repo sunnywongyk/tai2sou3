@@ -1473,6 +1473,7 @@ export function settleInstallmentPlanEarly(
   plan.postedMonths = plan.totalMonths;
   plan.enabled = false;
   plan.nextDate = '';
+  plan.updatedAt = new Date().toISOString();
   return { ok: true, settledHKD: postLumpSum ? remHKD : 0 };
 }
 

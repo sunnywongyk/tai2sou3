@@ -258,7 +258,61 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
     (a, b) => (b.date || '').localeCompare(a.date || '') || Number(b._financeSeq || 0) - Number(a._financeSeq || 0)
   );
 
-  // Union merge recurring, installments, quick templates, accountGroups, sinking funds, tags, categories & stock names
+  // Merge entity tombstones (latest deletion timestamp wins per entity key)
+  const entityTombstones: Record<string, string> = { ...(merged.entityTombstones || {}) };
+  for (const [key, ts] of Object.entries(incomingState.entityTombstones || {})) {
+    if (!entityTombstones[key] || ts > entityTombstones[key]) {
+      entityTombstones[key] = ts;
+    }
+  }
+  merged.entityTombstones = entityTombstones;
+
+  // LWW merge by id + tombstone awareness for recurring, installments, quick templates & sinking funds
+  const lwwMergeById = <T extends { id: string; updatedAt?: string }>(
+    prefix: string,
+    localArr: T[],
+    incomingArr: T[]
+  ): T[] => {
+    const map = new Map<string, T>();
+    for (const item of localArr || []) {
+      const tomb = entityTombstones[`${prefix}:${item.id}`];
+      const stamp = item.updatedAt || '';
+      if (tomb && tomb >= stamp) continue;
+      map.set(item.id, JSON.parse(JSON.stringify(item)));
+    }
+    for (const inc of incomingArr || []) {
+      const tomb = entityTombstones[`${prefix}:${inc.id}`];
+      const incStamp = inc.updatedAt || '';
+      if (tomb && tomb >= incStamp) continue;
+      const existing = map.get(inc.id);
+      if (!existing) {
+        map.set(inc.id, JSON.parse(JSON.stringify(inc)));
+      } else {
+        const locStamp = existing.updatedAt || '';
+        if (incStamp && (!locStamp || incStamp > locStamp)) {
+          map.set(inc.id, JSON.parse(JSON.stringify(inc)));
+        }
+      }
+    }
+    return Array.from(map.values());
+  };
+
+  // LWW merge for monthly & category budgets
+  const incBudgetTs = incomingState.budgets?.updatedAt || '';
+  const locBudgetTs = merged.budgets?.updatedAt || '';
+  if (incBudgetTs && (!locBudgetTs || incBudgetTs > locBudgetTs)) {
+    merged.budgets.monthlyTotal = incomingState.budgets.monthlyTotal;
+    merged.budgets.categories = JSON.parse(JSON.stringify(incomingState.budgets.categories || {}));
+    merged.budgets.rolloverCategories = JSON.parse(JSON.stringify(incomingState.budgets.rolloverCategories || {}));
+    merged.budgets.updatedAt = incBudgetTs;
+  }
+
+  merged.recurringTransactions = lwwMergeById('rec', merged.recurringTransactions, incomingState.recurringTransactions);
+  merged.installmentPlans = lwwMergeById('inst', merged.installmentPlans, incomingState.installmentPlans);
+  merged.quickTemplates = lwwMergeById('tpl', merged.quickTemplates, incomingState.quickTemplates);
+  merged.budgets.sinkingFunds = lwwMergeById('sf', merged.budgets.sinkingFunds, incomingState.budgets.sinkingFunds);
+
+  // Union merge accountGroups, tags, categories & stock names
   const unionById = <T extends { id: string }>(a: T[], b: T[]): T[] => {
     const m = new Map(a.map((x) => [x.id, x]));
     for (const item of b) {
@@ -266,11 +320,7 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
     }
     return Array.from(m.values());
   };
-  merged.recurringTransactions = unionById(merged.recurringTransactions, incomingState.recurringTransactions);
-  merged.installmentPlans = unionById(merged.installmentPlans, incomingState.installmentPlans);
-  merged.quickTemplates = unionById(merged.quickTemplates, incomingState.quickTemplates);
   merged.accountGroups = unionById(merged.accountGroups || [], incomingState.accountGroups || []);
-  merged.budgets.sinkingFunds = unionById(merged.budgets.sinkingFunds, incomingState.budgets.sinkingFunds);
   merged.tags = [...new Set([...(merged.tags || []), ...(incomingState.tags || [])])];
   merged.customStockNames = { ...(incomingState.customStockNames || {}), ...(merged.customStockNames || {}) };
   for (const [cat, subs] of Object.entries(incomingState.customCategories || {})) {

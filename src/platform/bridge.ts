@@ -66,6 +66,17 @@ interface CapacitorPluginsLike {
     set?: (opts: { key: string; value: string }) => Promise<void>;
     configure?: (opts: { group?: string }) => Promise<void>;
   };
+  App?: {
+    addListener?: (
+      eventName: string,
+      cb: (event: { url?: string; canGoBack?: boolean }) => void
+    ) => Promise<{ remove: () => Promise<void> }> | { remove: () => void };
+    exitApp?: () => Promise<void>;
+  };
+  StatusBar?: {
+    setStyle?: (opts: { style: 'DARK' | 'LIGHT' | 'DEFAULT' }) => Promise<void>;
+    setBackgroundColor?: (opts: { color: string }) => Promise<void>;
+  };
 }
 
 interface WindowWithPlatform extends Window {
@@ -539,4 +550,66 @@ export async function syncNativeWidgetSnapshot(state: LedgerState): Promise<bool
     return false;
   }
 }
+
+/**
+ * Syncs native iOS/Android StatusBar foreground icon style and background color with resolved theme.
+ */
+export async function syncNativeStatusBar(resolvedTheme: 'light' | 'dark'): Promise<void> {
+  const win = typeof window !== 'undefined' ? (window as WindowWithPlatform) : null;
+  const sb = win?.Capacitor?.Plugins?.StatusBar;
+  if (!win?.Capacitor?.isNativePlatform?.() || !sb) return;
+  try {
+    await sb.setStyle?.({ style: resolvedTheme === 'dark' ? 'DARK' : 'LIGHT' });
+    await sb.setBackgroundColor?.({ color: resolvedTheme === 'dark' ? '#0f172a' : '#f8fafc' });
+  } catch {
+    // Ignore unsupported platform status bar calls
+  }
+}
+
+/**
+ * Registers Capacitor native App lifecycle listeners:
+ * 1) `appUrlOpen`: handles iOS WidgetKit (`lookup://?action=add`) and Siri AppIntents deep links when waking from background
+ * 2) `backButton`: handles Android hardware/gesture back button in layers (calculator -> sheet -> dashboard -> exit)
+ */
+export function registerCapacitorLifecycleHandlers(handlers: {
+  onDeepLinkUrl: (url: string) => void;
+  onBackButton: () => boolean;
+}): () => void {
+  const win = typeof window !== 'undefined' ? (window as WindowWithPlatform) : null;
+  const capApp = win?.Capacitor?.Plugins?.App;
+  if (!win?.Capacitor?.isNativePlatform?.() || !capApp?.addListener) {
+    return () => {};
+  }
+
+  const removers: Array<() => void> = [];
+  try {
+    const urlSub = capApp.addListener('appUrlOpen', (ev) => {
+      if (ev?.url) handlers.onDeepLinkUrl(ev.url);
+    });
+    if (urlSub && typeof (urlSub as Promise<{ remove: () => Promise<void> }>).then === 'function') {
+      void (urlSub as Promise<{ remove: () => Promise<void> }>).then((h) => removers.push(() => void h.remove()));
+    } else if (urlSub && 'remove' in urlSub) {
+      removers.push(() => urlSub.remove());
+    }
+
+    const backSub = capApp.addListener('backButton', () => {
+      const handled = handlers.onBackButton();
+      if (!handled) {
+        void capApp.exitApp?.();
+      }
+    });
+    if (backSub && typeof (backSub as Promise<{ remove: () => Promise<void> }>).then === 'function') {
+      void (backSub as Promise<{ remove: () => Promise<void> }>).then((h) => removers.push(() => void h.remove()));
+    } else if (backSub && 'remove' in backSub) {
+      removers.push(() => backSub.remove());
+    }
+  } catch {
+    // Ignore native plugin listener errors on non-native environments
+  }
+
+  return () => {
+    for (const r of removers) r();
+  };
+}
+
 

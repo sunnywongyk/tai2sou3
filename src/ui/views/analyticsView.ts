@@ -12,12 +12,17 @@ import {
   computeTagProjectSummary,
 } from '../../core/analytics.ts';
 import { computeCashflowForecast } from '../../core/forecast.ts';
+import { computeAnnualTaxAndClaimsSummary } from '../../core/insights.ts';
 import { computeNetWorthSummary, isFeatureEnabled } from '../../core/ledger.ts';
 import { escapeHtml, formatMoney, getLocalDateStr } from '../../core/money.ts';
-import { resolveLanguage, t } from '../../core/i18n.ts';
+import { resolveLanguage, t, tr } from '../../core/i18n.ts';
 import { svgIcon } from '../icons.ts';
 
-export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 30): string {
+export function renderAnalyticsView(
+  state: LedgerState,
+  forecastDays: 30 | 90 = 30,
+  taxYear = new Date().getFullYear()
+): string {
   const hide = state.hideBalance;
   const budgetEnabled = isFeatureEnabled(state, 'budget');
   const tagsEnabled = isFeatureEnabled(state, 'tags');
@@ -38,6 +43,7 @@ export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 
   const forecast = computeCashflowForecast(state, forecastDays);
   const burnRate = computeRecurringBurnRate(state);
   const assetAlloc = computeAssetAllocation(nw);
+  const taxSummary = computeAnnualTaxAndClaimsSummary(state, taxYear);
 
   let bodyHtml = '';
   if (tab === 'budget') {
@@ -262,33 +268,86 @@ export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 
       </div>
     `;
   } else {
+    const langForTax = resolveLanguage(state.generalSettings.language);
+    const curYear = new Date().getFullYear();
+    const yearOpts = [curYear, curYear - 1];
     bodyHtml = `
-      <div class="card stack-md">
-        <div class="row-between">
-          <h2 class="section-title">標籤專案與代墊報銷追蹤</h2>
-          <span class="badge accent">已過濾非財務項目</span>
+      <div class="stack-md">
+        <div class="card stack-md">
+          <div class="row-between">
+            <h2 class="section-title">標籤專案與代墊報銷追蹤</h2>
+            <span class="badge accent">已過濾非財務項目</span>
+          </div>
+          ${
+            tags.length === 0
+              ? `<div class="empty-inline">暫無帶標籤的交易紀錄。</div>`
+              : `<div class="stack-sm">
+                  ${tags
+                    .map(
+                      (tg) => `
+                    <div class="row-between" style="padding:10px 0;border-bottom:1px solid var(--border-subtle)">
+                      <div>
+                        <button type="button" class="btn btn-sm btn-secondary" data-filter-tag="${escapeHtml(tg.tag)}">#${escapeHtml(tg.tag)} (${tg.count} 筆)</button>
+                        ${tg.pendingReimburseHKD > 0 ? `<span class="badge warning" style="margin-left:6px">待報銷 ${formatMoney(tg.pendingReimburseHKD, { hideBalance: hide })}</span>` : ''}
+                      </div>
+                      <div class="tabular-nums" style="text-align:right;font-size:13px">
+                        <div>支 <strong>${formatMoney(tg.expense, { hideBalance: hide })}</strong> · 收 <strong>${formatMoney(tg.income, { hideBalance: hide })}</strong></div>
+                        <div class="muted">淨額 ${formatMoney(tg.net, { showSign: true, hideBalance: hide })}</div>
+                      </div>
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+          }
         </div>
-        ${
-          tags.length === 0
-            ? `<div class="empty-inline">暫無帶標籤的交易紀錄。</div>`
-            : `<div class="stack-sm">
-                ${tags
+
+        <div class="card stack-md">
+          <div class="row-between" style="flex-wrap:wrap;gap:8px">
+            <div>
+              <h2 class="section-title">${tr(langForTax, `香港年度報稅與報銷匯總（${taxYear} 年）`, `HK Annual Tax & Claims Summary (${taxYear})`)}</h2>
+              <div class="muted" style="font-size:11.5px;margin-top:2px">${tr(langForTax, '自動辨識 TVC／扣稅年金、VHIS 自願醫保、慈善捐款、按揭利息及年度報銷總額。', 'Auto-detects MPF TVC, VHIS, approved charity, loan interest, and claims totals.')}</div>
+            </div>
+            <div class="row-gap" style="gap:6px">
+              <div class="seg-tabs">
+                ${yearOpts
                   .map(
-                    (tg) => `
-                  <div class="row-between" style="padding:10px 0;border-bottom:1px solid var(--border-subtle)">
-                    <div>
-                      <button type="button" class="btn btn-sm btn-secondary" data-filter-tag="${escapeHtml(tg.tag)}">#${escapeHtml(tg.tag)} (${tg.count} 筆)</button>
-                      ${tg.pendingReimburseHKD > 0 ? `<span class="badge warning" style="margin-left:6px">待報銷 ${formatMoney(tg.pendingReimburseHKD, { hideBalance: hide })}</span>` : ''}
-                    </div>
-                    <div class="tabular-nums" style="text-align:right;font-size:13px">
-                      <div>支 <strong>${formatMoney(tg.expense, { hideBalance: hide })}</strong> · 收 <strong>${formatMoney(tg.income, { hideBalance: hide })}</strong></div>
-                      <div class="muted">淨額 ${formatMoney(tg.net, { showSign: true, hideBalance: hide })}</div>
-                    </div>
-                  </div>`
+                    (y) =>
+                      `<button type="button" class="seg-tab ${taxYear === y ? 'active' : ''}" data-tax-year="${y}">${y}</button>`
                   )
                   .join('')}
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" data-action="export-tax-csv">${svgIcon('download', 'xs')}<span>匯出報稅／報銷 CSV</span></button>
+            </div>
+          </div>
+          <div class="grid-3" style="gap:8px">
+            <div style="padding:10px 12px;border-radius:10px;background:var(--bg-surface-muted)">
+              <div class="muted" style="font-size:11px">${tr(langForTax, '年度總收入（含股息）', 'Annual Income')}</div>
+              <strong class="tabular-nums" style="font-size:15px;color:var(--positive)">${formatMoney(taxSummary.totalIncomeHKD, { hideBalance: hide })}</strong>
+            </div>
+            <div style="padding:10px 12px;border-radius:10px;background:var(--bg-surface-muted)">
+              <div class="muted" style="font-size:11px">${tr(langForTax, '年度個人總支出', 'Annual Personal Spend')}</div>
+              <strong class="tabular-nums" style="font-size:15px">${formatMoney(taxSummary.totalExpenseHKD, { hideBalance: hide })}</strong>
+            </div>
+            <div style="padding:10px 12px;border-radius:10px;background:var(--bg-surface-muted)">
+              <div class="muted" style="font-size:11px">${tr(langForTax, '年度股息入帳', 'Annual Dividends')}</div>
+              <strong class="tabular-nums" style="font-size:15px;color:var(--positive)">${formatMoney(taxSummary.totalDividendHKD, { hideBalance: hide })}</strong>
+            </div>
+          </div>
+          <div class="stack-sm">
+            ${taxSummary.buckets
+              .map(
+                (b) => `
+              <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:13px">
+                <div>
+                  <strong>${escapeHtml(tr(langForTax, b.labelZh, b.labelEn))}</strong>
+                  <span class="muted" style="margin-left:6px">${b.txCount} ${tr(langForTax, '筆', 'tx')}</span>
+                </div>
+                <strong class="tabular-nums">${formatMoney(b.totalHKD, { hideBalance: hide })}</strong>
               </div>`
-        }
+              )
+              .join('')}
+          </div>
+        </div>
       </div>
     `;
   }
@@ -309,7 +368,10 @@ export function renderAnalyticsView(state: LedgerState, forecastDays: 30 | 90 = 
       <div class="stack-sm">
         <div class="row-between" style="flex-wrap:wrap;gap:8px">
           <h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(t(lang, 'analyticsTitle'))}</h1>
-          ${pdfReportEnabled ? `<button type="button" class="btn btn-sm btn-secondary" data-action="print-pdf-report">${svgIcon('printer', 'xs')}<span>${escapeHtml(t(lang, 'printPdfBtn'))}</span></button>` : ''}
+          <div class="row-gap" style="gap:6px">
+            <button type="button" class="btn btn-sm btn-secondary" data-action="export-tax-csv">${svgIcon('download', 'xs')}<span>${tr(lang, '報稅／報銷 CSV', 'Tax CSV')}</span></button>
+            ${pdfReportEnabled ? `<button type="button" class="btn btn-sm btn-secondary" data-action="print-pdf-report">${svgIcon('printer', 'xs')}<span>${escapeHtml(t(lang, 'printPdfBtn'))}</span></button>` : ''}
+          </div>
         </div>
         <div class="seg-tabs seg-tabs-full" role="tablist" aria-label="分析分頁">
           ${analyticsTabs

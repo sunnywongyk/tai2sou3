@@ -24,19 +24,33 @@ import {
 } from '../core/ledger.ts';
 import { processDueCardStatements, processDueSchedules } from '../core/recurring.ts';
 import { exportTransactionsCsv } from '../core/reconcile.ts';
-import { createUniqueId, escapeHtml, financeMoney, getCurrencyRate, getLocalDateStr } from '../core/money.ts';
-import { localizeElementTreeForEnglish, resolveLanguage, t } from '../core/i18n.ts';
+import {
+  createUniqueId,
+  escapeHtml,
+  financeMoney,
+  getCurrencyRate,
+  getLocalDateStr,
+  parseFormAmount,
+} from '../core/money.ts';
+import { localizeElementTreeForEnglish, localizeToastForEnglish, resolveLanguage, t } from '../core/i18n.ts';
 import {
   exportFileCrossPlatform,
   initBoundVaultHandle,
   openVaultFromPersonalCloud,
+  registerCapacitorLifecycleHandlers,
   registerWebAuthnBiometric,
   scheduleCardDueReminder,
+  syncNativeStatusBar,
   syncNativeWidgetSnapshot,
   triggerHapticLight,
 } from '../platform/bridge.ts';
 import { syncAllHoldingPrices } from '../core/liveQuotes.ts';
 import { syncPublicCatalogRules } from '../core/remoteCatalog.ts';
+import {
+  batchUpdateTransactions,
+  computeAnnualTaxAndClaimsSummary,
+  exportAnnualTaxSummaryCsv,
+} from '../core/insights.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
 import { mountLockScreen } from './lockScreen.ts';
@@ -45,6 +59,7 @@ import {
   filterDashboardTransactions,
   renderDashboardTxFeed,
   renderDashboardView,
+  type DashboardExtraFilters,
   type SmartTxFilter,
 } from './views/dashboardView.ts';
 import { renderAnalyticsView } from './views/analyticsView.ts';
@@ -72,6 +87,14 @@ export class Tai2Sou3App {
   private pageSize = 60;
   private txPeriodSync = false;
   private smartFilter: SmartTxFilter = 'all';
+  private extraFilters: DashboardExtraFilters = {};
+  private showAdvFilters = false;
+  private batchMode = false;
+  private selectedTxIds = new Set<string>();
+  private dismissedWrapUpKey = '';
+  private taxYear = new Date().getFullYear();
+  private stateLoadError = false;
+  private pendingDeepLinkParams: URLSearchParams | null = null;
   private txViewMode: 'list' | 'calendar' = 'list';
   private calYear = new Date().getFullYear();
   private calMonthZero = new Date().getMonth();
@@ -139,18 +162,66 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '5.5.0 PWA';
+        this.state.appVersion = '5.6.0 PWA';
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
         }
       } catch {
+        // Safe-Recovery Mode: lock writes so corrupted data is NEVER overwritten silently!
+        this.storage.lockWrites();
+        this.stateLoadError = true;
         this.state = createEmptyState();
       }
     }
 
     this.applyTheme(this.state.generalSettings.theme);
     this.bindGlobalEvents();
+
+    // Native Capacitor lifecycle: warm deep links (Apple Pay / Universal Links) & Android hardware back button
+    registerCapacitorLifecycleHandlers({
+      onDeepLinkUrl: (rawUrl: string) => {
+        try {
+          const parsed = new URL(rawUrl.replace(/^[a-zA-Z0-9+.-]+:\/\//, 'https://app.local/'));
+          const urlParams = parsed.searchParams;
+          if (!urlParams.get('action') && !urlParams.get('tab')) return;
+          const reqTab = urlParams.get('tab');
+          if (reqTab === 'analytics' || reqTab === 'assets' || reqTab === 'settings' || reqTab === 'dashboard') {
+            this.state.activeTab = reqTab;
+            this.render(true);
+          }
+          if (this.isLocked) {
+            this.pendingDeepLinkParams = urlParams;
+          } else {
+            void this.handleDeepLink(urlParams);
+          }
+        } catch {
+          // Ignore malformed deep link
+        }
+      },
+      onBackButton: () => {
+        if (this.calc.isOpen()) {
+          this.calc.close(false);
+          return true;
+        }
+        if (this.sheets.isOpen()) {
+          this.sheets.close();
+          return true;
+        }
+        if (this.batchMode) {
+          this.batchMode = false;
+          this.selectedTxIds.clear();
+          this.render();
+          return true;
+        }
+        if (this.state.activeTab !== 'dashboard') {
+          this.state.activeTab = 'dashboard';
+          this.render(true);
+          return true;
+        }
+        return false;
+      },
+    });
 
     // Multi-tab live sync via BroadcastChannel
     this.storage.onExternalUpdate(() => {
@@ -160,9 +231,11 @@ export class Tai2Sou3App {
         try {
           const activeTab = this.state.activeTab;
           this.state = hydrateAndMigrateState(fresh.raw);
-          this.state.appVersion = '5.5.0 PWA';
+          this.state.appVersion = '5.6.0 PWA';
           this.state.activeTab = activeTab;
           rebuildFinanceState(this.state);
+          this.storage.unlockWrites();
+          this.stateLoadError = false;
           this.applyTheme(this.state.generalSettings.theme);
           await this.refreshStorageMeta();
           this.render();
@@ -173,14 +246,17 @@ export class Tai2Sou3App {
       })();
     });
 
-    const prunedTrash = pruneExpiredDeletedTransactions(this.state, 30);
-    if (prunedTrash > 0) {
-      await this.storage.pruneOrphanAttachments(collectReferencedAttachmentIds(this.state));
-    }
-    const schedRes = processDueSchedules(this.state);
-    const stmtClosed = processDueCardStatements(this.state);
-    if (schedRes.posted > 0 || stmtClosed > 0 || prunedTrash > 0) {
-      await this.persist();
+    let schedRes = { posted: 0 };
+    if (!this.stateLoadError) {
+      const prunedTrash = pruneExpiredDeletedTransactions(this.state, 30);
+      if (prunedTrash > 0) {
+        await this.storage.pruneOrphanAttachments(collectReferencedAttachmentIds(this.state));
+      }
+      schedRes = processDueSchedules(this.state);
+      const stmtClosed = processDueCardStatements(this.state);
+      if (schedRes.posted > 0 || stmtClosed > 0 || prunedTrash > 0) {
+        await this.persist();
+      }
     }
 
     const params = new URLSearchParams(window.location.search);
@@ -337,11 +413,18 @@ export class Tai2Sou3App {
         this.isLocked = false;
         this.lastActivityMs = Date.now();
         onUnlock?.();
+        if (this.pendingDeepLinkParams) {
+          const pending = this.pendingDeepLinkParams;
+          this.pendingDeepLinkParams = null;
+          void this.handleDeepLink(pending);
+        }
       },
       async () => {
         if (this.settingsSheetsMod) {
           (await this.settingsSheetsMod).clearSessionVaultPassphrase();
         }
+        this.storage.unlockWrites();
+        this.stateLoadError = false;
         await this.storage.clearAllLocalData();
         this.state = createEmptyState();
         this.isLocked = false;
@@ -354,7 +437,12 @@ export class Tai2Sou3App {
   }
 
   private async persist(snapshotReason?: string, allowEmptyOverwrite = false): Promise<void> {
-    await this.storage.save(this.state, { snapshotReason, allowEmptyOverwrite });
+    const ok = await this.storage.save(this.state, { snapshotReason, allowEmptyOverwrite });
+    if (!ok && !this.storage.isWriteLocked()) {
+      this.showToast('本機儲存寫入失敗（可能為私密瀏覽模式或空間不足），請立即匯出加密 Vault 備份！', {
+        isError: true,
+      });
+    }
     void syncNativeWidgetSnapshot(this.state);
     await this.refreshStorageMeta();
   }
@@ -376,6 +464,7 @@ export class Tai2Sou3App {
     document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => {
       meta.setAttribute('content', themeColor);
     });
+    void syncNativeStatusBar(resolved);
   }
 
   private bindGlobalEvents(): void {
@@ -390,6 +479,36 @@ export class Tai2Sou3App {
       e.preventDefault();
       this.deferredInstallPrompt = e as BeforeInstallPromptEventLike;
       this.render();
+    });
+
+    // Desktop keyboard shortcuts: N = Quick Add, / = Focus Search, 1-4 = Switch Primary Tabs
+    window.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this.isLocked || this.sheets.isOpen() || this.calc.isOpen() || !this.state.onboardingCompleted) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName) || active.isContentEditable)) {
+        return;
+      }
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        void this.loadTxSheets().then((m) => m.openAddTxSheet(this.ctx));
+      } else if (e.key === '/') {
+        e.preventDefault();
+        if (this.state.activeTab !== 'dashboard') {
+          this.state.activeTab = 'dashboard';
+          this.render(true);
+        }
+        const searchEl = document.getElementById('dash-search') as HTMLInputElement | null;
+        searchEl?.focus();
+      } else if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
+        const tabs: PrimaryTab[] = ['dashboard', 'analytics', 'assets', 'settings'];
+        const nextTab = tabs[Number(e.key) - 1];
+        if (nextTab && this.state.activeTab !== nextTab) {
+          e.preventDefault();
+          this.state.activeTab = nextTab;
+          this.render(true);
+        }
+      }
     });
 
     const bumpActivity = () => {
@@ -468,6 +587,9 @@ export class Tai2Sou3App {
       periodSync: this.txPeriodSync,
       selectedDateISO: this.txViewMode === 'calendar' ? this.selectedDateISO : '',
       smartFilter: this.smartFilter,
+      extraFilters: this.extraFilters,
+      batchMode: this.batchMode,
+      selectedTxIds: this.selectedTxIds,
     });
     container.innerHTML = feed.html;
     if (resolveLanguage(this.state.generalSettings.language) === 'en') {
@@ -477,17 +599,43 @@ export class Tai2Sou3App {
     if (countEl) countEl.textContent = String(feed.count);
   }
 
+  private applyAdvFilterInput(target: HTMLInputElement): boolean {
+    const advKey = target.dataset.advFilter;
+    if (!advKey) return false;
+    const raw = target.value.trim();
+    if (advKey === 'dateFrom') {
+      this.extraFilters.dateFrom = raw || undefined;
+    } else if (advKey === 'dateTo') {
+      this.extraFilters.dateTo = raw || undefined;
+    } else if (advKey === 'minAmount') {
+      this.extraFilters.minAmount = raw ? parseFormAmount(raw) : undefined;
+    } else if (advKey === 'maxAmount') {
+      this.extraFilters.maxAmount = raw ? parseFormAmount(raw) : undefined;
+    }
+    this.pageSize = 60;
+    this.updateDashboardTxFeedOnly();
+    return true;
+  }
+
   private handleRootInput(e: Event): void {
     const target = e.target as HTMLInputElement;
     if (target.id === 'dash-search') {
       if (this.isComposingSearch || (e as InputEvent).isComposing) return;
       this.searchQuery = target.value;
       this.updateDashboardTxFeedOnly();
+      return;
+    }
+    if (target.dataset.advFilter) {
+      this.applyAdvFilterInput(target);
     }
   }
 
   private async handleRootChange(e: Event): Promise<void> {
     const target = e.target as HTMLInputElement | HTMLSelectElement;
+    if (target instanceof HTMLInputElement && target.dataset.advFilter) {
+      this.applyAdvFilterInput(target);
+      return;
+    }
     const toggleKey = target.dataset.toggleSetting;
     const selectKey = target.dataset.settingSelect;
 
@@ -554,7 +702,7 @@ export class Tai2Sou3App {
       applyOnboardingForm(this.state, form);
       await this.persist('完成初次開帳設定');
       this.render();
-      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.5！');
+      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.6！');
     }
   }
 
@@ -924,6 +1072,7 @@ export class Tai2Sou3App {
       const item = this.state.recurringTransactions.find((r) => r.id === toggleRecId);
       if (item) {
         item.paused = !item.paused;
+        item.updatedAt = new Date().toISOString();
         await this.persist();
         this.render();
         this.showToast(item.paused ? `已暫停「${item.title}」` : `已恢復「${item.title}」`);
@@ -934,6 +1083,8 @@ export class Tai2Sou3App {
     const delRecId = target.closest<HTMLElement>('[data-delete-recurring]')?.dataset.deleteRecurring;
     if (delRecId) {
       this.state.recurringTransactions = this.state.recurringTransactions.filter((r) => r.id !== delRecId);
+      if (!this.state.entityTombstones) this.state.entityTombstones = {};
+      this.state.entityTombstones[`rec:${delRecId}`] = new Date().toISOString();
       await this.persist();
       this.render();
       this.showToast('已刪除定期交易排程');
@@ -962,11 +1113,16 @@ export class Tai2Sou3App {
           message: `將還原至 ${snap.savedAt.replace('T', ' ').slice(0, 16)}（${snap.reason} · ${snap.txCount} 筆交易）。目前狀態會先自動保存為新快照。`,
           confirmLabel: '確認回復',
           onConfirm: async () => {
-            await this.storage.createRollingSnapshot(this.state, '回復快照前自動備份');
+            if (!this.stateLoadError) {
+              await this.storage.createRollingSnapshot(this.state, '回復快照前自動備份');
+            }
+            this.storage.unlockWrites();
+            this.stateLoadError = false;
             this.state = hydrateAndMigrateState(snap.payload);
+            this.state.appVersion = '5.6.0 PWA';
             rebuildFinanceState(this.state);
-            await this.persist();
-            this.render();
+            await this.persist(undefined, true);
+            this.render(true);
             this.showToast('已成功回復至所選歷史快照');
           },
         });
@@ -981,6 +1137,34 @@ export class Tai2Sou3App {
       return;
     }
 
+    const dismissWrapKey = target.closest<HTMLElement>('[data-dismiss-wrapup]')?.dataset.dismissWrapup;
+    if (dismissWrapKey) {
+      this.dismissedWrapUpKey = dismissWrapKey;
+      this.render();
+      return;
+    }
+
+    const taxYearAttr = target.closest<HTMLElement>('[data-tax-year]')?.dataset.taxYear;
+    if (taxYearAttr) {
+      const yr = Number(taxYearAttr);
+      if (Number.isInteger(yr) && yr >= 2000 && yr <= 2100) {
+        this.taxYear = yr;
+        this.render();
+      }
+      return;
+    }
+
+    const batchToggleTxId = target.closest<HTMLElement>('[data-batch-toggle-tx]')?.dataset.batchToggleTx;
+    if (batchToggleTxId && this.batchMode) {
+      if (this.selectedTxIds.has(batchToggleTxId)) {
+        this.selectedTxIds.delete(batchToggleTxId);
+      } else {
+        this.selectedTxIds.add(batchToggleTxId);
+      }
+      this.updateDashboardTxFeedOnly();
+      return;
+    }
+
     const topupSfId = target.closest<HTMLElement>('[data-topup-sf]')?.dataset.topupSf;
     if (topupSfId) {
       const sf = this.state.budgets.sinkingFunds.find((x) => x.id === topupSfId);
@@ -989,6 +1173,7 @@ export class Tai2Sou3App {
         const delta = Math.min(remaining, Math.max(100, financeMoney(sf.monthlyContributionHKD || Math.round(sf.targetHKD / 12))));
         if (delta > 0) {
           sf.savedHKD = financeMoney(sf.savedHKD + delta);
+          sf.updatedAt = new Date().toISOString();
           triggerHapticLight();
           await this.persist();
           this.render();
@@ -1019,6 +1204,133 @@ export class Tai2Sou3App {
       case 'toggle-tx-period-sync':
         this.txPeriodSync = !this.txPeriodSync;
         this.render();
+        break;
+      case 'toggle-batch-mode':
+        this.batchMode = !this.batchMode;
+        if (!this.batchMode) this.selectedTxIds.clear();
+        this.render();
+        break;
+      case 'batch-select-visible': {
+        const visible = filterDashboardTransactions(
+          this.state,
+          this.searchQuery,
+          this.txPeriodSync,
+          this.txViewMode === 'calendar' ? this.selectedDateISO : '',
+          this.smartFilter,
+          this.extraFilters
+        ).slice(0, this.pageSize);
+        const allPicked = visible.length > 0 && visible.every((tx) => this.selectedTxIds.has(tx.id));
+        if (allPicked) {
+          visible.forEach((tx) => this.selectedTxIds.delete(tx.id));
+        } else {
+          visible.forEach((tx) => this.selectedTxIds.add(tx.id));
+        }
+        this.updateDashboardTxFeedOnly();
+        break;
+      }
+      case 'batch-apply-meta': {
+        if (this.selectedTxIds.size === 0) {
+          this.showToast('請先點選至少 1 筆交易', { isError: true });
+          break;
+        }
+        const catEl = this.root.querySelector<HTMLSelectElement>('[data-batch-cat-select]');
+        const tagEl = this.root.querySelector<HTMLInputElement>('[data-batch-tag-input]');
+        const cat = catEl?.value.trim() || '';
+        const tag = tagEl?.value.trim() || '';
+        if (!cat && !tag) {
+          this.showToast('請先選擇新分類或輸入要加上的 #標籤', { isError: true });
+          break;
+        }
+        const changed = batchUpdateTransactions(this.state, Array.from(this.selectedTxIds), {
+          category: cat || undefined,
+          addTag: tag || undefined,
+        });
+        if (changed > 0) {
+          await this.persist();
+          this.selectedTxIds.clear();
+          this.render();
+          this.showToast(`已批次更新 ${changed} 筆交易`);
+        }
+        break;
+      }
+      case 'batch-mark-reimbursed': {
+        if (this.selectedTxIds.size === 0) {
+          this.showToast('請先點選至少 1 筆交易', { isError: true });
+          break;
+        }
+        const changed = batchUpdateTransactions(this.state, Array.from(this.selectedTxIds), {
+          markReimbursed: true,
+        });
+        await this.persist();
+        this.selectedTxIds.clear();
+        this.render();
+        this.showToast(changed > 0 ? `已將 ${changed} 筆交易標記為已報銷` : '所選交易皆已標記報銷');
+        break;
+      }
+      case 'batch-mark-reconciled': {
+        if (this.selectedTxIds.size === 0) {
+          this.showToast('請先點選至少 1 筆交易', { isError: true });
+          break;
+        }
+        const changed = batchUpdateTransactions(this.state, Array.from(this.selectedTxIds), {
+          markReconciled: true,
+        });
+        await this.persist();
+        this.selectedTxIds.clear();
+        this.render();
+        this.showToast(changed > 0 ? `已將 ${changed} 筆交易標記為已對帳` : '所選交易皆已對帳');
+        break;
+      }
+      case 'toggle-adv-filters':
+        this.showAdvFilters = !this.showAdvFilters;
+        this.render();
+        break;
+      case 'clear-all-tx-filters':
+        this.searchQuery = '';
+        this.smartFilter = 'all';
+        this.extraFilters = {};
+        this.selectedDateISO = '';
+        this.txPeriodSync = false;
+        this.state.txTagFilter = '';
+        this.state.txAccountFilter = '';
+        this.state.txTypeFilter = 'all';
+        this.state.txReconcileFilter = 'all';
+        this.pageSize = 60;
+        this.render();
+        break;
+      case 'export-tax-csv': {
+        const taxSummary = computeAnnualTaxAndClaimsSummary(this.state, this.taxYear);
+        const totalBucketTx = taxSummary.buckets.reduce((s, b) => s + b.txCount, 0);
+        if (
+          taxSummary.totalIncomeHKD === 0 &&
+          taxSummary.totalExpenseHKD === 0 &&
+          taxSummary.totalDividendHKD === 0 &&
+          totalBucketTx === 0
+        ) {
+          this.showToast(`${this.taxYear} 年度尚無符合報稅或公司報銷條件的紀錄`, { isError: true });
+          break;
+        }
+        const csv = exportAnnualTaxSummaryCsv(taxSummary);
+        this.downloadTextFile(`lookup_hk_tax_claims_${this.taxYear}.csv`, csv, 'text/csv;charset=utf-8');
+        this.showToast(`已匯出 ${this.taxYear} 年度報稅／報銷清單 CSV（涵蓋 ${taxSummary.categoryTotals.length} 個分類）`);
+        break;
+      }
+      case 'unlock-corrupt-reset':
+        this.sheets.openConfirm({
+          title: '解鎖寫入並建立全新空白帳本？',
+          message: '此動作會解除安全恢復鎖定並重新開始。如果你曾匯出加密 Vault 備份或看到上方本機快照，建議優先選擇回復備份。',
+          confirmLabel: '確認重新開始',
+          danger: true,
+          onConfirm: async () => {
+            this.storage.unlockWrites();
+            this.stateLoadError = false;
+            this.state = createEmptyState();
+            this.state.appVersion = '5.6.0 PWA';
+            await this.persist('由安全恢復模式重設全新帳本', true);
+            this.render(true);
+            this.showToast('已解除寫入保護並建立全新帳本');
+          },
+        });
         break;
       case 'toggle-hide-zero-holdings':
         this.state.hideZeroHoldings = !this.state.hideZeroHoldings;
@@ -1055,7 +1367,8 @@ export class Tai2Sou3App {
           this.searchQuery,
           this.txPeriodSync,
           this.txViewMode === 'calendar' ? this.selectedDateISO : '',
-          this.smartFilter
+          this.smartFilter,
+          this.extraFilters
         );
         if (rows.length === 0) {
           this.showToast('目前篩選條件沒有可匯出的交易紀錄', { isError: true });
@@ -1078,8 +1391,10 @@ export class Tai2Sou3App {
       }
       case 'load-demo': {
         const { buildHongKongDemoState } = await import('../core/demo.ts');
+        this.storage.unlockWrites();
+        this.stateLoadError = false;
         this.state = buildHongKongDemoState();
-        this.state.appVersion = '5.5.0 PWA';
+        this.state.appVersion = '5.6.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本（含定期、MPF、拆單與港美股）');
@@ -1319,10 +1634,13 @@ export class Tai2Sou3App {
 
   private showToast(msg: string, opts: { isError?: boolean; undoTxId?: string } = {}): void {
     if (this.toastTimer) window.clearTimeout(this.toastTimer);
+    const lang = resolveLanguage(this.state.generalSettings.language);
+    const displayMsg = lang === 'en' ? localizeToastForEnglish(msg) : msg;
+    const undoLabel = lang === 'en' ? 'Undo' : '撤銷';
     this.toastHost.innerHTML = `
       <div class="toast-bar ${opts.isError ? 'error' : ''}">
-        <span>${escapeHtml(msg)}</span>
-        ${opts.undoTxId ? `<button type="button" class="toast-undo-btn" data-undo-tx="${escapeHtml(opts.undoTxId)}">撤銷</button>` : ''}
+        <span>${escapeHtml(displayMsg)}</span>
+        ${opts.undoTxId ? `<button type="button" class="toast-undo-btn" data-undo-tx="${escapeHtml(opts.undoTxId)}">${undoLabel}</button>` : ''}
       </div>
     `;
     const undoBtn = this.toastHost.querySelector<HTMLElement>('[data-undo-tx]');
@@ -1393,7 +1711,14 @@ export class Tai2Sou3App {
 
   render(resetScroll = false): void {
     const savedScrollY = resetScroll ? 0 : window.scrollY;
-    const showOnboarding = !this.state.onboardingCompleted && this.state.accounts.length === 0 && this.state.transactions.length === 0;
+    if (this.stateLoadError && !this.storage.isWriteLocked()) {
+      this.stateLoadError = false;
+    }
+    const showOnboarding =
+      !this.stateLoadError &&
+      !this.state.onboardingCompleted &&
+      this.state.accounts.length === 0 &&
+      this.state.transactions.length === 0;
     const tab = this.state.activeTab;
 
     const mainHtml = showOnboarding
@@ -1409,9 +1734,14 @@ export class Tai2Sou3App {
           calMonthZero: this.calMonthZero,
           selectedDateISO: this.selectedDateISO,
           smartFilter: this.smartFilter,
+          extraFilters: this.extraFilters,
+          showAdvFilters: this.showAdvFilters,
+          batchMode: this.batchMode,
+          selectedTxIds: this.selectedTxIds,
+          dismissedWrapUpKey: this.dismissedWrapUpKey,
         })
       : tab === 'analytics'
-      ? renderAnalyticsView(this.state, this.forecastDays)
+      ? renderAnalyticsView(this.state, this.forecastDays, this.taxYear)
       : tab === 'assets'
       ? renderAssetsView(this.state)
       : renderSettingsView(this.state, {
@@ -1422,6 +1752,43 @@ export class Tai2Sou3App {
 
     const lang = resolveLanguage(this.state.generalSettings.language);
     document.documentElement.lang = lang;
+
+    const safeRecoveryBanner = this.stateLoadError
+      ? `<section class="card stack-sm" role="alert" style="margin-bottom:14px;border-color:var(--danger);background:var(--bg-surface)">
+          <div class="row-gap" style="gap:8px;color:var(--danger)">
+            ${svgIcon('alert', 'md')}
+            <strong>安全恢復模式：偵測到本機帳本資料異常，已自動鎖定寫入以防覆蓋原資料</strong>
+          </div>
+          <p class="muted" style="font-size:12.5px">
+            請先選擇下方的本機滾動快照或匯入你曾保存的加密 Vault (.t2s.enc) 進行還原；如確定不再需要舊資料，才按「解鎖並重新開始」。
+          </p>
+          ${
+            this.snapshots.length > 0
+              ? `<div class="stack-sm">
+                  <div class="muted" style="font-size:12px;font-weight:600">可即時回復的本機快照（共 ${this.snapshots.length} 個）：</div>
+                  ${this.snapshots
+                    .slice(0, 4)
+                    .map(
+                      (s) => `
+                    <div class="row-between" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;gap:8px">
+                      <div>
+                        <div style="font-size:12.5px;font-weight:700">${escapeHtml(s.reason)}</div>
+                        <div class="muted" style="font-size:11px">${escapeHtml(s.savedAt.replace('T', ' ').slice(0, 16))} · ${s.txCount} 筆交易</div>
+                      </div>
+                      <button type="button" class="btn btn-sm btn-primary" data-restore-snapshot="${escapeHtml(s.id)}">回復此快照</button>
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
+          <div class="row-gap" style="flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-sm btn-primary" data-action="trigger-import-vault">${svgIcon('upload', 'xs')}<span>匯入加密 Vault 還原</span></button>
+            <button type="button" class="btn btn-sm btn-danger-soft" data-action="unlock-corrupt-reset">解鎖並重新開始</button>
+          </div>
+          <input id="vault-file-input" type="file" accept=".enc,.json" style="display:none" />
+        </section>`
+      : '';
 
     const swUpdateBanner = this.pendingSwWorker
       ? `<div class="alert-banner info" style="margin-bottom:14px">
@@ -1464,7 +1831,7 @@ export class Tai2Sou3App {
     const bottomNav = this.root.querySelector<HTMLElement>('[data-shell-bottom-nav]');
 
     if (sidebarTitle) sidebarTitle.textContent = t(lang, 'brandTitle');
-    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.5`;
+    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.6`;
     if (sidebarCta) sidebarCta.textContent = t(lang, 'quickAdd');
     if (headerTitle) headerTitle.textContent = t(lang, 'brandTitle');
     if (headerSub) headerSub.textContent = t(lang, 'brandSub');
@@ -1506,7 +1873,7 @@ export class Tai2Sou3App {
     }
 
     if (mainEl) {
-      mainEl.innerHTML = `${swUpdateBanner}${mainHtml}`;
+      mainEl.innerHTML = `${safeRecoveryBanner}${swUpdateBanner}${mainHtml}`;
       if (lang === 'en') {
         localizeElementTreeForEnglish(mainEl);
       }

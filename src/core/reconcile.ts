@@ -178,22 +178,50 @@ function parseBankDateToISO(rawDate: string): string {
   return '';
 }
 
+export interface CsvParsedRow {
+  date: string;
+  title: string;
+  type: 'expense' | 'income';
+  amountHKD: number;
+  category: string;
+  isDuplicate: boolean;
+}
+
+export interface CsvPreviewResult {
+  totalRows: number;
+  validCount: number;
+  duplicateCount: number;
+  skippedCount: number;
+  expenseTotalHKD: number;
+  incomeTotalHKD: number;
+  sampleRows: CsvParsedRow[];
+  recommendedInvertSign: boolean;
+}
+
+export interface CsvImportOptions {
+  accountRef?: string;
+  accountName?: string;
+  preset?: CsvBankPreset;
+  adjustBalance?: boolean;
+  invertSign?: boolean;
+}
+
 /**
- * Smart statement CSV importer supporting HK banks (HSBC/BOCHK/Hang Seng/SCB/Citi/ZA/Mox/Generic)
- * with fuzzy deduplication (±2 days + exact amount).
+ * Parses a Hong Kong bank/card CSV statement into normalized rows with duplicate detection,
+ * honoring HK bank preset sign conventions (e.g., credit-card statements where positive numbers represent spending).
  */
-export function importStatementCsv(
+export function parseStatementCsvRows(
   state: LedgerState,
   csvText: string,
-  options: { accountRef?: string; accountName?: string; preset?: CsvBankPreset; adjustBalance?: boolean } = {}
-): CsvImportResult {
+  options: CsvImportOptions = {}
+): { rows: CsvParsedRow[]; skipped: number; recommendedInvertSign: boolean } {
   const lines = String(csvText || '')
     .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-  if (lines.length < 2) return { imported: 0, duplicates: 0, skipped: lines.length };
+  if (lines.length < 2) return { rows: [], skipped: lines.length, recommendedInvertSign: false };
 
   const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
   const colIdx = (candidates: string[]) => headers.findIndex((h) => candidates.some((c) => h.includes(c)));
@@ -204,11 +232,23 @@ export function importStatementCsv(
   const iCredit = colIdx(['credit', '收入', '存款', 'deposit', 'paid in', 'in']);
   const iCat = colIdx(['category', '分類', '類別']);
 
-  let imported = 0;
-  let duplicates = 0;
-  let skipped = 0;
+  // Hong Kong credit-card CSVs (HSBC / Hang Seng / Citi / SCB / Mox Card) frequently export charges as positive numbers
+  // in a single Amount/Billing Amount column (without DR/CR suffix), and payments/refunds as negative or CR.
+  const isCardTarget = Boolean(options.accountRef?.startsWith('card:'));
+  const cardChargePositivePreset =
+    isCardTarget &&
+    (options.preset === 'hsbc' ||
+      options.preset === 'hangseng' ||
+      options.preset === 'citi' ||
+      options.preset === 'scb' ||
+      options.preset === 'mox');
+
   const existingSnapshot = state.transactions.slice();
   const matchedExistingIds = new Set<string>();
+  const rows: CsvParsedRow[] = [];
+  let skipped = 0;
+  let unsignedSingleColPositives = 0;
+  let unsignedSingleColTotal = 0;
 
   for (let r = 1; r < lines.length; r++) {
     const cols = parseCsvLine(lines[r]);
@@ -216,20 +256,38 @@ export function importStatementCsv(
     const isoDate = parseBankDateToISO(rawDate);
     const title = (iTitle >= 0 ? cols[iTitle] : cols[1]) || '銀行帳單交易';
     let signedAmt = 0;
+    let hadExplicitSignMarker = false;
     const rawAmtCell = iAmt >= 0 ? cols[iAmt] || '' : '';
     if (rawAmtCell) {
       const isCR = /\bCR\b/i.test(rawAmtCell);
       const isDR = /\bDR\b/i.test(rawAmtCell);
       const numVal = Number(rawAmtCell.replace(/[$,\sHKDCRDR()]/gi, ''));
       const isParenNeg = /^\(.*\)$/.test(rawAmtCell.trim());
-      if (isDR || isParenNeg) signedAmt = -Math.abs(numVal);
-      else if (isCR) signedAmt = Math.abs(numVal);
-      else signedAmt = numVal;
+      if (isDR || isParenNeg) {
+        signedAmt = -Math.abs(numVal);
+        hadExplicitSignMarker = true;
+      } else if (isCR) {
+        signedAmt = Math.abs(numVal);
+        hadExplicitSignMarker = true;
+      } else {
+        signedAmt = numVal;
+        unsignedSingleColTotal++;
+        if (numVal > 0) unsignedSingleColPositives++;
+      }
+      if (!hadExplicitSignMarker && cardChargePositivePreset) {
+        signedAmt = -signedAmt;
+      }
     } else {
       const deb = iDebit >= 0 ? Math.abs(Number((cols[iDebit] || '').replace(/[$,\sHKD]/gi, ''))) : 0;
       const cre = iCredit >= 0 ? Math.abs(Number((cols[iCredit] || '').replace(/[$,\sHKD]/gi, ''))) : 0;
       signedAmt = cre > 0 ? cre : -deb;
+      hadExplicitSignMarker = true;
     }
+
+    if (options.invertSign) {
+      signedAmt = -signedAmt;
+    }
+
     const absAmt = financeMoney(Math.abs(signedAmt));
     if (!isoDate || !Number.isFinite(signedAmt) || absAmt <= 0) {
       skipped++;
@@ -238,8 +296,6 @@ export function importStatementCsv(
     const txType: 'expense' | 'income' = signedAmt < 0 ? 'expense' : 'income';
     const category = (iCat >= 0 && cols[iCat]) || (txType === 'income' ? '其他' : '日常');
 
-    // 1-to-1 fuzzy deduplication against pre-existing ledger entries (±2 days, exact amount, same type & account)
-    // Prevents falsely dropping two identical legitimate expenses on the same day inside the same statement CSV.
     const matchedExisting = existingSnapshot.find(
       (ex) =>
         !matchedExistingIds.has(ex.id) &&
@@ -248,22 +304,94 @@ export function importStatementCsv(
         daysBetween(ex.date, isoDate) <= 2 &&
         (!options.accountRef || !ex.accountRef || ex.accountRef === options.accountRef)
     );
+    let isDuplicate = false;
     if (matchedExisting) {
       matchedExistingIds.add(matchedExisting.id);
+      isDuplicate = true;
+    }
+
+    rows.push({
+      date: isoDate,
+      title,
+      type: txType,
+      amountHKD: absAmt,
+      category,
+      isDuplicate,
+    });
+  }
+
+  const recommendedInvertSign =
+    isCardTarget &&
+    !cardChargePositivePreset &&
+    unsignedSingleColTotal >= 2 &&
+    unsignedSingleColPositives / unsignedSingleColTotal >= 0.7;
+
+  return { rows, skipped, recommendedInvertSign };
+}
+
+export function previewStatementCsv(
+  state: LedgerState,
+  csvText: string,
+  options: CsvImportOptions = {}
+): CsvPreviewResult {
+  const parsed = parseStatementCsvRows(state, csvText, options);
+  let validCount = 0;
+  let duplicateCount = 0;
+  let expenseTotalHKD = 0;
+  let incomeTotalHKD = 0;
+
+  for (const row of parsed.rows) {
+    if (row.isDuplicate) {
+      duplicateCount++;
+    } else {
+      validCount++;
+      if (row.type === 'expense') expenseTotalHKD += row.amountHKD;
+      else incomeTotalHKD += row.amountHKD;
+    }
+  }
+
+  return {
+    totalRows: parsed.rows.length + parsed.skipped,
+    validCount,
+    duplicateCount,
+    skippedCount: parsed.skipped,
+    expenseTotalHKD: financeMoney(expenseTotalHKD),
+    incomeTotalHKD: financeMoney(incomeTotalHKD),
+    sampleRows: parsed.rows.slice(0, 5),
+    recommendedInvertSign: parsed.recommendedInvertSign,
+  };
+}
+
+/**
+ * Smart statement CSV importer supporting HK banks (HSBC/BOCHK/Hang Seng/SCB/Citi/ZA/Mox/Generic)
+ * with fuzzy deduplication (±2 days + exact amount) and credit-card sign handling.
+ */
+export function importStatementCsv(
+  state: LedgerState,
+  csvText: string,
+  options: CsvImportOptions = {}
+): CsvImportResult {
+  const parsed = parseStatementCsvRows(state, csvText, options);
+  let imported = 0;
+  let duplicates = 0;
+  let skipped = parsed.skipped;
+
+  for (const row of parsed.rows) {
+    if (row.isDuplicate) {
       duplicates++;
       continue;
     }
 
     const tx: Transaction = {
       id: createUniqueId('txcsv'),
-      date: isoDate,
-      type: txType,
-      title,
-      category,
-      amountHKD: absAmt,
-      grossAmountHKD: absAmt,
+      date: row.date,
+      type: row.type,
+      title: row.title,
+      category: row.category,
+      amountHKD: row.amountHKD,
+      grossAmountHKD: row.amountHKD,
       originalCurrency: 'HKD',
-      originalAmount: absAmt,
+      originalAmount: row.amountHKD,
       txFxRate: 1,
       accountRef: options.accountRef,
       accountName: options.accountName || 'CSV 匯入',
@@ -272,6 +400,7 @@ export function importStatementCsv(
       importSource: 'CSV',
       _nonFinancial: !options.adjustBalance,
       importNotice: options.adjustBalance ? 'CSV 匯入並計入結餘' : 'CSV 歷史匯入：不調整結餘',
+      updatedAt: new Date().toISOString(),
     };
 
     if (options.adjustBalance && options.accountRef) {

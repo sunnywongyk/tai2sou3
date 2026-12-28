@@ -1,6 +1,6 @@
 import type { LedgerState } from '../types/ledger.ts';
 import { HK_CARD_CATALOG } from '../core/cards.ts';
-import { createUniqueId, escapeHtml, financeMoney } from '../core/money.ts';
+import { createUniqueId, escapeHtml, financeMoney, parseFormAmount } from '../core/money.ts';
 import { applyFeatureTogglePreset, registerBaseAccount, registerBaseCard } from '../core/ledger.ts';
 
 export function renderOnboardingView(state: LedgerState): string {
@@ -10,7 +10,7 @@ export function renderOnboardingView(state: LedgerState): string {
         <div class="row-gap" style="margin-bottom:8px">
           <div class="brand-mark" style="width:42px;height:42px;border-radius:11px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
           <div>
-            <div class="hero-label">歡迎使用 LookUp$ 睇數 v5.5</div>
+            <div class="hero-label">歡迎使用 LookUp$ 睇數 v5.6</div>
             <div style="font-size:11.5px;color:var(--text-on-hero-muted)">記賬．卡數．股票．個人理財．睇實自己盤數</div>
           </div>
         </div>
@@ -99,7 +99,7 @@ export function applyOnboardingForm(state: LedgerState, form: HTMLFormElement): 
     applyFeatureTogglePreset(state, presetVal);
   }
   const bankName = String(fd.get('bankName') || '主力銀行戶口').trim();
-  const bankBalance = financeMoney(Number(fd.get('bankBalance') || 0));
+  const bankBalance = financeMoney(parseFormAmount(fd.get('bankBalance'), 0, { allowNegative: true }));
   const bankAcc = {
     id: createUniqueId('acc'),
     name: bankName,
@@ -108,11 +108,12 @@ export function applyOnboardingForm(state: LedgerState, form: HTMLFormElement): 
     currency: 'HKD',
     icon: 'bank',
     groupId: 'grp_bank',
+    updatedAt: new Date().toISOString(),
   };
   state.accounts.push(bankAcc);
   registerBaseAccount(state, bankAcc);
 
-  const octVal = Number(fd.get('octopusBalance') || 0);
+  const octVal = parseFormAmount(fd.get('octopusBalance'), 0);
   if (Number.isFinite(octVal) && octVal > 0) {
     const oct = {
       id: createUniqueId('acc'),
@@ -122,6 +123,7 @@ export function applyOnboardingForm(state: LedgerState, form: HTMLFormElement): 
       currency: 'HKD',
       icon: 'wallet',
       groupId: 'grp_wallet',
+      updatedAt: new Date().toISOString(),
     };
     state.accounts.push(oct);
     registerBaseAccount(state, oct);
@@ -150,12 +152,16 @@ export function applyOnboardingForm(state: LedgerState, form: HTMLFormElement): 
       fxFeeRate: tpl.fxFeeRate,
       theme: tpl.theme,
       rules: tpl.defaultRules.map((r) => ({ ...r, id: createUniqueId('rule') })),
+      updatedAt: new Date().toISOString(),
     };
     state.creditCards.push(card);
     registerBaseCard(state, card);
   }
 
-  const budget = financeMoney(Number(fd.get('monthlyBudget') || 0));
-  if (budget > 0) state.budgets.monthlyTotal = budget;
+  const budget = financeMoney(parseFormAmount(fd.get('monthlyBudget'), 0));
+  if (budget > 0) {
+    state.budgets.monthlyTotal = budget;
+    state.budgets.updatedAt = new Date().toISOString();
+  }
   state.onboardingCompleted = true;
 }

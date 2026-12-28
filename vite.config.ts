@@ -16,6 +16,9 @@ function tai2sou3SwPrecachePlugin(): Plugin {
         './',
         './index.html',
         './manifest.webmanifest',
+        './privacy.html',
+        './support.html',
+        './rules/hk_catalog_v1.json',
         './icons/icon-180.png',
         './icons/icon-192.png',
         './icons/icon-512.png',
@@ -31,12 +34,12 @@ function tai2sou3SwPrecachePlugin(): Plugin {
         }
       }
       const hasher = crypto.createHash('sha256').update(precache.join('|'));
-      for (const rel of ['./manifest.webmanifest', './icons/icon-192.png']) {
+      for (const rel of ['./manifest.webmanifest', './icons/icon-192.png', './rules/hk_catalog_v1.json']) {
         const fp = path.join(distDir, rel.replace(/^\.\//, ''));
         if (fs.existsSync(fp)) hasher.update(fs.readFileSync(fp));
       }
       const hash = hasher.digest('hex').slice(0, 10);
-      const version = `lookup-tai2sou3-v5.5-${hash}`;
+      const version = `lookup-tai2sou3-v5.6-${hash}`;
 
       const raw = fs.readFileSync(swPath, 'utf8');
       const updated = raw

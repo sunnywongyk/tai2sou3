@@ -960,6 +960,7 @@ export function openAddInstallmentSheet(ctx: AppContext): void {
           startDate,
           nextDate: startDate,
           enabled: true,
+          updatedAt: new Date().toISOString(),
         });
         processDueSchedules(s);
         await ctx.persist();

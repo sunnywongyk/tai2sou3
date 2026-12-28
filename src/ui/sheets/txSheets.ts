@@ -6,7 +6,6 @@ import {
   evalSafeAmountExpression,
   financeMoney,
   formatCrossFxQuote,
-  getActiveCurrencies,
   getCurrencyRate,
   getLocalDateStr,
   parseFormAmount,
@@ -14,7 +13,6 @@ import {
 import { commitTransaction, duplicateTransaction, editTransaction, isFeatureEnabled, softDeleteTransaction } from '../../core/ledger.ts';
 import { computeCardRebate } from '../../core/cards.ts';
 import { getBrokerFeeQuote, getTickerInfo, isHKStampExemptETF, lookupStockName, normalizeTicker, rememberStockName } from '../../core/stocks.ts';
-import { sortAccountsByType } from '../../core/accountCatalog.ts';
 import { fetchLiveStockQuote } from '../../core/liveQuotes.ts';
 import { addRecurringDate, saveRecurringSchedule } from '../../core/recurring.ts';
 import { buildMerchantMemory, findMerchantMemory, settleSplitBillPeerShare } from '../../core/merchantMemory.ts';
@@ -22,34 +20,7 @@ import { compressReceiptImageToWebP } from '../../core/storage.ts';
 import { triggerHapticLight } from '../../platform/bridge.ts';
 import { accountTypeTag, svgIcon } from '../icons.ts';
 import { openAddAccountSheet, openAddCardSheet } from './entitySheets.ts';
-
-function openReceiptLightbox(dataUrl: string): void {
-  if (!dataUrl || typeof document === 'undefined') return;
-  const overlay = document.createElement('div');
-  overlay.className = 'receipt-lightbox';
-  overlay.setAttribute('role', 'dialog');
-  overlay.setAttribute('aria-modal', 'true');
-  overlay.setAttribute('aria-label', '收據相片放大檢視');
-  overlay.innerHTML = `
-    <div class="receipt-lightbox-toolbar">
-      <a class="btn btn-sm btn-secondary" href="${escapeHtml(dataUrl)}" download="lookup_receipt_${getLocalDateStr()}.webp">下載圖片</a>
-      <button type="button" class="btn btn-sm btn-primary" data-close-lightbox>關閉</button>
-    </div>
-    <img src="${escapeHtml(dataUrl)}" alt="收據原圖" class="receipt-lightbox-img" />
-  `;
-  const close = () => {
-    overlay.remove();
-    window.removeEventListener('keydown', onKey);
-  };
-  const onKey = (ev: KeyboardEvent) => {
-    if (ev.key === 'Escape') close();
-  };
-  overlay.addEventListener('click', (ev) => {
-    if (ev.target === overlay || (ev.target as HTMLElement).closest('[data-close-lightbox]')) close();
-  });
-  window.addEventListener('keydown', onKey);
-  document.body.appendChild(overlay);
-}
+import { buildTxFormOptionGroups, openReceiptLightbox } from './txFormHelpers.ts';
 
 export interface AddTxInitialOptions {
   mode?: 'expense' | 'income' | 'transfer' | 'repay' | 'cashout' | 'stock';
@@ -83,37 +54,8 @@ export function openAddTxSheet(
       : '';
   const initTitle = initialOpts?.title ?? preset?.title ?? '';
 
-  const sortedAccounts = sortAccountsByType(state.accounts);
-  const accLabel = (a: LedgerState['accounts'][number]) =>
-    `${escapeHtml(a.name)}${a.note ? `（${escapeHtml(a.note)}）` : ''}`;
-  const accOpts = sortedAccounts
-    .filter((a) => a.type !== 'loan')
-    .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${a.currency})</option>`)
-    .join('');
-  const cardOpts = state.creditCards
-    .map((c) => `<option value="card:${escapeHtml(c.id)}">[信用卡] ${escapeHtml(c.name)}</option>`)
-    .join('');
-  const allAccOpts = sortedAccounts
-    .map((a) => `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${a.currency}${a.type === 'loan' ? ' · 貸款' : ''})</option>`)
-    .join('');
-  const cashCards = state.creditCards.filter((c) => c.rewardUnit !== '飛行里數' && c.rebateBalance > 0);
-  const rebateOffsetOpts =
-    `<option value="">不使用回贈抵銷</option>` +
-    cashCards
-      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}（可用 $${c.rebateBalance.toFixed(2)}）</option>`)
-      .join('');
-  const curOpts = getActiveCurrencies(state.enabledCurrencies, initCurrency ? [initCurrency] : [])
-    .map((c) => `<option value="${c.code}" ${initCurrency === c.code ? 'selected' : ''}>${c.code} ${c.name}</option>`)
-    .join('');
-  const presetTagChipsHtml =
-    tagsEnabled && state.tags.length > 0
-      ? `<div class="row-gap" style="flex-wrap:wrap;gap:6px;margin-top:4px">${state.tags
-          .map(
-            (tg) =>
-              `<button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px;border-radius:999px" data-append-tag="${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`
-          )
-          .join('')}</div>`
-      : '';
+  const { accOpts, cardOpts, allAccOpts, rebateOffsetOpts, curOpts, presetTagChipsHtml } =
+    buildTxFormOptionGroups(state, { initCurrency, tagsEnabled });
 
   const modeTabs: Array<[string, string]> = [
     ['expense', '支出'],
@@ -445,8 +387,8 @@ export function openAddTxSheet(
         }
         const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
         const fx = getCurrencyRate(ccy, s.fxRates, s.fxManualOverrides) || 1;
-        const actualHKD = Number(fd.get('actualHKD') || 0);
-        const offsetAmt = fd.get('rebateOffsetCardId') ? Math.max(0, Number(fd.get('rebateOffsetAmt') || 0)) : 0;
+        const actualHKD = parseFormAmount(fd.get('actualHKD'), 0);
+        const offsetAmt = fd.get('rebateOffsetCardId') ? Math.max(0, parseFormAmount(fd.get('rebateOffsetAmt'), 0)) : 0;
         let grossHKD = actualHKD > 0 ? financeMoney(actualHKD) : financeMoney(val * fx);
         let fxFeeHKD = 0;
         const accRef = String(fd.get('accountRef') || '');
@@ -489,13 +431,13 @@ export function openAddTxSheet(
         const fd = new FormData(form);
         const fromAcc = s.accounts.find((a) => a.id === fd.get('fromAcc'));
         const toAcc = s.accounts.find((a) => a.id === fd.get('toAcc'));
-        const fAmt = Number(fd.get('xferFromAmt') || 0);
-        const tAmt = Number(fd.get('xferToAmt') || 0);
+        const fAmt = parseFormAmount(fd.get('xferFromAmt'), 0);
+        const tAmt = parseFormAmount(fd.get('xferToAmt'), 0);
         if (fromAcc && toAcc && fromAcc.currency !== toAcc.currency && fAmt > 0 && tAmt > 0) {
           const q = formatCrossFxQuote(fromAcc.currency, fAmt, toAcc.currency, tAmt);
           xferPreview.textContent = `隱含實際匯率：${q.text}`;
         } else if (fromAcc && toAcc && toAcc.type === 'loan' && fAmt > 0) {
-          const interest = Math.max(0, Number(fd.get('loanInterest') || 0));
+          const interest = Math.max(0, parseFormAmount(fd.get('loanInterest'), 0));
           xferPreview.textContent = `償還本金 $${Math.max(0, financeMoney(fAmt - interest)).toFixed(2)} · 利息支出 $${interest.toFixed(2)}`;
         } else {
           xferPreview.textContent = '跨幣轉帳可輸入實際到帳金額以統一檢視隱含匯率';
@@ -507,8 +449,8 @@ export function openAddTxSheet(
         const fd = new FormData(form);
         const action = String(fd.get('stockAction') || 'buy') as 'buy' | 'sell' | 'dividend';
         const ticker = normalizeTicker(String(fd.get('ticker') || ''));
-        const shares = Number(fd.get('shares') || 0);
-        const price = Number(fd.get('price') || 0);
+        const shares = parseFormAmount(fd.get('shares'), 0, { precision: 6 });
+        const price = parseFormAmount(fd.get('price'), 0, { precision: 6 });
         const brokerId = String(fd.get('brokerId') || 'futu');
         if (!ticker || !(price > 0)) {
           stockPreview.textContent = '輸入代號、股數與成交價以預覽費用（ETF 自動 0% 印花稅）';
@@ -517,7 +459,7 @@ export function openAddTxSheet(
         const info = getTickerInfo(ticker);
         const fx = getCurrencyRate(info.currency, s.fxRates, s.fxManualOverrides) || 1;
         if (action === 'dividend') {
-          const tax = Math.max(0, Number(fd.get('taxOrig') || 0));
+          const tax = Math.max(0, parseFormAmount(fd.get('taxOrig'), 0));
           const net = Math.max(0, price - tax);
           stockPreview.textContent = `${info.label} (${info.currency}) 淨股息 ${net.toFixed(2)} ≈ $${financeMoney(net * fx).toFixed(2)} HKD`;
           return;
@@ -526,7 +468,7 @@ export function openAddTxSheet(
         const stampExempt = info.market === 'HK' && isHKStampExemptETF(ticker);
         const q = getBrokerFeeQuote(s.brokers, brokerId, shares * price, info.market, shares, action, { stampExempt });
         const customFeeRaw = String(fd.get('customFeeOrig') || '').trim();
-        const fee = customFeeRaw !== '' ? Math.max(0, Number(customFeeRaw)) : q.total;
+        const fee = customFeeRaw !== '' ? Math.max(0, parseFormAmount(customFeeRaw, 0)) : q.total;
         const totalOrig = action === 'buy' ? shares * price + fee : Math.max(0, shares * price - fee);
         stockPreview.textContent = `${info.label} (${info.currency})${stampExempt ? ' · 免印花稅 ETF' : ''} · 費用 ${fee.toFixed(2)} · 總額 ${totalOrig.toFixed(2)} (≈ $${financeMoney(totalOrig * fx).toFixed(2)})`;
       };
@@ -552,8 +494,8 @@ export function openAddTxSheet(
         const val = evalSafeAmountExpression(fd.get('amount'));
         const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
         const fx = getCurrencyRate(ccy, s.fxRates, s.fxManualOverrides) || 1;
-        const actualHKD = Number(fd.get('actualHKD') || 0);
-        const offsetAmt = fd.get('rebateOffsetCardId') ? Math.max(0, Number(fd.get('rebateOffsetAmt') || 0)) : 0;
+        const actualHKD = parseFormAmount(fd.get('actualHKD'), 0);
+        const offsetAmt = fd.get('rebateOffsetCardId') ? Math.max(0, parseFormAmount(fd.get('rebateOffsetAmt'), 0)) : 0;
         const gross = Number.isFinite(val) && val > 0 ? (actualHKD > 0 ? financeMoney(actualHKD) : financeMoney(val * fx)) : 0;
         return Math.max(0, financeMoney(gross - offsetAmt));
       };
@@ -562,7 +504,7 @@ export function openAddTxSheet(
         const items: SplitCategoryItem[] = [];
         splitRowsHost.querySelectorAll<HTMLElement>('[data-split-row]').forEach((row) => {
           const cat = row.querySelector<HTMLSelectElement>('select[data-split-cat]')?.value || '';
-          const amt = financeMoney(Number(row.querySelector<HTMLInputElement>('input[data-split-amt]')?.value || 0));
+          const amt = financeMoney(parseFormAmount(row.querySelector<HTMLInputElement>('input[data-split-amt]')?.value, 0));
           if (cat && amt > 0) items.push({ category: cat, amountHKD: amt });
         });
         return items;
@@ -712,7 +654,7 @@ export function openAddTxSheet(
       };
       const updateAAPreview = () => {
         const totalHKD = getCurrentEstimatedHKD();
-        const own = Math.max(0, financeMoney(Number(aaOwnInput.value || 0)));
+        const own = Math.max(0, financeMoney(parseFormAmount(aaOwnInput.value, 0)));
         const peer = Math.max(0, financeMoney(totalHKD - own));
         aaPeerPreview.textContent = `$${peer.toFixed(2)}`;
       };
@@ -896,7 +838,7 @@ export function openAddTxSheet(
       panel.querySelector('[data-us-div-tax]')?.addEventListener('click', () => {
         const priceEl = form.querySelector<HTMLInputElement>('input[name="price"]')!;
         const taxEl = form.querySelector<HTMLInputElement>('input[name="taxOrig"]')!;
-        const gross = Number(priceEl.value || 0);
+        const gross = parseFormAmount(priceEl.value, 0);
         if (gross > 0) {
           taxEl.value = financeMoney(gross * 0.3).toFixed(2);
           updateStockPreview();
@@ -917,13 +859,13 @@ export function openAddTxSheet(
           }
           const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
           const fx = getCurrencyRate(ccy, s.fxRates, s.fxManualOverrides) || 1;
-          const actualHKD = Number(fd.get('actualHKD') || 0);
+          const actualHKD = parseFormAmount(fd.get('actualHKD'), 0);
           const accRef = String(fd.get('accountRef') || '');
           let grossHKD = actualHKD > 0 ? financeMoney(actualHKD) : financeMoney(rawVal * fx);
           let fxFeeHKD = 0;
 
           const rebateOffsetCardId = mode === 'expense' ? String(fd.get('rebateOffsetCardId') || '') || null : null;
-          const rebateOffset = rebateOffsetCardId ? Math.max(0, financeMoney(Number(fd.get('rebateOffsetAmt') || 0))) : 0;
+          const rebateOffset = rebateOffsetCardId ? Math.max(0, financeMoney(parseFormAmount(fd.get('rebateOffsetAmt'), 0))) : 0;
           const refundOfTxId = mode === 'income' && accRef.startsWith('card:') ? String(fd.get('refundOfTxId') || '') || null : null;
 
           let accountName = '';
@@ -1003,7 +945,7 @@ export function openAddTxSheet(
             .map((t) => t.trim())
             .filter(Boolean);
           const enableAA = mode === 'expense' && fd.get('enableAASplit') === 'on';
-          const aaOwnShare = enableAA ? Math.max(0, financeMoney(Number(fd.get('aaOwnShareHKD') || 0))) : 0;
+          const aaOwnShare = enableAA ? Math.max(0, financeMoney(parseFormAmount(fd.get('aaOwnShareHKD'), 0))) : 0;
           const splitPeerShareHKD = enableAA && amountHKD > aaOwnShare ? financeMoney(amountHKD - aaOwnShare) : 0;
           if (splitPeerShareHKD > 0 && !tags.includes('AA分帳')) {
             tags.push('AA分帳');
@@ -1091,6 +1033,7 @@ export function openAddTxSheet(
                 originalCurrency: ccy,
                 accountRef: accRef,
                 tags,
+                updatedAt: new Date().toISOString(),
               });
             }
           }
@@ -1099,9 +1042,9 @@ export function openAddTxSheet(
           const toId = String(fd.get('toAcc') || '');
           const fromAcc = s.accounts.find((a) => a.id === fromId);
           const toAcc = s.accounts.find((a) => a.id === toId);
-          const fromAmt = financeMoney(Number(fd.get('xferFromAmt') || 0));
-          const toAmtCustom = Number(fd.get('xferToAmt') || 0);
-          const loanInterest = financeMoney(Number(fd.get('loanInterest') || 0));
+          const fromAmt = financeMoney(parseFormAmount(fd.get('xferFromAmt'), 0));
+          const toAmtCustom = parseFormAmount(fd.get('xferToAmt'), 0);
+          const loanInterest = financeMoney(parseFormAmount(fd.get('loanInterest'), 0));
           if (!fromAcc || !toAcc || fromId === toId || !(fromAmt > 0)) {
             ctx.showToast('請選擇不同戶口並輸入大於零的轉出金額', { isError: true });
             return;
@@ -1134,7 +1077,7 @@ export function openAddTxSheet(
         } else if (mode === 'repay') {
           const accId = String(fd.get('repayAcc') || '');
           const cardId = String(fd.get('repayCard') || '');
-          const amt = financeMoney(Number(fd.get('repayAmt') || 0));
+          const amt = financeMoney(parseFormAmount(fd.get('repayAmt'), 0));
           const card = s.creditCards.find((c) => c.id === cardId);
           const acc = s.accounts.find((a) => a.id === accId);
           if (!card || !acc || !(amt > 0)) {
@@ -1161,8 +1104,8 @@ export function openAddTxSheet(
         } else if (mode === 'cashout') {
           const cardId = String(fd.get('coCard') || '');
           const destId = String(fd.get('coDest') || '');
-          const gross = financeMoney(Number(fd.get('coGross') || 0));
-          const fee = Math.max(0, financeMoney(Number(fd.get('coFee') || 0)));
+          const gross = financeMoney(parseFormAmount(fd.get('coGross'), 0));
+          const fee = Math.max(0, financeMoney(parseFormAmount(fd.get('coFee'), 0)));
           const card = s.creditCards.find((c) => c.id === cardId);
           if (!card || !(gross > fee)) {
             ctx.showToast('請選擇信用卡並確保套現總額大於手續費', { isError: true });
@@ -1198,9 +1141,9 @@ export function openAddTxSheet(
           const fx = getCurrencyRate(info.currency, s.fxRates, s.fxManualOverrides) || 1;
           const accId = String(fd.get('stockAcc') || '');
           const brokerId = String(fd.get('brokerId') || 'futu');
-          const price = Number(fd.get('price') || 0);
-          const shares = Number(fd.get('shares') || 0);
-          const taxOrig = Math.max(0, Number(fd.get('taxOrig') || 0));
+          const price = parseFormAmount(fd.get('price'), 0, { precision: 6 });
+          const shares = parseFormAmount(fd.get('shares'), 0, { precision: 6 });
+          const taxOrig = Math.max(0, parseFormAmount(fd.get('taxOrig'), 0));
           const customFeeStr = String(fd.get('customFeeOrig') || '').trim();
 
           if (action === 'dividend') {
@@ -1534,14 +1477,14 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         const list: SplitCategoryItem[] = [];
         editSplitRowsHost.querySelectorAll<HTMLElement>('[data-edit-split-row]').forEach((row) => {
           const cat = row.querySelector<HTMLSelectElement>('select')?.value || '';
-          const amt = financeMoney(Number(row.querySelector<HTMLInputElement>('input')?.value || 0));
+          const amt = financeMoney(parseFormAmount(row.querySelector<HTMLInputElement>('input')?.value, 0));
           if (cat && amt > 0) list.push({ category: cat, amountHKD: amt });
         });
         return list;
       };
       const updateEditSplitSummary = () => {
         if (!editSplitSummaryEl) return;
-        const total = financeMoney(Number(editHkdInput?.value || tx.amountHKD));
+        const total = financeMoney(parseFormAmount(editHkdInput?.value, tx.amountHKD));
         const sum = financeMoney(readEditSplits().reduce((a, b) => a + b.amountHKD, 0));
         const diff = financeMoney(total - sum);
         editSplitSummaryEl.textContent = `已分配 $${sum.toFixed(2)} ／ 交易總額 $${total.toFixed(2)}${Math.abs(diff) <= 0.05 ? '（完全脗合）' : diff > 0 ? `（尚餘 $${diff.toFixed(2)}）` : `（超出 $${Math.abs(diff).toFixed(2)}）`}`;
@@ -1572,7 +1515,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         for (const sp of tx.splits) appendEditSplitRow(sp.category, sp.amountHKD);
       }
       editAddSplitBtn?.addEventListener('click', () => {
-        const total = financeMoney(Number(editHkdInput?.value || tx.amountHKD));
+        const total = financeMoney(parseFormAmount(editHkdInput?.value, tx.amountHKD));
         const used = financeMoney(readEditSplits().reduce((a, b) => a + b.amountHKD, 0));
         const rem = Math.max(0, financeMoney(total - used));
         const cats = Object.keys(ctx.getState().customCategories);
@@ -1584,7 +1527,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         editSplitSummaryEl?.classList.toggle('hidden', !on);
         editAddSplitBtn?.classList.toggle('hidden', !on);
         if (on && editSplitRowsHost && editSplitRowsHost.children.length === 0) {
-          const total = financeMoney(Number(editHkdInput?.value || tx.amountHKD));
+          const total = financeMoney(parseFormAmount(editHkdInput?.value, tx.amountHKD));
           const half = financeMoney(total / 2);
           const cats = Object.keys(ctx.getState().customCategories);
           appendEditSplitRow(tx.category || cats[0], half);
@@ -1652,9 +1595,9 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         const hkdInput = form.querySelector<HTMLInputElement>('input[name="amountHKD"]');
         const offsetInput = form.querySelector<HTMLInputElement>('input[name="rebateOffset"]');
         const syncFromForeign = () => {
-          const orig = Number(origInput?.value || 0);
-          const rate = Number(rateInput?.value || 0);
-          const offset = Number(offsetInput?.value || 0);
+          const orig = parseFormAmount(origInput?.value, 0);
+          const rate = parseFormAmount(rateInput?.value, 0, { precision: 6 });
+          const offset = parseFormAmount(offsetInput?.value, 0);
           if (orig > 0 && rate > 0 && hkdInput) {
             hkdInput.value = String(Math.max(0, financeMoney(orig * rate - offset)));
           }
@@ -1662,9 +1605,9 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         origInput?.addEventListener('input', syncFromForeign);
         rateInput?.addEventListener('input', syncFromForeign);
         hkdInput?.addEventListener('input', () => {
-          const orig = Number(origInput?.value || 0);
-          const hkd = Number(hkdInput?.value || 0);
-          const offset = Number(offsetInput?.value || 0);
+          const orig = parseFormAmount(origInput?.value, 0);
+          const hkd = parseFormAmount(hkdInput?.value, 0);
+          const offset = parseFormAmount(offsetInput?.value, 0);
           if (orig > 0 && hkd >= 0 && rateInput) {
             rateInput.value = String(Number(((hkd + offset) / orig).toFixed(6)));
           }
@@ -1715,7 +1658,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           subcategory: fd.has('subcategory') ? String(fd.get('subcategory') || '') : undefined,
           amountHKD: targetAmtHKD,
           originalAmount: fd.has('originalAmount') ? parseFormAmount(fd.get('originalAmount'), Number(tx.originalAmount || 0)) : undefined,
-          txFxRate: fd.has('txFxRate') ? Number(fd.get('txFxRate')) : undefined,
+          txFxRate: fd.has('txFxRate') ? parseFormAmount(fd.get('txFxRate'), Number(tx.txFxRate || 1), { precision: 6 }) : undefined,
           accountRef: fd.has('accountRef') ? String(fd.get('accountRef') || '') : undefined,
           rebateOffset: fd.has('rebateOffset') ? parseFormAmount(fd.get('rebateOffset'), 0) : undefined,
           toAmount: fd.has('toAmount') && String(fd.get('toAmount')).trim() !== '' ? parseFormAmount(fd.get('toAmount'), 0) : undefined,

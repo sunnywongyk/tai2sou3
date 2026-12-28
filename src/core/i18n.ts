@@ -320,6 +320,13 @@ const EN_UI_PHRASES: Array<[string, string]> = [
   ['同步香港卡／券商範本', 'Sync HK Card / Broker Rules'],
   ['自動更新全部現價', 'Auto-Update All Quotes'],
   ['批次輸入現價', 'Batch Edit Prices'],
+  ['批量整理', 'Batch Edit'],
+  ['進階篩選', 'Filters'],
+  ['一鍵重設全部篩選', 'Clear All Filters'],
+  ['上月財務回顧', 'Last Cycle Wrap-Up'],
+  ['香港年度報稅與報銷匯總', 'HK Annual Tax & Claims Summary'],
+  ['匯出報稅／報銷 CSV', 'Export Tax & Claims CSV'],
+  ['本機資料保護模式', 'Safe Recovery Mode'],
   ['+ 存入本月', '+ Top Up'],
   ['已達標', 'Funded'],
   ['本月', 'Month'],
@@ -330,6 +337,33 @@ const EN_UI_PHRASES: Array<[string, string]> = [
   ['30 日', '30D'],
   ['90 日', '90D'],
 ];
+
+const EN_TOAST_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/^已成功記錄並更新結餘$/, 'Saved and balances updated'],
+  [/^已儲存！可繼續記下一筆$/, 'Saved! Ready for the next entry'],
+  [/^已更新交易並重算結餘$/, 'Transaction updated and balances recalculated'],
+  [/^已撤銷刪除並還原交易$/, 'Undo successful — transaction restored'],
+  [/^已從回收筒還原交易並重算結餘$/, 'Restored from Recycle Bin'],
+  [/^已隱藏資產金額（交易流水保持顯示）$/, 'Asset balances hidden (ledger visible)'],
+  [/^已顯示全部資產金額$/, 'All asset balances visible'],
+  [/^已永久清空 30 日交易回收筒.*$/, 'Recycle Bin permanently emptied'],
+  [/^已更新每月預算與結轉規則$/, 'Monthly budget & rollover rules updated'],
+  [/^已複製為今日新交易$/, 'Duplicated for today'],
+  [/^已清空全部資料（可隨時於本機還原點回復）$/, 'All local data cleared (snapshot saved)'],
+  [/^未偵測到股價變動$/, 'No price changes detected'],
+  [/^已批次更新 (\d+) 筆交易$/, 'Batch updated $1 transactions'],
+  [/^已將 (\d+) 筆交易標記為已對帳$/, 'Marked $1 transactions as reconciled'],
+  [/^已將 (\d+) 筆交易標記為已報銷$/, 'Marked $1 transactions as reimbursed'],
+  [/^本機儲存寫入失敗.*$/, 'Local storage write failed — please export an encrypted Vault backup now!'],
+  [/^已匯出 (\d{4}) 年度報稅／報銷清單 CSV.*$/, 'Exported $1 HK Tax & Claims CSV'],
+];
+
+export function localizeToastForEnglish(msg: string): string {
+  for (const [re, en] of EN_TOAST_REPLACEMENTS) {
+    if (re.test(msg)) return msg.replace(re, en);
+  }
+  return localizeTextForEnglish(msg);
+}
 
 export function localizeTextForEnglish(text: string): string {
   if (!text) return text;

@@ -45,11 +45,14 @@ export function mountLockScreen(
   onUnlock: () => void,
   onForgotReset?: () => Promise<void>
 ): HTMLElement {
+  const isEn = typeof document !== 'undefined' && document.documentElement.lang === 'en';
+  const trLock = (zh: string, en: string) => (isEn ? en : zh);
+
   const overlay = document.createElement('div');
   overlay.className = 'lock-overlay';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
-  overlay.setAttribute('aria-label', '睇數安全密碼鎖');
+  overlay.setAttribute('aria-label', trLock('睇數安全密碼鎖', 'LookUp$ Security Lock'));
 
   let entered = '';
   let errorMsg = '';
@@ -95,26 +98,26 @@ export function mountLockScreen(
     ).join('');
 
     const statusLine = lockedOut
-      ? `<span style="color:var(--danger);font-weight:700">密碼錯誤次數過多，請於 ${remSec} 秒後重試</span>`
+      ? `<span style="color:var(--danger);font-weight:700">${trLock(`密碼錯誤次數過多，請於 ${remSec} 秒後重試`, `Too many attempts. Retry in ${remSec}s`)}</span>`
       : errorMsg
       ? `<span style="color:var(--danger)">${errorMsg}</span>`
-      : '輸入 6 位數字密碼解鎖帳本';
+      : trLock('輸入 6 位數字密碼解鎖帳本', 'Enter 6-digit PIN to unlock ledger');
 
     overlay.innerHTML = `
       <div class="lock-card">
         <div class="brand-mark" style="width:56px;height:56px;border-radius:14px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
         <div>
-          <h1 style="margin:0;font-size:20px;font-weight:800">LookUp$ 睇數</h1>
+          <h1 style="margin:0;font-size:20px;font-weight:800">${trLock('LookUp$ 睇數', 'LookUp$')}</h1>
           <p class="muted" style="margin:4px 0 0" aria-live="polite">${statusLine}</p>
         </div>
         ${
           showForgotConfirm
             ? `<div class="card stack-sm" style="width:100%;text-align:left;background:var(--bg-surface-muted)">
-                <div style="font-size:13px;font-weight:800;color:var(--danger)">忘記密碼？Local-First 安全說明</div>
-                <p class="muted" style="margin:0;line-height:1.5">「LookUp$ 睇數」絕不設有雲端伺服器，因此無法代為重設密碼。如確定忘記密碼，你可清除此裝置的本機資料，之後再重新匯入你的個人雲端加密 <code>.t2s.enc</code> Vault 備份。</p>
+                <div style="font-size:13px;font-weight:800;color:var(--danger)">${trLock('忘記密碼？Local-First 安全說明', 'Forgot PIN? Local-First Security')}</div>
+                <p class="muted" style="margin:0;line-height:1.5">${trLock('「LookUp$ 睇數」絕不設有雲端伺服器，因此無法代為重設密碼。如確定忘記密碼，你可清除此裝置的本機資料，之後再重新匯入你的個人雲端加密 <code>.t2s.enc</code> Vault 備份。', 'LookUp$ has no cloud servers and cannot reset your PIN remotely. You may clear local data on this device and restore from your encrypted <code>.t2s.enc</code> Vault backup.')}</p>
                 <div class="row-gap">
-                  <button type="button" class="btn btn-sm btn-secondary" data-forgot-cancel style="flex:1">返回輸入密碼</button>
-                  <button type="button" class="btn btn-sm btn-danger-soft" data-forgot-confirm style="flex:1">確認清除本機並重設</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-forgot-cancel style="flex:1">${trLock('返回輸入密碼', 'Back to PIN')}</button>
+                  <button type="button" class="btn btn-sm btn-danger-soft" data-forgot-confirm style="flex:1">${trLock('確認清除本機並重設', 'Clear Local & Reset')}</button>
                 </div>
               </div>`
             : `
@@ -123,13 +126,13 @@ export function mountLockScreen(
                 ${['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫']
                   .map(
                     (k) =>
-                      `<button type="button" class="pin-key" data-pin-key="${k}" ${lockedOut ? 'disabled style="opacity:0.45;cursor:not-allowed"' : ''} aria-label="${k === 'C' ? '清除' : k === '⌫' ? '退格' : k}">${k}</button>`
+                      `<button type="button" class="pin-key" data-pin-key="${k}" ${lockedOut ? 'disabled style="opacity:0.45;cursor:not-allowed"' : ''} aria-label="${k === 'C' ? trLock('清除', 'Clear') : k === '⌫' ? trLock('退格', 'Backspace') : k}">${k}</button>`
                   )
                   .join('')}
               </div>
               <div class="row-gap" style="width:100%;justify-content:center;margin-top:4px">
-                ${security.biometricEnabled ? `<button type="button" class="btn btn-sm btn-secondary" data-bio-unlock>Face ID / 生物辨識</button>` : ''}
-                ${onForgotReset ? `<button type="button" class="btn btn-sm btn-ghost" data-forgot-open>忘記密碼？</button>` : ''}
+                ${security.biometricEnabled ? `<button type="button" class="btn btn-sm btn-secondary" data-bio-unlock>${trLock('Face ID / 生物辨識', 'Face ID / Biometrics')}</button>` : ''}
+                ${onForgotReset ? `<button type="button" class="btn btn-sm btn-ghost" data-forgot-open>${trLock('忘記密碼？', 'Forgot PIN?')}</button>` : ''}
               </div>
             `
         }
@@ -159,11 +162,14 @@ export function mountLockScreen(
           const step = guard.failedAttempts - 5;
           const cooldownSec = Math.min(120, 30 * Math.pow(2, step));
           guard.lockoutUntil = Date.now() + cooldownSec * 1000;
-          errorMsg = `連續錯誤 ${guard.failedAttempts} 次，已鎖定 ${cooldownSec} 秒`;
+          errorMsg = trLock(
+            `連續錯誤 ${guard.failedAttempts} 次，已鎖定 ${cooldownSec} 秒`,
+            `${guard.failedAttempts} failed attempts. Locked for ${cooldownSec}s`
+          );
           startCooldownTicker();
         } else {
           const left = 5 - guard.failedAttempts;
-          errorMsg = `密碼不正確（尚餘 ${left} 次機會）`;
+          errorMsg = trLock(`密碼不正確（尚餘 ${left} 次機會）`, `Incorrect PIN (${left} attempt${left > 1 ? 's' : ''} left)`);
         }
         savePinGuard(guard);
         renderInner();
@@ -179,10 +185,12 @@ export function mountLockScreen(
       return;
     }
     if (target.closest('[data-bio-unlock]')) {
-      void requestBiometricUnlock('解鎖 LookUp$ 睇數帳本', security.webAuthnCredentialId).then((res) => {
+      void requestBiometricUnlock(trLock('解鎖 LookUp$ 睇數帳本', 'Unlock LookUp$ Ledger'), security.webAuthnCredentialId).then((res) => {
         if (res.verified) cleanupAndUnlock();
         else {
-          errorMsg = res.available ? '生物辨識驗證未通過，請改用 6 位密碼' : '此裝置／瀏覽器未支援生物辨識，請輸入 6 位密碼';
+          errorMsg = res.available
+            ? trLock('生物辨識驗證未通過，請改用 6 位密碼', 'Biometric check failed. Use your 6-digit PIN.')
+            : trLock('此裝置／瀏覽器未支援生物辨識，請輸入 6 位密碼', 'Biometrics unavailable on this device. Enter PIN.');
           renderInner();
         }
       });

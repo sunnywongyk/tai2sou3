@@ -76,6 +76,7 @@ export interface CardInstallmentPlan {
   startDate: string;
   nextDate: string;
   enabled: boolean;
+  updatedAt?: string;
 }
 
 export interface CreditCard {
@@ -282,6 +283,7 @@ export interface RecurringTransaction {
   paused?: boolean;
   startDate?: string;
   note?: string;
+  updatedAt?: string;
 }
 
 export interface QuickTemplate {
@@ -296,12 +298,14 @@ export interface QuickTemplate {
   accountRef: string;
   tags?: string[];
   note?: string;
+  updatedAt?: string;
 }
 
 export interface BudgetConfig {
   monthlyTotal: number;
   categories: Record<string, number>;
   rolloverCategories: Record<string, boolean>;
+  updatedAt?: string;
   sinkingFunds: Array<{
     id: string;
     name: string;
@@ -309,6 +313,7 @@ export interface BudgetConfig {
     savedHKD: number;
     targetDate: string;
     monthlyContributionHKD: number;
+    updatedAt?: string;
   }>;
 }
 
@@ -416,6 +421,7 @@ export interface LedgerState {
   transactions: Transaction[];
   deletedTransactions: Transaction[];
   tombstoneTxIds?: Record<string, string>;
+  entityTombstones?: Record<string, string>;
   recurringTransactions: RecurringTransaction[];
   quickTemplates: QuickTemplate[];
   brokers: BrokerProfile[];

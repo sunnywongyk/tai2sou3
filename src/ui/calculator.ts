@@ -10,6 +10,10 @@ export class PopupCalculator {
   private root: HTMLElement | null = null;
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
+  isOpen(): boolean {
+    return this.root !== null;
+  }
+
   open(input: HTMLInputElement, onApply?: (val: number) => void): void {
     if (this.root && this.targetInput === input) return;
     if (this.root && this.targetInput && this.targetInput !== input) {

@@ -67,6 +67,7 @@ export function saveRecurringSchedule(
     postedCount: old ? Number(old.postedCount || 0) : 0,
     dayOfMonth,
     enabled: draft.enabled ?? true,
+    updatedAt: new Date().toISOString(),
   };
   if (idx >= 0) state.recurringTransactions[idx] = item;
   else state.recurringTransactions.push(item);

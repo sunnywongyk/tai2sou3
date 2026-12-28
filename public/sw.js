@@ -45,6 +45,22 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Public catalog rules JSON: always Network-First so rule sync never returns stale cache
+  if (url.pathname.includes('/rules/')) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_VERSION).then((c) => c.put(req, copy)).catch(() => undefined);
+          }
+          return res;
+        })
+        .catch(() => caches.match(req, { ignoreSearch: true }))
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(req, { ignoreSearch: true }).then((cached) => {
       const networkFetch = fetch(req)

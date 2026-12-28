@@ -19,6 +19,7 @@ import {
   formatMoney,
   getHkPublicHolidayName,
 } from '../../core/money.ts';
+import { computeMonthlyWrapUp } from '../../core/insights.ts';
 import { svgIcon } from '../icons.ts';
 
 function isSubscriptionTx(tx: Transaction): boolean {
@@ -29,16 +30,29 @@ function isSubscriptionTx(tx: Transaction): boolean {
 
 export type SmartTxFilter = 'all' | 'pendingClaims' | 'withReceipt' | 'large500';
 
+export interface DashboardExtraFilters {
+  dateFrom?: string;
+  dateTo?: string;
+  minAmount?: number | null;
+  maxAmount?: number | null;
+}
+
 export function filterDashboardTransactions(
   state: LedgerState,
   searchQuery: string,
   periodSync = false,
   selectedDateISO = '',
-  smartFilter: SmartTxFilter = 'all'
+  smartFilter: SmartTxFilter = 'all',
+  extra?: DashboardExtraFilters
 ): Transaction[] {
   const q = searchQuery.trim().toLowerCase();
   const range = periodSync ? getPeriodRange(state, state.summaryPeriod) : null;
   const typeFilter = state.txTypeFilter || 'all';
+  const dateFrom = extra?.dateFrom?.trim() || '';
+  const dateTo = extra?.dateTo?.trim() || '';
+  const minAmt = extra?.minAmount != null && Number.isFinite(extra.minAmount) ? extra.minAmount : null;
+  const maxAmt = extra?.maxAmount != null && Number.isFinite(extra.maxAmount) ? extra.maxAmount : null;
+
   return state.transactions.filter((tx) => {
     const d = String(tx.date || '').slice(0, 10);
     if (selectedDateISO && d !== selectedDateISO) return false;
@@ -46,6 +60,10 @@ export function filterDashboardTransactions(
       if (range.start && d < range.start) return false;
       if (range.end && d > range.end) return false;
     }
+    if (dateFrom && d < dateFrom) return false;
+    if (dateTo && d > dateTo) return false;
+    if (minAmt != null && Number(tx.amountHKD || 0) < minAmt) return false;
+    if (maxAmt != null && Number(tx.amountHKD || 0) > maxAmt) return false;
     if (smartFilter === 'pendingClaims') {
       const pendingReimb = Boolean(tx.reimbursable && !tx.reimbursed);
       const pendingAA = Number(tx.splitPeerShareHKD || 0) > 0 && !tx.splitSettled;
@@ -116,11 +134,33 @@ export function summarizeTransactionsSlice(
  */
 export function renderDashboardTxFeed(
   state: LedgerState,
-  opts: { searchQuery: string; pageSize: number; periodSync: boolean; selectedDateISO?: string; smartFilter?: SmartTxFilter }
+  opts: {
+    searchQuery: string;
+    pageSize: number;
+    periodSync: boolean;
+    selectedDateISO?: string;
+    smartFilter?: SmartTxFilter;
+    extraFilters?: DashboardExtraFilters;
+    batchMode?: boolean;
+    selectedTxIds?: Set<string>;
+  }
 ): { html: string; count: number } {
   const smartFilter = opts.smartFilter || 'all';
-  const filtered = filterDashboardTransactions(state, opts.searchQuery, opts.periodSync, opts.selectedDateISO || '', smartFilter);
+  const filtered = filterDashboardTransactions(
+    state,
+    opts.searchQuery,
+    opts.periodSync,
+    opts.selectedDateISO || '',
+    smartFilter,
+    opts.extraFilters
+  );
   const typeFilter = state.txTypeFilter || 'all';
+  const hasExtraFilter = Boolean(
+    opts.extraFilters?.dateFrom ||
+      opts.extraFilters?.dateTo ||
+      opts.extraFilters?.minAmount != null ||
+      opts.extraFilters?.maxAmount != null
+  );
   const hasActiveFilter = Boolean(
     opts.searchQuery.trim() ||
       opts.periodSync ||
@@ -129,7 +169,8 @@ export function renderDashboardTxFeed(
       typeFilter !== 'all' ||
       state.txTagFilter ||
       state.txAccountFilter ||
-      state.txReconcileFilter !== 'all'
+      state.txReconcileFilter !== 'all' ||
+      hasExtraFilter
   );
   const includeInvest = Boolean(state.generalSettings.includeInvestInExpense);
   const showTime = Boolean(state.generalSettings.showTxTime);
@@ -137,6 +178,8 @@ export function renderDashboardTxFeed(
   const showReceipts = isFeatureEnabled(state, 'receiptPhotos');
   const showHolidays =
     isFeatureEnabled(state, 'calendarHoliday') && state.generalSettings.showHkHolidays !== false;
+  const batchMode = Boolean(opts.batchMode);
+  const selectedIds = opts.selectedTxIds || new Set<string>();
 
   const sliceStats = summarizeTransactionsSlice(filtered, includeInvest);
   const visibleTxs = filtered.slice(0, opts.pageSize);
@@ -150,9 +193,36 @@ export function renderDashboardTxFeed(
     byDate.set(key, arr);
   }
 
+  const batchBarHtml = batchMode
+    ? `<div class="card stack-sm" style="padding:12px;border-color:var(--accent);background:var(--bg-surface-muted)">
+        <div class="row-between" style="flex-wrap:wrap;gap:6px">
+          <strong style="font-size:13px">批量整理模式（已選 ${selectedIds.size} 筆）</strong>
+          <div class="row-gap" style="gap:6px">
+            <button type="button" class="btn btn-sm btn-secondary" data-action="batch-select-visible">全選目前頁 (${visibleTxs.length})</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-action="toggle-batch-mode">完成</button>
+          </div>
+        </div>
+        <div class="row-gap" style="flex-wrap:wrap;gap:6px">
+          <select class="select" style="flex:1;min-width:130px;padding:6px 10px;font-size:12.5px" data-batch-cat-select>
+            <option value="">批次改分類（選填）</option>
+            ${Object.keys(state.customCategories)
+              .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+              .join('')}
+          </select>
+          <input class="input" style="flex:1;min-width:120px;padding:6px 10px;font-size:12.5px" data-batch-tag-input placeholder="批次加 #標籤（選填）" />
+          <button type="button" class="btn btn-sm btn-primary" data-action="batch-apply-meta">套用修改</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-action="batch-mark-reimbursed">標記已報銷</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-action="batch-mark-reconciled">標記已對帳</button>
+        </div>
+      </div>`
+    : '';
+
   const txGroupsHtml =
     visibleTxs.length === 0
-      ? `<div class="card empty-inline">暫無符合條件的交易紀錄；點擊「+」開始記帳或調整上方篩選條件</div>`
+      ? `<div class="card empty-inline stack-sm" style="align-items:center">
+          <div>暫無符合條件的交易紀錄；點擊「+」開始記帳或調整上方篩選條件</div>
+          ${hasActiveFilter ? `<button type="button" class="btn btn-sm btn-primary" data-action="clear-all-tx-filters">一鍵重設全部篩選</button>` : ''}
+        </div>`
       : [...byDate.entries()]
           .map(([dateStr, items]) => {
             const dayStats = summarizeTransactionsSlice(items, includeInvest);
@@ -204,10 +274,15 @@ export function renderDashboardTxFeed(
                       .map((tg) => `<span class="badge">#${escapeHtml(tg)}</span>`)
                       .join('')
                   : '';
+                const isPicked = batchMode && selectedIds.has(tx.id);
 
                 return `
-                  <div class="tx-row" data-edit-tx="${escapeHtml(tx.id)}" role="button" tabindex="0" aria-label="編輯交易 ${escapeHtml(tx.title)}">
-                    <button type="button" class="tx-reconcile-btn ${tx.reconciled ? 'checked' : ''}" data-toggle-reconcile="${escapeHtml(tx.id)}" title="${tx.reconciled ? '已對帳核對' : '點擊標記為已核對'}" aria-label="切換對帳狀態 ${escapeHtml(tx.title)}">${svgIcon('check', 'xs')}</button>
+                  <div class="tx-row" ${batchMode ? `data-batch-toggle-tx="${escapeHtml(tx.id)}"` : `data-edit-tx="${escapeHtml(tx.id)}"`} role="button" tabindex="0" aria-label="${batchMode ? '選取交易' : '編輯交易'} ${escapeHtml(tx.title)}" style="${isPicked ? 'background:var(--accent-soft)' : ''}">
+                    ${
+                      batchMode
+                        ? `<input type="checkbox" style="width:18px;height:18px;flex-shrink:0;pointer-events:none" ${isPicked ? 'checked' : ''} aria-label="選取 ${escapeHtml(tx.title)}" />`
+                        : `<button type="button" class="tx-reconcile-btn ${tx.reconciled ? 'checked' : ''}" data-toggle-reconcile="${escapeHtml(tx.id)}" title="${tx.reconciled ? '已對帳核對' : '點擊標記為已核對'}" aria-label="切換對帳狀態 ${escapeHtml(tx.title)}">${svgIcon('check', 'xs')}</button>`
+                    }
                     <div class="tx-main">
                       <div class="tx-title">${escapeHtml(tx.title || tx.category)}</div>
                       <div class="tx-meta">
@@ -260,7 +335,7 @@ export function renderDashboardTxFeed(
 
   return {
     count: filtered.length,
-    html: `${summaryHtml}${txGroupsHtml}${loadMoreHtml}`,
+    html: `${batchBarHtml}${summaryHtml}${txGroupsHtml}${loadMoreHtml}`,
   };
 }
 
@@ -276,6 +351,11 @@ export function renderDashboardView(
     calMonthZero?: number;
     selectedDateISO?: string;
     smartFilter?: SmartTxFilter;
+    extraFilters?: DashboardExtraFilters;
+    showAdvFilters?: boolean;
+    batchMode?: boolean;
+    selectedTxIds?: Set<string>;
+    dismissedWrapUpKey?: string;
   }
 ): string {
   const nw = computeNetWorthSummary(state);
@@ -283,6 +363,7 @@ export function renderDashboardView(
   const budget = computeBudgetSummary(state);
   const safeSpend = computeSafeToSpend(state);
   const periodSummary = computePeriodCashflowSummary(state, state.summaryPeriod);
+  const wrapUp = computeMonthlyWrapUp(state);
   const stockUnrealizedPnL = financeMoney(nw.stockPricePnLHKD + nw.stockFxPnLHKD);
   const hide = state.hideBalance;
 
@@ -302,6 +383,15 @@ export function renderDashboardView(
   const calMonthZero = opts.calMonthZero ?? now.getMonth();
   const selectedDateISO = txViewMode === 'calendar' ? opts.selectedDateISO || '' : '';
   const smartFilter: SmartTxFilter = opts.smartFilter || 'all';
+  const extraFilters = opts.extraFilters || {};
+  const hasExtraFilter = Boolean(
+    extraFilters.dateFrom ||
+      extraFilters.dateTo ||
+      extraFilters.minAmount != null ||
+      extraFilters.maxAmount != null
+  );
+  const showAdvFilters = Boolean(opts.showAdvFilters || hasExtraFilter);
+  const batchMode = Boolean(opts.batchMode);
 
   const feed = renderDashboardTxFeed(state, {
     searchQuery: opts.searchQuery,
@@ -309,12 +399,26 @@ export function renderDashboardView(
     periodSync: opts.periodSync,
     selectedDateISO,
     smartFilter,
+    extraFilters,
+    batchMode,
+    selectedTxIds: opts.selectedTxIds,
   });
 
   const lang = resolveLanguage(state.generalSettings.language);
 
-  // Alerts: Backup health + Unsynced changes + 30-day Cashflow shortfall
+  // Alerts: Save failure + Backup health + Unsynced changes + 30-day Cashflow shortfall
   const alerts: string[] = [];
+  if (opts.health?.lastSaveFailed) {
+    alerts.push(`
+      <div class="alert-banner danger" role="alert">
+        <div>
+          <strong class="inline-icon-label">${svgIcon('alert', 'sm')}<span>本機儲存寫入失敗警告</span></strong>
+          <div style="margin-top:2px">瀏覽器目前未能寫入 IndexedDB（可能處於私密瀏覽模式或空間已滿）。請立即匯出加密 Vault 備份以免關閉分頁後遺失資料。</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" data-action="export-encrypted-vault">立即備份</button>
+      </div>
+    `);
+  }
   if (forecast.shortfallEvents.length > 0) {
     const first = forecast.shortfallEvents[0];
     alerts.push(`
@@ -359,6 +463,40 @@ export function renderDashboardView(
         </div>
         <button type="button" class="btn btn-sm btn-secondary" data-goto-tab="settings">前往備份</button>
       </div>
+    `);
+  }
+
+  const showWrapUp =
+    wrapUp.txCount > 0 &&
+    wrapUp.isCycleStartWindow &&
+    opts.dismissedWrapUpKey !== wrapUp.cycleKey;
+  if (showWrapUp) {
+    alerts.push(`
+      <section class="card stack-sm" aria-label="上月財務回顧" style="border-color:var(--brand-emerald)">
+        <div class="row-between">
+          <div class="row-gap" style="gap:6px">
+            <span class="badge positive">${svgIcon('sparkles', 'xs')}</span>
+            <h2 class="section-title">上月財務回顧（${escapeHtml(wrapUp.rangeStart.slice(5))} ～ ${escapeHtml(wrapUp.rangeEnd.slice(5))}）</h2>
+          </div>
+          <button type="button" class="icon-btn" style="width:28px;height:28px" data-dismiss-wrapup="${escapeHtml(wrapUp.cycleKey)}" aria-label="收起上月回顧">${svgIcon('close', 'xs')}</button>
+        </div>
+        <div class="grid-3" style="gap:8px">
+          <div style="padding:8px 10px;border-radius:10px;background:var(--bg-surface-muted)">
+            <div class="muted" style="font-size:11px">上月儲蓄率</div>
+            <strong class="tabular-nums" style="font-size:15px;color:${wrapUp.savingsRatePct >= 0 ? 'var(--positive)' : 'var(--danger)'}">${wrapUp.savingsRatePct}%</strong>
+          </div>
+          <div style="padding:8px 10px;border-radius:10px;background:var(--bg-surface-muted)">
+            <div class="muted" style="font-size:11px">最大支出分類</div>
+            <strong style="font-size:13px">${escapeHtml(wrapUp.topCategory || '—')}</strong>
+            ${wrapUp.topCategoryHKD > 0 ? `<div class="muted tabular-nums" style="font-size:11px">${formatMoney(wrapUp.topCategoryHKD, { hideBalance: hide })}</div>` : ''}
+          </div>
+          <div style="padding:8px 10px;border-radius:10px;background:var(--bg-surface-muted)">
+            <div class="muted" style="font-size:11px">信用卡回贈收穫</div>
+            <strong class="tabular-nums" style="font-size:13px;color:var(--positive)">${wrapUp.rebateEarnedHKD > 0 ? formatMoney(wrapUp.rebateEarnedHKD, { hideBalance: false }) : wrapUp.milesEarned > 0 ? `${wrapUp.milesEarned} 里` : '$0'}</strong>
+            ${wrapUp.rebateEarnedHKD > 0 && wrapUp.milesEarned > 0 ? `<div class="muted tabular-nums" style="font-size:11px">+${wrapUp.milesEarned} 里</div>` : ''}
+          </div>
+        </div>
+      </section>
     `);
   }
 
@@ -561,7 +699,12 @@ export function renderDashboardView(
                   </div>`
                 : ''
             }
-            ${state.transactions.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">${svgIcon('download', 'xs')}<span>${escapeHtml(t(lang, 'exportCsvBtn'))}</span></button>` : ''}
+            ${
+              state.transactions.length > 0
+                ? `<button type="button" class="btn btn-sm ${batchMode ? 'btn-primary' : 'btn-secondary'}" data-action="toggle-batch-mode" title="批量改分類、補標籤、標記報銷或對帳">${svgIcon('check', 'xs')}<span>${batchMode ? (lang === 'en' ? 'Exit Batch' : '退出批量') : lang === 'en' ? 'Batch Edit' : '批量整理'}</span></button>
+                   <button type="button" class="btn btn-sm btn-secondary" data-action="export-filtered-csv" title="以 UTF-8 BOM 格式匯出目前篩選流水，兼容香港 Excel / Numbers">${svgIcon('download', 'xs')}<span>${escapeHtml(t(lang, 'exportCsvBtn'))}</span></button>`
+                : ''
+            }
           </div>
         </div>
 
@@ -585,8 +728,9 @@ export function renderDashboardView(
             .join('')}
         </div>
 
-        <div class="row-gap">
-          <input id="dash-search" class="input" type="search" placeholder="${escapeHtml(t(lang, 'searchPlaceholder'))}" value="${escapeHtml(opts.searchQuery)}" aria-label="搜尋交易紀錄" style="flex:1;min-width:200px" />
+        <div class="row-gap" style="flex-wrap:wrap">
+          <input id="dash-search" class="input" type="search" placeholder="${escapeHtml(t(lang, 'searchPlaceholder'))}" value="${escapeHtml(opts.searchQuery)}" aria-label="搜尋交易紀錄" style="flex:1;min-width:180px" />
+          <button type="button" class="btn btn-sm ${showAdvFilters ? 'btn-primary' : 'btn-secondary'}" data-action="toggle-adv-filters" aria-expanded="${showAdvFilters ? 'true' : 'false'}">${svgIcon('filter', 'xs')}<span>${lang === 'en' ? 'Filters' : '進階篩選'}${hasExtraFilter ? ' ●' : ''}</span></button>
           ${state.txTagFilter ? `<button type="button" class="btn btn-sm btn-secondary" data-clear-tag><span>標籤：#${escapeHtml(state.txTagFilter)}</span>${svgIcon('close', 'xs')}</button>` : ''}
           ${
             state.txAccountFilter
@@ -599,11 +743,36 @@ export function renderDashboardView(
           }
         </div>
 
+        ${
+          showAdvFilters
+            ? `<div class="card" style="padding:10px 12px;background:var(--bg-surface-muted)">
+                <div class="grid-2" style="gap:8px">
+                  <label class="field">
+                    <span class="field-label" style="font-size:11px">${lang === 'en' ? 'From Date' : '開始日期'}</span>
+                    <input class="input" type="date" data-adv-filter="dateFrom" value="${escapeHtml(extraFilters.dateFrom || '')}" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label" style="font-size:11px">${lang === 'en' ? 'To Date' : '結束日期'}</span>
+                    <input class="input" type="date" data-adv-filter="dateTo" value="${escapeHtml(extraFilters.dateTo || '')}" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label" style="font-size:11px">${lang === 'en' ? 'Min Amount (HKD)' : '最低金額 (HKD)'}</span>
+                    <input class="input tabular-nums" type="text" inputmode="decimal" placeholder="0" data-adv-filter="minAmount" value="${extraFilters.minAmount != null ? String(extraFilters.minAmount) : ''}" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label" style="font-size:11px">${lang === 'en' ? 'Max Amount (HKD)' : '最高金額 (HKD)'}</span>
+                    <input class="input tabular-nums" type="text" inputmode="decimal" placeholder="不限" data-adv-filter="maxAmount" value="${extraFilters.maxAmount != null ? String(extraFilters.maxAmount) : ''}" />
+                  </label>
+                </div>
+              </div>`
+            : ''
+        }
+
         <div class="row-gap" style="flex-wrap:wrap;gap:6px" aria-label="快捷進階篩選">
           <button type="button" class="btn btn-sm ${smartFilter === 'pendingClaims' ? 'btn-primary' : 'btn-secondary'}" style="padding:3px 10px;font-size:11.5px;border-radius:999px" data-smart-filter="pendingClaims">${lang === 'en' ? 'Pending Claims / AA' : '待報銷／未收 AA'}</button>
           <button type="button" class="btn btn-sm ${smartFilter === 'withReceipt' ? 'btn-primary' : 'btn-secondary'}" style="padding:3px 10px;font-size:11.5px;border-radius:999px" data-smart-filter="withReceipt">${svgIcon('camera', 'xs')}<span>${lang === 'en' ? 'With Receipt' : '含收據相片'}</span></button>
           <button type="button" class="btn btn-sm ${smartFilter === 'large500' ? 'btn-primary' : 'btn-secondary'}" style="padding:3px 10px;font-size:11.5px;border-radius:999px" data-smart-filter="large500">${lang === 'en' ? 'Large (≥$500)' : '大額支出 (≥$500)'}</button>
-          ${smartFilter !== 'all' ? `<button type="button" class="btn btn-sm btn-secondary" style="padding:3px 9px;font-size:11.5px;border-radius:999px" data-smart-filter="all">${lang === 'en' ? 'Clear' : '重設'}</button>` : ''}
+          ${smartFilter !== 'all' || hasExtraFilter || opts.searchQuery ? `<button type="button" class="btn btn-sm btn-secondary" style="padding:3px 9px;font-size:11.5px;border-radius:999px" data-action="clear-all-tx-filters">${lang === 'en' ? 'Reset All' : '重設全部'}</button>` : ''}
         </div>
 
         <div data-tx-feed-container class="stack-sm">${feed.html}</div>

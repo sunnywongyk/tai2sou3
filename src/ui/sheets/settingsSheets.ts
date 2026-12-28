@@ -23,7 +23,7 @@ import {
   type FeatureToggleKey,
 } from '../../core/ledger.ts';
 import { fetchLiveFxRates } from '../../core/liveFx.ts';
-import { importStatementCsv, type CsvBankPreset } from '../../core/reconcile.ts';
+import { importStatementCsv, previewStatementCsv, type CsvBankPreset } from '../../core/reconcile.ts';
 import { getBoundVaultFilename, hasBoundVaultHandle, saveVaultToPersonalCloud } from '../../platform/bridge.ts';
 import { svgIcon } from '../icons.ts';
 import { openEditAccountSheet } from './entitySheets.ts';
@@ -99,6 +99,7 @@ export function openBudgetAndSinkingSheet(ctx: AppContext): void {
         }
         s.budgets.categories = nextCats;
         s.budgets.rolloverCategories = nextRoll;
+        s.budgets.updatedAt = new Date().toISOString();
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
@@ -107,7 +108,12 @@ export function openBudgetAndSinkingSheet(ctx: AppContext): void {
 
       panel.querySelectorAll<HTMLElement>('[data-del-sf]').forEach((b) => {
         b.addEventListener('click', async () => {
-          s.budgets.sinkingFunds = s.budgets.sinkingFunds.filter((x) => x.id !== b.dataset.delSf);
+          const sfId = b.dataset.delSf || '';
+          s.budgets.sinkingFunds = s.budgets.sinkingFunds.filter((x) => x.id !== sfId);
+          if (sfId) {
+            s.entityTombstones = { ...(s.entityTombstones || {}), [`sf:${sfId}`]: new Date().toISOString() };
+          }
+          s.budgets.updatedAt = new Date().toISOString();
           await ctx.persist();
           openBudgetAndSinkingSheet(ctx);
           ctx.render();
@@ -117,6 +123,7 @@ export function openBudgetAndSinkingSheet(ctx: AppContext): void {
       panel.querySelector<HTMLFormElement>('#sheet-add-sf')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
+        const nowIso = new Date().toISOString();
         s.budgets.sinkingFunds.push({
           id: createUniqueId('sf'),
           name: String(fd.get('name') || '').trim(),
@@ -124,7 +131,9 @@ export function openBudgetAndSinkingSheet(ctx: AppContext): void {
           savedHKD: financeMoney(parseFormAmount(fd.get('saved'), 0)),
           monthlyContributionHKD: financeMoney(parseFormAmount(fd.get('monthly'), 0)),
           targetDate: String(fd.get('targetDate') || '2027-01-31'),
+          updatedAt: nowIso,
         });
+        s.budgets.updatedAt = nowIso;
         await ctx.persist();
         openBudgetAndSinkingSheet(ctx);
         ctx.render();
@@ -443,7 +452,11 @@ export function openTemplatesManagerSheet(ctx: AppContext): void {
     (panel) => {
       panel.querySelectorAll<HTMLElement>('[data-del-tpl]').forEach((b) => {
         b.addEventListener('click', async () => {
-          s.quickTemplates = s.quickTemplates.filter((t) => t.id !== b.dataset.delTpl);
+          const tplId = b.dataset.delTpl || '';
+          s.quickTemplates = s.quickTemplates.filter((t) => t.id !== tplId);
+          if (tplId) {
+            s.entityTombstones = { ...(s.entityTombstones || {}), [`tpl:${tplId}`]: new Date().toISOString() };
+          }
           await ctx.persist();
           openTemplatesManagerSheet(ctx);
           ctx.render();
@@ -461,6 +474,7 @@ export function openTemplatesManagerSheet(ctx: AppContext): void {
           amountOriginal: financeMoney(parseFormAmount(fd.get('amount'), 0)),
           originalCurrency: 'HKD',
           accountRef: String(fd.get('accountRef') || ''),
+          updatedAt: new Date().toISOString(),
         });
         await ctx.persist();
         openTemplatesManagerSheet(ctx);
@@ -835,6 +849,7 @@ export async function handleVaultFileImport(ctx: AppContext, rawText: string): P
       `,
       (panel) => {
         panel.querySelector('[data-vault-merge]')?.addEventListener('click', async () => {
+          ctx.storage.unlockWrites();
           await ctx.storage.createRollingSnapshot(ctx.getState(), '智慧合併備份前自動快照');
           const res = mergeVaultStates(ctx.getState(), preview.state);
           const restoredAtt = await ctx.storage.importAttachments(preview.attachments, false);
@@ -851,13 +866,14 @@ export async function handleVaultFileImport(ctx: AppContext, rawText: string): P
         });
 
         panel.querySelector('[data-vault-overwrite]')?.addEventListener('click', async () => {
+          ctx.storage.unlockWrites();
           await ctx.storage.createRollingSnapshot(ctx.getState(), '匯入備份前自動快照');
           const restoredAtt = await ctx.storage.importAttachments(preview.attachments, preview.attachmentCount > 0);
           preview.state.cloudSync.lastSyncAt = new Date().toISOString();
           preview.state.cloudSync.unsyncedChangesCount = 0;
           ctx.setState(preview.state);
           ctx.applyTheme(preview.state.generalSettings.theme);
-          await ctx.persist('完成 Vault 備份還原');
+          await ctx.persist('完成 Vault 備份還原', true);
           ctx.closeSheet();
           ctx.render();
           ctx.showToast(
@@ -926,15 +942,67 @@ export function openCsvImportOptionsSheet(ctx: AppContext, csvText: string): voi
           </select>
         </label>
         <label class="field"><span class="field-label">對應戶口／信用卡</span><select class="select" name="accountRef">${srcOpts}</select></label>
-        <label class="row-gap" style="font-size:13px"><input type="checkbox" name="adjustBalance" /> 同時將匯入紀錄計入所選戶口／信用卡結餘</label>
+        <div class="stack-sm">
+          <label class="row-gap" style="font-size:13px;cursor:pointer"><input type="checkbox" name="invertSign" /> 反轉正負號（若信用卡帳單將消費匯出為正數請勾選）</label>
+          <label class="row-gap" style="font-size:13px;cursor:pointer"><input type="checkbox" name="adjustBalance" /> 同時將匯入紀錄計入所選戶口／信用卡結餘</label>
+        </div>
+        <div class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px" data-csv-preview-box>
+          <strong style="font-size:12.5px">匯入前明細預覽（前 5 筆）</strong>
+          <div class="muted" style="font-size:12px">載入預覽中…</div>
+        </div>
         <p class="muted" style="margin:0">系統會自動偵測 UTF-8 BOM、英文月份日期及 ±2 日內相同金額的重複交易並略過。</p>
         <button type="submit" class="btn btn-primary btn-block">開始智慧匯入</button>
       </form>
     `,
     (panel) => {
-      panel.querySelector<HTMLFormElement>('#sheet-csv-form')?.addEventListener('submit', async (ev) => {
+      const form = panel.querySelector<HTMLFormElement>('#sheet-csv-form')!;
+      const presetSel = form.querySelector<HTMLSelectElement>('select[name="preset"]')!;
+      const accSel = form.querySelector<HTMLSelectElement>('select[name="accountRef"]')!;
+      const invertCb = form.querySelector<HTMLInputElement>('input[name="invertSign"]')!;
+      const previewBox = panel.querySelector<HTMLElement>('[data-csv-preview-box]')!;
+
+      const renderPreview = () => {
+        const preview = previewStatementCsv(s, csvText, {
+          accountRef: accSel.value || undefined,
+          preset: (presetSel.value || 'generic') as CsvBankPreset,
+          invertSign: invertCb.checked,
+        });
+        const warnHtml = preview.recommendedInvertSign
+          ? `<div class="badge warning" style="align-self:flex-start">偵測到信用卡單欄多為正數，建議勾選「反轉正負號」或選擇對應銀行範本</div>`
+          : '';
+        const rowsHtml =
+          preview.sampleRows.length === 0
+            ? `<div class="muted" style="font-size:12px">未能解析任何有效列，請檢查 CSV 欄位標題（需含日期與金額）。</div>`
+            : preview.sampleRows
+                .map(
+                  (r) => `
+              <div class="row-between" style="font-size:12px;padding:4px 0;border-top:1px solid var(--border-subtle);gap:8px">
+                <div style="min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                  <span class="mono muted">${escapeHtml(r.date)}</span> · ${escapeHtml(r.title)}${r.isDuplicate ? ' <span class="badge warning">重複略過</span>' : ''}
+                </div>
+                <strong class="tabular-nums" style="color:${r.type === 'expense' ? 'var(--danger)' : 'var(--positive)'}">
+                  ${r.type === 'expense' ? '-' : '+'}$${r.amountHKD.toFixed(2)}
+                </strong>
+              </div>`
+                )
+                .join('');
+
+        previewBox.innerHTML = `
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <strong style="font-size:12.5px">匯入前明細預覽（將匯入 ${preview.validCount} 筆 · 重複 ${preview.duplicateCount} 筆）</strong>
+            <span class="muted tabular-nums" style="font-size:11.5px">支 -$${preview.expenseTotalHKD.toFixed(2)} · 收 +$${preview.incomeTotalHKD.toFixed(2)}</span>
+          </div>
+          ${warnHtml}
+          <div class="stack-sm" style="gap:2px">${rowsHtml}</div>
+        `;
+      };
+
+      [presetSel, accSel, invertCb].forEach((el) => el.addEventListener('change', renderPreview));
+      renderPreview();
+
+      form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        const fd = new FormData(ev.target as HTMLFormElement);
+        const fd = new FormData(form);
         const ref = String(fd.get('accountRef') || '');
         const preset = String(fd.get('preset') || 'generic') as CsvBankPreset;
         const accName = ref.startsWith('card:')
@@ -946,6 +1014,7 @@ export function openCsvImportOptionsSheet(ctx: AppContext, csvText: string): voi
           accountRef: ref || undefined,
           accountName: accName,
           preset,
+          invertSign: fd.get('invertSign') === 'on',
           adjustBalance: fd.get('adjustBalance') === 'on' && !!ref,
         });
         await ctx.persist('CSV 帳單匯入');

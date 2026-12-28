@@ -416,6 +416,18 @@ export function renderAssetsView(state: LedgerState): string {
         )
       : '';
 
+    const legacyReviewHoldings = state.holdings.filter((h) => h.shares > 0 && h.legacyCostNeedsReview);
+    const legacyReviewBanner =
+      legacyReviewHoldings.length > 0
+        ? `<div class="alert-banner warning">
+            <div>
+              <strong>${tr(lang, `有 ${legacyReviewHoldings.length} 隻由舊版遷移之外幣持倉待補填購入匯率`, `${legacyReviewHoldings.length} legacy foreign holding(s) need cost FX rate`)}</strong>
+              <div class="muted" style="margin-top:2px">${tr(lang, '補填「購入時匯率」後即可準確計算港幣總市值與股價／匯兌浮盈拆解。', 'Enter the historical purchase FX rate to unlock accurate HKD cost basis and FX P&L attribution.')}</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" data-edit-holding="${escapeHtml(legacyReviewHoldings[0].ticker)}|${escapeHtml(legacyReviewHoldings[0].accountId)}">${tr(lang, `核對 ${legacyReviewHoldings[0].ticker}`, `Review ${legacyReviewHoldings[0].ticker}`)}</button>
+          </div>`
+        : '';
+
     content = `
       <div class="row-between" style="flex-wrap:wrap;gap:8px">
         <div>
@@ -432,6 +444,7 @@ export function renderAssetsView(state: LedgerState): string {
           </div>
         </div>
       </div>
+      ${legacyReviewBanner}
       ${portfolioStripHtml}
       ${cardsHtml}
     `;

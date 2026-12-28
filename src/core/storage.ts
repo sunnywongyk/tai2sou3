@@ -28,6 +28,8 @@ export interface StorageHealthReport {
   snapshotCount: number;
   daysSinceBackup: number | null;
   backupReminderDue: boolean;
+  lastSaveFailed?: boolean;
+  writeLocked?: boolean;
 }
 
 function openPrimaryDb(): Promise<IDBDatabase> {
@@ -59,6 +61,8 @@ function openPrimaryDb(): Promise<IDBDatabase> {
 
 export class LedgerStorage {
   private recoveryCompleted = false;
+  private writeLocked = false;
+  private lastSaveFailed = false;
   private lastPersistedBytes = 0;
   private writeQueue: Promise<boolean> = Promise.resolve(true);
   private readonly tabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -78,6 +82,22 @@ export class LedgerStorage {
         this.channel = null;
       }
     }
+  }
+
+  /**
+   * Enter read-only safe-recovery mode (e.g. when stored JSON failed to parse)
+   * so no subsequent save can accidentally overwrite corrupted primary data.
+   */
+  lockWrites(): void {
+    this.writeLocked = true;
+  }
+
+  unlockWrites(): void {
+    this.writeLocked = false;
+  }
+
+  isWriteLocked(): boolean {
+    return this.writeLocked;
   }
 
   /**
@@ -152,6 +172,9 @@ export class LedgerStorage {
   }
 
   async save(state: LedgerState, options: { allowEmptyOverwrite?: boolean; snapshotReason?: string } = {}): Promise<boolean> {
+    if (this.writeLocked) {
+      return false;
+    }
     const isEmpty =
       state.accounts.length === 0 &&
       state.creditCards.length === 0 &&
@@ -196,8 +219,10 @@ export class LedgerStorage {
         } catch {
           // Ignore cross-tab channel errors
         }
+        this.lastSaveFailed = false;
         return true;
       } catch {
+        this.lastSaveFailed = true;
         return false;
       }
     };
@@ -471,6 +496,8 @@ export class LedgerStorage {
       snapshotCount: snapshots.length,
       daysSinceBackup,
       backupReminderDue,
+      lastSaveFailed: this.lastSaveFailed,
+      writeLocked: this.writeLocked,
     };
   }
 }
