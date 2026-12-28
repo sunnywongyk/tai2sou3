@@ -8,32 +8,38 @@ import {
   registerBaseAccount,
   registerBaseHolding,
 } from '../src/core/ledger.ts';
-import { HK_CARD_CATALOG } from '../src/core/cards.ts';
+import { HK_CARD_CATALOG, stripBankPrefixFromCardName } from '../src/core/cards.ts';
 import { computePeriodCashflowSummary } from '../src/core/analytics.ts';
 import { formatLocalTimeHHMM, getActiveCurrencies, getHkPublicHolidayName } from '../src/core/money.ts';
 import { filterDashboardTransactions, summarizeTransactionsSlice } from '../src/ui/views/dashboardView.ts';
 
 describe('Restored v3.0 features & preferences (v4.6)', () => {
-  it('restores all 10 major HK banks and 16 popular cards in HK_CARD_CATALOG', () => {
+  it('restores all 10 major HK banks and 16 popular cards in HK_CARD_CATALOG without redundant bank prefixes', () => {
     const banks = new Set(HK_CARD_CATALOG.map((c) => c.bank));
     expect(banks.size).toBeGreaterThanOrEqual(10);
     expect(HK_CARD_CATALOG.length).toBeGreaterThanOrEqual(16);
     for (const name of [
-      'HSBC Visa Signature',
-      'HSBC Red 信用卡',
-      'HSBC EveryMile',
-      '恒生 enJoy Card',
-      '渣打 Smart Card',
-      '中銀 SOGO Visa Signature',
-      'Citi Cash Back',
-      '信銀國際 Motion 信用卡',
-      'DBS Eminent Card',
-      '安信 EarnMORE 銀聯信用卡',
-      'Mox Credit',
-      'BEA 銀聯雙幣白金卡',
+      'Visa Signature',
+      'Red 信用卡',
+      'EveryMile',
+      'enJoy Card',
+      'Smart Card',
+      'SOGO Visa Signature',
+      'Cash Back',
+      'Motion 信用卡',
+      'Eminent Card',
+      'EarnMORE 銀聯信用卡',
+      'Credit',
+      '銀聯雙幣白金卡',
     ]) {
       expect(HK_CARD_CATALOG.some((c) => c.name === name)).toBe(true);
     }
+    // Also strips redundant bank prefixes from legacy saved card names on tiles
+    expect(stripBankPrefixFromCardName('滙豐銀行 HSBC', 'HSBC Visa Signature')).toBe('Visa Signature');
+    expect(stripBankPrefixFromCardName('渣打銀行 Standard Chartered', '渣打 Simply Cash Visa')).toBe('Simply Cash Visa');
+    expect(stripBankPrefixFromCardName('渣打銀行 Standard Chartered', '渣打國泰 Mastercard')).toBe('國泰 Mastercard');
+    expect(stripBankPrefixFromCardName('花旗銀行 Citibank', 'Citi Cash Back')).toBe('Cash Back');
+    expect(stripBankPrefixFromCardName('Mox Bank', 'Mox Credit')).toBe('Credit');
   });
 
   it('filters dashboard transactions accurately by txTypeFilter', () => {

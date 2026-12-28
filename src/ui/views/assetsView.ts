@@ -8,7 +8,7 @@ import {
   isMultiCurrencyAccount,
 } from '../../core/ledger.ts';
 import { ACCOUNT_TYPE_ORDER, sortAccountsByType } from '../../core/accountCatalog.ts';
-import { getCardAvailableLimitHKD, getCardInstallmentReservedHKD } from '../../core/cards.ts';
+import { getCardAvailableLimitHKD, getCardInstallmentReservedHKD, stripBankPrefixFromCardName } from '../../core/cards.ts';
 import { evaluateHoldingPnL, getTickerInfo, isHKStampExemptETF, mergeHoldingsByTicker } from '../../core/stocks.ts';
 import { computeReconcileSummary } from '../../core/reconcile.ts';
 import { escapeHtml, financeMoney, formatMoney, getLocalDateStr } from '../../core/money.ts';
@@ -234,12 +234,15 @@ export function renderAssetsView(state: LedgerState): string {
                   ? `${hide ? '••••' : c.milesBalance.toLocaleString('en-HK')} ${tr(lang, '里', 'mi')}（$${c.hkdPerMile}/${tr(lang, '里', 'mi')}）`
                   : `${formatMoney(c.rebateBalance, { hideBalance: hide })} ${tr(lang, '回贈', 'Rebate')}`;
 
+                const displayCardName = stripBankPrefixFromCardName(c.bank, c.name);
+                const currentBalance = financeMoney(c.billedAmount + c.unbilledAmount);
+
                 return `
                   <div class="credit-card-tile card-clickable ${escapeHtml(c.theme || 'card-indigo')}" data-edit-card="${escapeHtml(c.id)}" role="button" tabindex="0" aria-label="${tr(lang, '管理信用卡', 'Manage card')} ${escapeHtml(c.name)}">
                     <div class="row-between" style="align-items:flex-start;gap:8px">
                       <div style="min-width:0">
                         <div style="font-size:11px;opacity:0.82">${escapeHtml(c.bank)}</div>
-                        <div style="font-size:15.5px;font-weight:800;line-height:1.25">${escapeHtml(c.name)} <small style="opacity:0.75;white-space:nowrap">•••• ${escapeHtml(c.last4)}</small></div>
+                        <div style="font-size:15.5px;font-weight:800;line-height:1.25">${escapeHtml(displayCardName)} <small style="opacity:0.75;white-space:nowrap">•••• ${escapeHtml(c.last4)}</small></div>
                       </div>
                       <div class="row-gap" style="gap:5px;flex-shrink:0">
                         ${c.lockedStatementDate ? `<span class="badge" style="background:hsla(0,0%,100%,0.22);color:#fff" title="${tr(lang, `已鎖定至 ${c.lockedStatementDate}`, `Locked to ${c.lockedStatementDate}`)}">${svgIcon('lock', 'xs')}</span>` : ''}
@@ -249,9 +252,9 @@ export function renderAssetsView(state: LedgerState): string {
                     </div>
                     <div class="form-grid-2" style="margin-top:14px">
                       <div>
-                        <div style="font-size:11px;opacity:0.75">${tr(lang, '已出／未出卡數', 'Billed / Unbilled')}</div>
-                        <div class="tabular-nums" style="font-size:16.5px;font-weight:800">${formatMoney(c.billedAmount + c.unbilledAmount, { hideBalance: hide })}</div>
-                        ${c.billedAmount > 0 ? `<div class="tabular-nums" style="font-size:10.5px;opacity:0.78;margin-top:1px">${tr(lang, '已出', 'Billed')} ${formatMoney(c.billedAmount, { hideBalance: hide })}</div>` : ''}
+                        <div style="font-size:11px;opacity:0.75">${tr(lang, '現時結欠', 'Current Balance')}</div>
+                        <div class="tabular-nums" style="font-size:16.5px;font-weight:800">${formatMoney(currentBalance, { hideBalance: hide })}</div>
+                        <div class="tabular-nums" style="font-size:10.5px;opacity:0.78;margin-top:1px">${tr(lang, '結單應繳結欠', 'Statement Due')} ${formatMoney(c.billedAmount, { hideBalance: hide })}</div>
                       </div>
                       <div style="text-align:right">
                         <div style="font-size:11px;opacity:0.75">${tr(lang, '可用信用額', 'Available Limit')}${reserved > 0 ? tr(lang, '（已扣分期）', ' (Net)') : ''}</div>

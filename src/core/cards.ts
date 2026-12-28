@@ -23,7 +23,7 @@ export interface HKCardTemplate {
 export const HK_CARD_CATALOG: HKCardTemplate[] = [
   {
     bank: '滙豐銀行 HSBC',
-    name: 'HSBC Visa Signature',
+    name: 'Visa Signature',
     rewardUnit: '現金回贈',
     baseRate: 0.004,
     hkdPerMile: 0,
@@ -35,7 +35,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '滙豐銀行 HSBC',
-    name: 'HSBC Red 信用卡',
+    name: 'Red 信用卡',
     rewardUnit: '現金回贈',
     baseRate: 0.004,
     hkdPerMile: 0,
@@ -48,7 +48,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '滙豐銀行 HSBC',
-    name: 'HSBC EveryMile',
+    name: 'EveryMile',
     rewardUnit: '飛行里數',
     baseRate: 0,
     hkdPerMile: 5,
@@ -60,7 +60,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '恒生銀行 Hang Seng',
-    name: '恒生 MMPOWER World Mastercard',
+    name: 'MMPOWER World Mastercard',
     rewardUnit: '現金回贈',
     baseRate: 0.004,
     hkdPerMile: 0,
@@ -72,7 +72,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '恒生銀行 Hang Seng',
-    name: '恒生 enJoy Card',
+    name: 'enJoy Card',
     rewardUnit: '現金回贈',
     baseRate: 0.005,
     hkdPerMile: 0,
@@ -85,7 +85,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '渣打銀行 Standard Chartered',
-    name: '渣打 Smart Card',
+    name: 'Smart Card',
     rewardUnit: '現金回贈',
     baseRate: 0.0056,
     hkdPerMile: 0,
@@ -97,7 +97,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '渣打銀行 Standard Chartered',
-    name: '渣打 Simply Cash Visa',
+    name: 'Simply Cash Visa',
     rewardUnit: '現金回贈',
     baseRate: 0.015,
     hkdPerMile: 0,
@@ -107,7 +107,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '渣打銀行 Standard Chartered',
-    name: '渣打國泰 Mastercard',
+    name: '國泰 Mastercard',
     rewardUnit: '飛行里數',
     baseRate: 0,
     hkdPerMile: 6,
@@ -119,7 +119,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '中銀香港 BOCHK',
-    name: '中銀 SOGO Visa Signature',
+    name: 'SOGO Visa Signature',
     rewardUnit: '現金回贈',
     baseRate: 0.004,
     hkdPerMile: 0,
@@ -131,7 +131,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '中銀香港 BOCHK',
-    name: '中銀 Chill Card',
+    name: 'Chill Card',
     rewardUnit: '現金回贈',
     baseRate: 0.004,
     hkdPerMile: 0,
@@ -143,7 +143,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '花旗銀行 Citibank',
-    name: 'Citi Cash Back',
+    name: 'Cash Back',
     rewardUnit: '現金回贈',
     baseRate: 0.01,
     hkdPerMile: 0,
@@ -155,7 +155,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '信銀國際 CNCBI',
-    name: '信銀國際 Motion 信用卡',
+    name: 'Motion 信用卡',
     rewardUnit: '現金回贈',
     baseRate: 0.005,
     hkdPerMile: 0,
@@ -167,7 +167,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '星展銀行 DBS',
-    name: 'DBS Eminent Card',
+    name: 'Eminent Card',
     rewardUnit: '現金回贈',
     baseRate: 0.01,
     hkdPerMile: 0,
@@ -179,7 +179,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '安信 PrimeCredit',
-    name: '安信 EarnMORE 銀聯信用卡',
+    name: 'EarnMORE 銀聯信用卡',
     rewardUnit: '現金回贈',
     baseRate: 0.02,
     hkdPerMile: 0,
@@ -189,7 +189,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: 'Mox Bank',
-    name: 'Mox Credit',
+    name: 'Credit',
     rewardUnit: '現金回贈',
     baseRate: 0.01,
     hkdPerMile: 0,
@@ -201,7 +201,7 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
   },
   {
     bank: '東亞銀行 BEA',
-    name: 'BEA 銀聯雙幣白金卡',
+    name: '銀聯雙幣白金卡',
     rewardUnit: '現金回贈',
     baseRate: 0.004,
     hkdPerMile: 0,
@@ -210,6 +210,46 @@ export const HK_CARD_CATALOG: HKCardTemplate[] = [
     defaultRules: [],
   },
 ];
+
+/**
+ * Strip a redundant leading bank name when rendering a card tile whose issuer bank
+ * is already displayed right above the card title (works for both new and existing cards).
+ */
+export function stripBankPrefixFromCardName(bank: string, name: string): string {
+  const trimmedName = String(name || '').trim();
+  const trimmedBank = String(bank || '').trim();
+  if (!trimmedName || !trimmedBank) return trimmedName;
+
+  const candidates = new Set<string>([trimmedBank]);
+  const parts = trimmedBank.split(/[\s/／（）()]+/).filter(Boolean);
+  for (const part of parts) {
+    candidates.add(part);
+    if (part.endsWith('銀行') && part.length > 2) candidates.add(part.slice(0, -2));
+    if (part.endsWith('香港') && part.length > 2) candidates.add(part.slice(0, -2));
+    if (part.toLowerCase() === 'citibank') candidates.add('Citi');
+    if (part.toLowerCase() === 'bank') continue;
+  }
+  // Multi-word English bank names like "Hang Seng" or "Standard Chartered"
+  const engMatch = trimmedBank.match(/[A-Za-z][A-Za-z\s.&-]+$/);
+  if (engMatch) {
+    const engFull = engMatch[0].trim();
+    candidates.add(engFull);
+    if (engFull.toLowerCase().endsWith(' bank')) {
+      candidates.add(engFull.slice(0, -5).trim());
+    }
+  }
+
+  // Sort longest first so "滙豐銀行" matches before "滙豐"
+  const sorted = [...candidates].filter((c) => c.length >= 2).sort((a, b) => b.length - a.length);
+  const lowerName = trimmedName.toLowerCase();
+  for (const prefix of sorted) {
+    const lowerPrefix = prefix.toLowerCase();
+    if (!lowerName.startsWith(lowerPrefix)) continue;
+    const rest = trimmedName.slice(prefix.length).replace(/^[\s·\-—–]+/, '').trim();
+    if (rest.length > 0) return rest;
+  }
+  return trimmedName;
+}
 
 export interface CardRewardResult {
   rebate: number;

@@ -754,7 +754,7 @@ export function openAddCardSheet(ctx: AppContext, onCreated?: (cardId: string) =
         <div data-card-pane="custom" class="stack-sm hidden">
           <div class="form-grid-2">
             <label class="field"><span class="field-label">發卡銀行／機構</span><input class="input" name="customBank" placeholder="例如：Mox / Sim / AE / DBS" /></label>
-            <label class="field"><span class="field-label">信用卡名稱</span><input class="input" name="customName" placeholder="例如：Mox Credit" /></label>
+            <label class="field"><span class="field-label">信用卡名稱</span><input class="input" name="customName" placeholder="例如：Credit / Platinum" /></label>
           </div>
           <div class="form-grid-2">
             <label class="field">

@@ -552,6 +552,9 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     const cardsHtml = renderAssetsView(s);
     expect(cardsHtml).toContain('credit-card-tile card-clickable');
     expect(cardsHtml).toContain('data-edit-card="card_vs"');
+    expect(cardsHtml).toContain('現時結欠');
+    expect(cardsHtml).toContain('結單應繳結欠');
+    expect(cardsHtml).toContain('>Visa Signature <small');
     expect(cardsHtml).not.toContain('cc-dock');
     expect(cardsHtml).not.toContain('data-quick-card-tx=');
     expect(cardsHtml).not.toContain('data-lock-statement=');

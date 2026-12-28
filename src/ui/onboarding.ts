@@ -69,7 +69,7 @@ export function renderOnboardingView(state: LedgerState): string {
               <input type="checkbox" name="pickCards" value="${i}" ${i === 0 ? 'checked' : ''} />
               <div>
                 <div style="font-size:13px;font-weight:700">${escapeHtml(c.name)}</div>
-                <div class="muted">${c.rewardUnit === '飛行里數' ? `$${c.hkdPerMile}/里` : `基本 ${(c.baseRate * 100).toFixed(1)}%`}</div>
+                <div class="muted">${escapeHtml(c.bank)} · ${c.rewardUnit === '飛行里數' ? `$${c.hkdPerMile}/里` : `基本 ${(c.baseRate * 100).toFixed(1)}%`}</div>
               </div>
             </label>`
             )
