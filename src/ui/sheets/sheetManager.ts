@@ -81,7 +81,7 @@ export class SheetManager {
     backdrop.setAttribute('aria-modal', 'true');
     backdrop.setAttribute('aria-label', displayTitle);
     backdrop.innerHTML = `
-      <div class="sheet-panel">
+      <div class="sheet-panel" tabindex="-1">
         <div class="sheet-header">
           <h2 class="sheet-title">${escapeHtml(displayTitle)}</h2>
           <div class="row-gap" style="gap:8px;flex-shrink:0">
@@ -128,24 +128,15 @@ export class SheetManager {
       localizeElementTreeForEnglish(backdrop);
     }
 
-    // Accessible Focus Trap: focus first control & cycle Tab/Shift+Tab inside panel
+    // Accessible Focus Trap: focus the dialog container itself (WAI-ARIA Dialog pattern)
+    // so iOS/Android never auto-opens the virtual keyboard or native <select> picker on sheet open.
     const panel = backdrop.querySelector<HTMLElement>('.sheet-panel');
     const getFocusable = () =>
       Array.from(panel?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) || []).filter(
         (el) => el.offsetParent !== null
       );
 
-    const firstControls = getFocusable();
-    if (firstControls.length > 0) {
-      // Prefer focusing the first non-header, non-calculator control so calculator doesn't auto-pop and header actions don't steal focus
-      const preferred =
-        firstControls.find(
-          (el) => !el.closest('.sheet-header') && !el.hasAttribute('data-sheet-close') && !el.hasAttribute('data-open-calc')
-        ) ||
-        firstControls.find((el) => !el.hasAttribute('data-sheet-close')) ||
-        firstControls[0];
-      preferred.focus();
-    }
+    panel?.focus({ preventScroll: true });
     queueMicrotask(() => {
       allowFocusCalc = true;
     });
@@ -165,7 +156,11 @@ export class SheetManager {
         const first = list[0];
         const last = list[list.length - 1];
         if (e.shiftKey) {
-          if (document.activeElement === first || !panel?.contains(document.activeElement)) {
+          if (
+            document.activeElement === first ||
+            document.activeElement === panel ||
+            !panel?.contains(document.activeElement)
+          ) {
             e.preventDefault();
             last.focus();
           }
@@ -210,8 +205,12 @@ export class SheetManager {
     }
     this.activeSheet?.remove();
     this.activeSheet = null;
-    if (this.previousFocused && document.contains(this.previousFocused)) {
-      this.previousFocused.focus();
+    if (
+      this.previousFocused &&
+      document.contains(this.previousFocused) &&
+      !['INPUT', 'SELECT', 'TEXTAREA'].includes(this.previousFocused.tagName)
+    ) {
+      this.previousFocused.focus({ preventScroll: true });
     }
     this.previousFocused = null;
   }
