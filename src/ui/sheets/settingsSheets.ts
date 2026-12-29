@@ -1,4 +1,4 @@
-import type { RecurringFrequency, RecurringTransaction } from '../../types/ledger.ts';
+import type { LedgerState, RecurringFrequency, RecurringTransaction } from '../../types/ledger.ts';
 import type { AppContext } from './sheetManager.ts';
 import {
   ALL_CURRENCIES,
@@ -9,7 +9,11 @@ import {
   getLocalDateStr,
   parseFormAmount,
 } from '../../core/money.ts';
-import { collectReferencedAttachmentIds } from '../../core/storage.ts';
+import {
+  collectReferencedAttachmentIds,
+  type LocalSnapshotRecord,
+  type StorageHealthReport,
+} from '../../core/storage.ts';
 import { processDueSchedules, saveRecurringSchedule } from '../../core/recurring.ts';
 import { hashPin, verifyPin } from '../../core/crypto.ts';
 import { buildEncryptedCloudVault, computeStateFingerprint, inspectAndImportVault, mergeVaultStates } from '../../core/cloudSync.ts';
@@ -18,13 +22,20 @@ import {
   applyFeatureTogglePreset,
   buildDeidentifiedDiagnostics,
   findDuplicateAccounts,
+  isFeatureEnabled,
   renameMainCategory,
+  restoreDeletedTransaction,
   type FeaturePresetId,
   type FeatureToggleKey,
 } from '../../core/ledger.ts';
 import { fetchLiveFxRates } from '../../core/liveFx.ts';
 import { importStatementCsv, previewStatementCsv, type CsvBankPreset } from '../../core/reconcile.ts';
-import { getBoundVaultFilename, hasBoundVaultHandle, saveVaultToPersonalCloud } from '../../platform/bridge.ts';
+import {
+  getBoundVaultFilename,
+  getPlatformCapabilities,
+  hasBoundVaultHandle,
+  saveVaultToPersonalCloud,
+} from '../../platform/bridge.ts';
 import { svgIcon } from '../icons.ts';
 import { openEditAccountSheet } from './entitySheets.ts';
 
@@ -1230,7 +1241,7 @@ export function openFeatureTogglesSheet(ctx: AppContext): void {
                   <strong style="font-size:13px">${escapeHtml(r.label)}</strong>
                   <div class="muted" style="font-size:11.5px;margin-top:2px">${escapeHtml(r.desc)}</div>
                 </div>
-                <input type="checkbox" data-feature-toggle="${r.key}" ${ft[r.key] !== false ? 'checked' : ''} />
+                <input type="checkbox" class="toggle-switch" data-feature-toggle="${r.key}" ${ft[r.key] !== false ? 'checked' : ''} />
               </label>`
               )
               .join('')}
@@ -1466,6 +1477,476 @@ export function openAccountGroupsSheet(ctx: AppContext): void {
           ctx.render();
           openAccountGroupsSheet(ctx);
           ctx.showToast('已刪除戶口群組（原戶口已回歸預設分類）');
+        });
+      });
+    }
+  );
+}
+
+export function openFinancePrefsSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const g = s.generalSettings;
+  const holidayEnabled = isFeatureEnabled(s, 'calendarHoliday');
+
+  ctx.openSheet(
+    '記帳與計算偏好',
+    `
+      <div class="stack-md">
+        <div class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px">
+          <div class="form-grid-2">
+            <label class="field">
+              <span class="field-label">每月糧期起始日</span>
+              <select class="select" data-pref-select="monthStartDay">
+                ${Array.from({ length: 31 }, (_, i) => i + 1)
+                  .map(
+                    (d) =>
+                      `<option value="${d}" ${Number(g.monthStartDay || 1) === d ? 'selected' : ''}>每月 ${d} 號${d === 1 ? '（預設）' : d === 25 ? '（常見出糧日）' : ''}</option>`
+                  )
+                  .join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">日期顯示格式</span>
+              <select class="select" data-pref-select="dateFormat">
+                <option value="YYYY-MM-DD" ${g.dateFormat === 'YYYY-MM-DD' ? 'selected' : ''}>YYYY-MM-DD</option>
+                <option value="DD/MM/YYYY" ${g.dateFormat === 'DD/MM/YYYY' ? 'selected' : ''}>DD/MM/YYYY（香港常用）</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">股票持倉成本計法</span>
+            <select class="select" data-pref-select="stockCostMethod">
+              <option value="diluted" ${g.stockCostMethod === 'diluted' ? 'selected' : ''}>攤薄成本法（已計股息／賣出回本）</option>
+              <option value="average" ${g.stockCostMethod === 'average' ? 'selected' : ''}>移動加權平均成本法</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="settings-list">
+          <label class="settings-row clickable">
+            <div class="settings-row-text">
+              <div class="settings-row-title">流水帳顯示交易時間（HH:mm）</div>
+            </div>
+            <input type="checkbox" class="toggle-switch" data-pref-toggle="showTxTime" ${g.showTxTime ? 'checked' : ''} />
+          </label>
+          <label class="settings-row clickable">
+            <div class="settings-row-text">
+              <div class="settings-row-title">將投資買入金額計入現金流支出</div>
+            </div>
+            <input type="checkbox" class="toggle-switch" data-pref-toggle="includeInvestInExpense" ${g.includeInvestInExpense ? 'checked' : ''} />
+          </label>
+          ${
+            holidayEnabled
+              ? `<label class="settings-row clickable">
+                  <div class="settings-row-text">
+                    <div class="settings-row-title">於流水日期列標註香港公眾假期</div>
+                  </div>
+                  <input type="checkbox" class="toggle-switch" data-pref-toggle="showHkHolidays" ${g.showHkHolidays !== false ? 'checked' : ''} />
+                </label>`
+              : ''
+          }
+          <label class="settings-row clickable">
+            <div class="settings-row-text">
+              <div class="settings-row-title">代墊待報銷支出不計入個人預算</div>
+            </div>
+            <input type="checkbox" class="toggle-switch" data-pref-toggle="hideReimbursableFromBudget" ${g.hideReimbursableFromBudget ? 'checked' : ''} />
+          </label>
+          <label class="settings-row clickable">
+            <div class="settings-row-text">
+              <div class="settings-row-title">將銀行 CSV 匯入紀錄計入收支摘要</div>
+            </div>
+            <input type="checkbox" class="toggle-switch" data-pref-toggle="includeCsvInSummary" ${g.includeCsvInSummary ? 'checked' : ''} />
+          </label>
+          <label class="settings-row clickable">
+            <div class="settings-row-text">
+              <div class="settings-row-title">切出背景時自動模糊畫面保護私隱</div>
+            </div>
+            <input type="checkbox" class="toggle-switch" data-pref-security="blurOnBackground" ${s.security.blurOnBackground ? 'checked' : ''} />
+          </label>
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelectorAll<HTMLSelectElement>('[data-pref-select]').forEach((sel) => {
+        sel.addEventListener('change', async () => {
+          const key = sel.dataset.prefSelect;
+          const st = ctx.getState();
+          if (key === 'monthStartDay') {
+            st.generalSettings.monthStartDay = Math.min(31, Math.max(1, Number(sel.value) || 1));
+          } else if (key === 'dateFormat' && (sel.value === 'YYYY-MM-DD' || sel.value === 'DD/MM/YYYY')) {
+            st.generalSettings.dateFormat = sel.value;
+          } else if (key === 'stockCostMethod' && (sel.value === 'diluted' || sel.value === 'average')) {
+            st.generalSettings.stockCostMethod = sel.value;
+          }
+          await ctx.persist();
+          ctx.render();
+          ctx.showToast('已更新記帳偏好設定');
+        });
+      });
+
+      panel.querySelectorAll<HTMLInputElement>('[data-pref-toggle]').forEach((cb) => {
+        cb.addEventListener('change', async () => {
+          const key = cb.dataset.prefToggle as keyof LedgerState['generalSettings'] | undefined;
+          if (!key) return;
+          const st = ctx.getState();
+          (st.generalSettings as unknown as Record<string, unknown>)[key] = cb.checked;
+          await ctx.persist();
+          ctx.render();
+        });
+      });
+
+      panel.querySelector<HTMLInputElement>('[data-pref-security="blurOnBackground"]')?.addEventListener('change', async (e) => {
+        ctx.getState().security.blurOnBackground = (e.target as HTMLInputElement).checked;
+        await ctx.persist();
+        ctx.render();
+      });
+    }
+  );
+}
+
+export function openRecurringListSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const list = s.recurringTransactions;
+
+  ctx.openSheet(
+    `定期交易排程（${list.length}）`,
+    `
+      <div class="stack-md">
+        <button type="button" class="btn btn-primary btn-block" data-sheet-add-rec>+ 新增定期交易</button>
+        ${
+          list.length === 0
+            ? `<div class="empty-state-card">
+                <div class="empty-state-icon">${svgIcon('calendar', 'md')}</div>
+                <strong>尚未設定定期交易</strong>
+                <div class="muted">支援每日、每週、每月、每年及指定重覆次數，例如出糧、租金、Netflix、Gym。</div>
+              </div>`
+            : `<div class="stack-sm">
+                ${list
+                  .map(
+                    (r) => `
+                  <div class="card stack-sm" style="padding:11px 12px">
+                    <div class="row-between" style="gap:8px">
+                      <div style="min-width:0">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                          <strong style="font-size:13.5px">${escapeHtml(r.title)}</strong>
+                          ${r.paused ? `<span class="badge warning">已暫停</span>` : ''}
+                        </div>
+                        <div class="muted" style="font-size:11.5px;margin-top:2px">${escapeHtml(r.frequency)} · 下次 ${escapeHtml(r.nextDate || '已完成')}${r.endMode === 'count' ? ` · ${r.postedCount}/${r.totalCount}` : ''}</div>
+                      </div>
+                      <strong class="tabular-nums" style="flex-shrink:0">${formatMoney(r.amount, { respectPrivacy: false })}</strong>
+                    </div>
+                    <div class="row-gap" style="justify-content:flex-end;gap:6px">
+                      <button type="button" class="btn btn-sm btn-secondary" data-sheet-edit-rec="${escapeHtml(r.id)}">編輯</button>
+                      <button type="button" class="btn btn-sm btn-secondary" data-sheet-toggle-rec="${escapeHtml(r.id)}">${r.paused ? '恢復' : '暫停'}</button>
+                      <button type="button" class="btn btn-sm btn-danger-soft" data-sheet-del-rec="${escapeHtml(r.id)}">刪除</button>
+                    </div>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+        }
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector('[data-sheet-add-rec]')?.addEventListener('click', () => {
+        openRecurringSheet(ctx);
+      });
+      panel.querySelectorAll<HTMLElement>('[data-sheet-edit-rec]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = ctx.getState().recurringTransactions.find((r) => r.id === btn.dataset.sheetEditRec);
+          if (item) openRecurringSheet(ctx, item);
+        });
+      });
+      panel.querySelectorAll<HTMLElement>('[data-sheet-toggle-rec]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const item = ctx.getState().recurringTransactions.find((r) => r.id === btn.dataset.sheetToggleRec);
+          if (!item) return;
+          item.paused = !item.paused;
+          item.updatedAt = new Date().toISOString();
+          await ctx.persist();
+          ctx.render();
+          openRecurringListSheet(ctx);
+          ctx.showToast(item.paused ? `已暫停「${item.title}」` : `已恢復「${item.title}」`);
+        });
+      });
+      panel.querySelectorAll<HTMLElement>('[data-sheet-del-rec]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.sheetDelRec || '';
+          const item = ctx.getState().recurringTransactions.find((r) => r.id === id);
+          if (!item) return;
+          ctx.openConfirmSheet({
+            title: `刪除定期排程「${item.title}」？`,
+            message: '刪除後不會影響過去已自動入帳的歷史流水。',
+            confirmLabel: '確認刪除',
+            danger: true,
+            onConfirm: async () => {
+              const st = ctx.getState();
+              st.recurringTransactions = st.recurringTransactions.filter((r) => r.id !== id);
+              await ctx.persist();
+              ctx.render();
+              openRecurringListSheet(ctx);
+              ctx.showToast(`已刪除定期排程「${item.title}」`);
+            },
+          });
+        });
+      });
+    }
+  );
+}
+
+export function openCloudBackupHubSheet(
+  ctx: AppContext,
+  health: StorageHealthReport | null,
+  callbacks: {
+    onTriggerImport: () => Promise<void> | void;
+    onExportPlainJson: () => void;
+  }
+): void {
+  const s = ctx.getState();
+  const kb = health ? (health.bytes / 1024).toFixed(1) : '0.0';
+  const boundName = getBoundVaultFilename();
+  const unsynced = Number(s.cloudSync?.unsyncedChangesCount || 0);
+
+  ctx.openSheet(
+    '個人雲端加密備份',
+    `
+      <div class="stack-md">
+        <div class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px">
+          <div class="row-between">
+            <strong style="font-size:13px">零伺服器・個人雲端端對端加密</strong>
+            ${unsynced > 0 ? `<span class="badge warning">未同步 ${unsynced} 筆</span>` : `<span class="badge positive">已同步</span>`}
+          </div>
+          <p class="muted" style="margin:0;font-size:12px">
+            將帳本以個人密碼加密存成 <code>.t2s.enc</code> 檔案並放於 iCloud Drive 或 Google Drive，跨裝置隨時匯入合併，支援兼容舊版備份。
+          </p>
+          <div class="muted tabular-nums" style="font-size:11.5px">
+            上次備份：${s.lastBackupAt ? escapeHtml(s.lastBackupAt.slice(0, 10)) : '未有紀錄'} · 本機容量 ${kb} KB
+            ${hasBoundVaultHandle() ? `<br/>已綁定同步檔：<strong>${escapeHtml(boundName || '')}</strong>` : ''}
+          </div>
+        </div>
+
+        <div class="stack-sm">
+          <button type="button" class="btn btn-primary btn-block" data-hub-export-vault>${svgIcon('keyLock', 'xs')}<span>${hasBoundVaultHandle() ? '一鍵加密同步至已綁定檔案' : '匯出加密 Vault (.t2s.enc)'}</span></button>
+          ${hasBoundVaultHandle() ? `<button type="button" class="btn btn-secondary btn-block" data-hub-rebind-vault>更改已綁定同步檔案</button>` : ''}
+          <button type="button" class="btn btn-secondary btn-block" data-hub-import-vault>${svgIcon('upload', 'xs')}<span>匯入／合併加密 Vault 或舊版備份</span></button>
+          <button type="button" class="btn btn-ghost btn-block" data-hub-export-json>匯出未加密明文 JSON（緊急用途）</button>
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector('[data-hub-export-vault]')?.addEventListener('click', () => {
+        openExportEncryptedVaultSheet(ctx, false);
+      });
+      panel.querySelector('[data-hub-rebind-vault]')?.addEventListener('click', () => {
+        openExportEncryptedVaultSheet(ctx, true);
+      });
+      panel.querySelector('[data-hub-import-vault]')?.addEventListener('click', async () => {
+        ctx.closeSheet();
+        await callbacks.onTriggerImport();
+      });
+      panel.querySelector('[data-hub-export-json]')?.addEventListener('click', () => {
+        callbacks.onExportPlainJson();
+      });
+    }
+  );
+}
+
+export function openSecurityHubSheet(
+  ctx: AppContext,
+  callbacks: {
+    onToggleBiometric: () => Promise<void> | void;
+    onLockNow: () => void;
+  }
+): void {
+  const s = ctx.getState();
+  const caps = getPlatformCapabilities();
+  const webAuthnAllowed = isFeatureEnabled(s, 'webAuthnUnlock') && caps.supportsWebAuthn;
+
+  ctx.openSheet(
+    '密碼鎖與生物辨識',
+    `
+      <div class="stack-md">
+        <div class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px">
+          <div class="row-between">
+            <strong style="font-size:13px">App 安全保護</strong>
+            <span class="badge ${s.security.pinEnabled ? 'positive' : 'warning'}">${s.security.pinEnabled ? `已啟用（閒置 ${s.security.autoLockMinutes} 分鐘）` : '未啟用'}</span>
+          </div>
+          <p class="muted" style="margin:0;font-size:12px">為本機帳本加上 6 位數字密碼鎖、5 次錯誤防暴力冷卻與閒置自動上鎖；支援本機 Face ID／指紋快速解鎖。</p>
+        </div>
+
+        <div class="stack-sm">
+          <button type="button" class="btn btn-primary btn-block" data-sec-pin-setup>${s.security.pinEnabled ? '更改 6 位密碼／閒置時間' : '設定 6 位數字密碼鎖'}</button>
+          ${
+            s.security.pinEnabled && webAuthnAllowed
+              ? `<button type="button" class="btn btn-secondary btn-block" data-sec-biometric>${svgIcon('fingerprint', 'xs')}<span>${s.security.biometricEnabled ? '已啟用 Face ID／指紋（點擊停用）' : '啟用 Face ID／指紋快速解鎖'}</span></button>`
+              : ''
+          }
+          ${s.security.pinEnabled ? `<button type="button" class="btn btn-secondary btn-block" data-sec-lock-now>${svgIcon('lock', 'xs')}<span>立即上鎖</span></button>` : ''}
+          ${s.security.pinEnabled ? `<button type="button" class="btn btn-danger-soft btn-block" data-sec-disable-pin>停用密碼鎖</button>` : ''}
+        </div>
+
+        <div class="settings-list">
+          <label class="settings-row clickable">
+            <div class="settings-row-text">
+              <div class="settings-row-title">切出背景時自動模糊畫面</div>
+              <div class="settings-row-sub">防止切換 App 預覽畫面洩露資產數字</div>
+            </div>
+            <input type="checkbox" class="toggle-switch" data-sec-blur ${s.security.blurOnBackground ? 'checked' : ''} />
+          </label>
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector('[data-sec-pin-setup]')?.addEventListener('click', () => openPinSetupSheet(ctx));
+      panel.querySelector('[data-sec-biometric]')?.addEventListener('click', async () => {
+        await callbacks.onToggleBiometric();
+        openSecurityHubSheet(ctx, callbacks);
+      });
+      panel.querySelector('[data-sec-lock-now]')?.addEventListener('click', () => {
+        ctx.closeSheet();
+        callbacks.onLockNow();
+      });
+      panel.querySelector('[data-sec-disable-pin]')?.addEventListener('click', () => openDisablePinSheet(ctx));
+      panel.querySelector<HTMLInputElement>('[data-sec-blur]')?.addEventListener('change', async (e) => {
+        ctx.getState().security.blurOnBackground = (e.target as HTMLInputElement).checked;
+        await ctx.persist();
+        ctx.render();
+      });
+    }
+  );
+}
+
+export function openCsvToolsSheet(
+  ctx: AppContext,
+  callbacks: {
+    onTriggerCsvImport: () => void;
+    onExportAllCsv: () => void;
+  }
+): void {
+  ctx.openSheet(
+    '銀行 CSV 匯入與匯出',
+    `
+      <div class="stack-md">
+        <div class="card stack-sm" style="padding:13px">
+          <strong style="font-size:13.5px">匯入銀行／信用卡月結單 CSV</strong>
+          <p class="muted" style="margin:0;font-size:12px">支援香港常見銀行（HSBC、恒生、渣打、中銀、Mox、ZA 等）CSV 格式，自動去重並可逐筆預覽分類。</p>
+          <button type="button" class="btn btn-primary btn-block" data-csv-import-btn>${svgIcon('file', 'xs')}<span>選擇 CSV 檔案匯入</span></button>
+        </div>
+        <div class="card stack-sm" style="padding:13px">
+          <strong style="font-size:13.5px">匯出全部交易流水 CSV</strong>
+          <p class="muted" style="margin:0;font-size:12px">匯出含 UTF-8 BOM 之標準試算表，可直接於 Excel、Numbers 或 Google Sheets 開啟而不亂碼。</p>
+          <button type="button" class="btn btn-secondary btn-block" data-csv-export-btn>${svgIcon('table', 'xs')}<span>下載全部流水 CSV</span></button>
+        </div>
+      </div>
+    `,
+    (panel) => {
+      panel.querySelector('[data-csv-import-btn]')?.addEventListener('click', () => {
+        ctx.closeSheet();
+        callbacks.onTriggerCsvImport();
+      });
+      panel.querySelector('[data-csv-export-btn]')?.addEventListener('click', () => {
+        ctx.closeSheet();
+        callbacks.onExportAllCsv();
+      });
+    }
+  );
+}
+
+export function openRecycleBinSheet(
+  ctx: AppContext,
+  callbacks: { onClearTrash: () => void }
+): void {
+  const s = ctx.getState();
+  const list = s.deletedTransactions;
+
+  ctx.openSheet(
+    `30 日交易回收筒（${list.length}）`,
+    `
+      <div class="stack-md">
+        ${
+          list.length === 0
+            ? `<div class="empty-state-card">
+                <div class="empty-state-icon">${svgIcon('trash', 'md')}</div>
+                <strong>回收筒為空</strong>
+                <div class="muted">誤刪任何交易均可於 30 日內在此一鍵還原。</div>
+              </div>`
+            : `<div class="stack-sm">
+                ${list
+                  .map(
+                    (d) => `
+                  <div class="row-between card" style="padding:10px 12px;gap:8px">
+                    <div style="min-width:0">
+                      <strong style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(d.title)}</strong>
+                      <div class="muted tabular-nums" style="font-size:11.5px">${escapeHtml(d.date)} · ${formatMoney(d.amountHKD, { respectPrivacy: false })}</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary" style="flex-shrink:0" data-bin-restore="${escapeHtml(d.id)}">還原</button>
+                  </div>`
+                  )
+                  .join('')}
+              </div>
+              <button type="button" class="btn btn-danger-soft btn-block" data-bin-clear>永久清空回收筒</button>`
+        }
+      </div>
+    `,
+    (panel) => {
+      panel.querySelectorAll<HTMLElement>('[data-bin-restore]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const res = restoreDeletedTransaction(ctx.getState(), btn.dataset.binRestore || '');
+          if (!res.ok) {
+            ctx.showToast(res.error || '未能還原交易', { isError: true });
+            return;
+          }
+          await ctx.persist();
+          ctx.render();
+          openRecycleBinSheet(ctx, callbacks);
+          ctx.showToast('已從回收筒還原交易並重算結餘');
+        });
+      });
+      panel.querySelector('[data-bin-clear]')?.addEventListener('click', () => {
+        callbacks.onClearTrash();
+      });
+    }
+  );
+}
+
+export function openSnapshotsSheet(
+  ctx: AppContext,
+  snapshots: LocalSnapshotRecord[],
+  callbacks: { onRestoreSnapshot: (snapId: string) => Promise<void> | void }
+): void {
+  ctx.openSheet(
+    `本機自動還原點（近 ${snapshots.length} 個）`,
+    `
+      <div class="stack-md">
+        <p class="muted" style="margin:0;font-size:12px">每次進行重大操作（匯入資料、清空前、加密同步）前，系統都會自動保留本機快照，方便隨時時光倒流。</p>
+        ${
+          snapshots.length === 0
+            ? `<div class="empty-state-card">
+                <div class="empty-state-icon">${svgIcon('clock', 'md')}</div>
+                <strong>尚未建立本機快照</strong>
+                <div class="muted">下次執行備份或匯入時會自動保存還原點。</div>
+              </div>`
+            : `<div class="stack-sm">
+                ${snapshots
+                  .map(
+                    (snap) => `
+                  <div class="row-between card" style="padding:10px 12px;gap:8px">
+                    <div style="min-width:0">
+                      <strong style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(snap.reason)}</strong>
+                      <div class="muted tabular-nums" style="font-size:11.5px">${escapeHtml(snap.savedAt.replace('T', ' ').slice(0, 16))} · ${snap.txCount} 筆交易</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-secondary" style="flex-shrink:0" data-snap-rollback="${escapeHtml(snap.id)}">回復此點</button>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+        }
+      </div>
+    `,
+    (panel) => {
+      panel.querySelectorAll<HTMLElement>('[data-snap-rollback]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await callbacks.onRestoreSnapshot(btn.dataset.snapRollback || '');
         });
       });
     }

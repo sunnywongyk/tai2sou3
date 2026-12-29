@@ -1156,27 +1156,7 @@ export class Tai2Sou3App {
 
     const snapId = target.closest<HTMLElement>('[data-restore-snapshot]')?.dataset.restoreSnapshot;
     if (snapId) {
-      const snap = this.snapshots.find((s) => s.id === snapId);
-      if (snap) {
-        this.sheets.openConfirm({
-          title: '回復至本機歷史快照？',
-          message: `將還原至 ${snap.savedAt.replace('T', ' ').slice(0, 16)}（${snap.reason} · ${snap.txCount} 筆交易）。目前狀態會先自動保存為新快照。`,
-          confirmLabel: '確認回復',
-          onConfirm: async () => {
-            if (!this.stateLoadError) {
-              await this.storage.createRollingSnapshot(this.state, '回復快照前自動備份');
-            }
-            this.storage.unlockWrites();
-            this.stateLoadError = false;
-            this.state = hydrateAndMigrateState(snap.payload);
-            this.state.appVersion = '5.7.0 PWA';
-            rebuildFinanceState(this.state);
-            await this.persist(undefined, true);
-            this.render(true);
-            this.showToast('已成功回復至所選歷史快照');
-          },
-        });
-      }
+      this.confirmRestoreSnapshot(snapId);
       return;
     }
 
@@ -1242,7 +1222,10 @@ export class Tai2Sou3App {
 
     const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
     if (!action) return;
+    await this.handleAction(action, target);
+  }
 
+  private async handleAction(action: string, target: HTMLElement): Promise<void> {
     switch (action) {
       case 'apply-sw-update': {
         let reloaded = false;
@@ -1612,6 +1595,50 @@ export class Tai2Sou3App {
       case 'open-add-recurring':
         (await this.loadSettingsSheets()).openRecurringSheet(this.ctx);
         break;
+      case 'open-finance-prefs-sheet':
+        (await this.loadSettingsSheets()).openFinancePrefsSheet(this.ctx);
+        break;
+      case 'open-recurring-list-sheet':
+        (await this.loadSettingsSheets()).openRecurringListSheet(this.ctx);
+        break;
+      case 'open-cloud-backup-hub':
+        (await this.loadSettingsSheets()).openCloudBackupHubSheet(this.ctx, this.health, {
+          onTriggerImport: () => this.handleAction('trigger-import-vault', target),
+          onExportPlainJson: () => {
+            void this.handleAction('export-plain-json', target);
+          },
+        });
+        break;
+      case 'open-security-hub':
+        (await this.loadSettingsSheets()).openSecurityHubSheet(this.ctx, {
+          onToggleBiometric: () => this.handleAction('toggle-webauthn', target),
+          onLockNow: () => this.lockApp(),
+        });
+        break;
+      case 'open-csv-tools-sheet':
+        (await this.loadSettingsSheets()).openCsvToolsSheet(this.ctx, {
+          onTriggerCsvImport: () => {
+            void this.handleAction('trigger-csv-import', target);
+          },
+          onExportAllCsv: () => {
+            void this.handleAction('export-all-csv', target);
+          },
+        });
+        break;
+      case 'open-recycle-bin-sheet':
+        (await this.loadSettingsSheets()).openRecycleBinSheet(this.ctx, {
+          onClearTrash: () => {
+            void this.handleAction('clear-trash', target);
+          },
+        });
+        break;
+      case 'open-snapshots-sheet':
+        (await this.loadSettingsSheets()).openSnapshotsSheet(this.ctx, this.snapshots, {
+          onRestoreSnapshot: (snapId) => {
+            this.confirmRestoreSnapshot(snapId);
+          },
+        });
+        break;
       case 'open-categories-sheet':
         (await this.loadSettingsSheets()).openCategoriesManagerSheet(this.ctx);
         break;
@@ -1728,6 +1755,29 @@ export class Tai2Sou3App {
         });
         break;
     }
+  }
+
+  private confirmRestoreSnapshot(snapId: string): void {
+    const snap = this.snapshots.find((s) => s.id === snapId);
+    if (!snap) return;
+    this.sheets.openConfirm({
+      title: '回復至本機歷史快照？',
+      message: `將還原至 ${snap.savedAt.replace('T', ' ').slice(0, 16)}（${snap.reason} · ${snap.txCount} 筆交易）。目前狀態會先自動保存為新快照。`,
+      confirmLabel: '確認回復',
+      onConfirm: async () => {
+        if (!this.stateLoadError) {
+          await this.storage.createRollingSnapshot(this.state, '回復快照前自動備份');
+        }
+        this.storage.unlockWrites();
+        this.stateLoadError = false;
+        this.state = hydrateAndMigrateState(snap.payload);
+        this.state.appVersion = '5.7.0 PWA';
+        rebuildFinanceState(this.state);
+        await this.persist(undefined, true);
+        this.render(true);
+        this.showToast('已成功回復至所選歷史快照');
+      },
+    });
   }
 
   private showToast(msg: string, opts: { isError?: boolean; undoTxId?: string } = {}): void {

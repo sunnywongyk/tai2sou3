@@ -406,6 +406,14 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
         canInstallPwa: false,
       });
       expect(settingsHtml).toContain('data-action="export-encrypted-vault"');
+      expect(settingsHtml).toContain('settings-group');
+      expect(settingsHtml).toContain('data-action="open-finance-prefs-sheet"');
+      expect(settingsHtml).toContain('data-action="open-cloud-backup-hub"');
+      expect(settingsHtml).toContain('data-action="open-security-hub"');
+      expect(settingsHtml).toContain('data-action="open-recycle-bin-sheet"');
+      expect(settingsHtml).toContain('data-action="open-snapshots-sheet"');
+      expect(settingsHtml).not.toContain('PBKDF2');
+      expect(settingsHtml).not.toContain('IndexedDB v3');
       expect(settingsHtml).not.toContain('NaN');
     }
   });
