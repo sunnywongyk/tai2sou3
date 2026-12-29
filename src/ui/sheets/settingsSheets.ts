@@ -780,7 +780,7 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
     `
       <form id="sheet-vault-exp" class="stack-md">
         <p class="muted" style="margin:0">
-          資料將在本機以 AES-GCM-256 加密並存成 <code>.lookupbackup</code> 備份檔（向下兼容舊版 <code>.t2s.enc</code> 與 JSON），可安全存於 iCloud Drive 或 Google Drive。
+          資料將在本機以 AES-GCM-256 加密並存成 <code>.lookupbackup</code> 備份檔，可安全存於 iCloud Drive 或 Google Drive。
         </p>
         ${useExistingBound ? `<div class="badge positive">已綁定雲端檔案：${escapeHtml(boundName || '')}</div>` : ''}
         <label class="field">
