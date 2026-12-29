@@ -33,13 +33,15 @@ npm run cap:sync   # 每次前端更新後重新建置並同步
      </dict>
    </array>
    ```
-2. 支援 iCloud Drive / 檔案 App 開啟 `.t2s.enc` 加密備份：
-   - 設定 `UIFileSharingEnabled = YES` 與 `LSSupportsOpeningDocumentsInPlace = YES`。
-3. 掛載原生主畫面 Widget 與 Siri／捷徑 AppIntent：
+2. 支援 iCloud Drive / 檔案 App 開啟 `.lookupbackup` 加密備份：
+   - 設定 `UIFileSharingEnabled = YES` 與 `LSSupportsOpeningDocumentsInPlace = YES`，並於 `UTExportedTypeDeclarations` 註冊 `.lookupbackup`（conforms to `public.json`）。
+3. 掛載原生主畫面 Widget 與完整版 Siri／捷徑 AppIntent（**必做完整版自動記帳**）：
    - 於 Xcode 新增 **App Group**：`group.hk.tai2sou3.app`（同時勾選主 App Target 與 Widget Extension Target）。
    - 新增 WidgetKit Extension，將 `native/ios/LookUpWidget/LookUpWidget.swift` 與 `QuickAddIntent.swift` 加入工程。
+   - **完整版鎖屏靜默自動記帳（App Intents）**：擴充 `QuickAddIntent.swift` 支援 ① **Apple Pay 拍卡交易參數（金額／商戶／卡片）** 與 ② **App 推播通知文字解析（銀包八達通／HSBC HK／BOCHK／PayMe／AlipayHK 等）**，將待入帳紀錄寫入 App Group 共享佇列並發送本機確認通知，App 下次開啟或背景執行時自動匯入 IndexedDB，並提供一鍵 iCloud 共享捷徑連結取代 PWA Deep-Link。
    - Web 端每次 `persist()` 會自動透過 `syncNativeWidgetSnapshot()` 寫入共享 `lookup_widget_snapshot_v1`，主畫面 Widget 即自動同步淨值與今日安全可花額（並遵守私隱隱藏開關）。
-4. 開啟 Xcode (`npm run cap:ios`)，設定 Team Signing、Bundle ID (`hk.tai2sou3.app`) 與 App Store 1024×1024 圖示（`public/icons/icon-1024.png`）。
+4. **原生多工切換器私隱模糊**：於 `AppDelegate.swift` 實作 `applicationWillResignActive` / `applicationDidBecomeActive` 疊加 `UIVisualEffectView(.systemUltraThinMaterialDark)`，彌補 iOS PWA 無法在系統截圖前即時模糊的限制。
+5. 開啟 Xcode (`npm run cap:ios`)，設定 Team Signing、Bundle ID (`hk.tai2sou3.app`) 與 App Store 1024×1024 圖示（`public/icons/icon-1024.png`）。
 
 ## 4. App Store Connect & Google Play Console 填報資料
 

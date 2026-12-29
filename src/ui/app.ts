@@ -53,6 +53,7 @@ import {
   type TaxYearBasis,
 } from '../core/insights.ts';
 import { buildAppNotifications } from '../core/notifications.ts';
+import { parsePaymentNotificationText } from '../core/notificationParser.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
 import { mountLockScreen } from './lockScreen.ts';
@@ -350,6 +351,126 @@ export class Tai2Sou3App {
       return;
     }
 
+    if (action === 'test-shortcut') {
+      cleanUrl();
+      try {
+        localStorage.setItem('lookup_shortcut_tested_at', new Date().toISOString());
+      } catch {
+        // Ignore storage restrictions
+      }
+      triggerHapticLight();
+      this.showToast('捷徑連線測試成功！LookUp$ 睇數已準備好接收自動記帳。');
+      (await this.loadSettingsSheets()).openApplePayShortcutSheet(this.ctx, 5);
+      return;
+    }
+
+    if (action === 'parse-text') {
+      cleanUrl();
+      const rawText = String(params.get('text') || params.get('body') || '').trim();
+      const appHint = String(params.get('app') || '').trim();
+      const cardHint = String(params.get('card') || '').trim();
+      const fallbackSource = String(params.get('source') || '').trim();
+      const autoCommit = params.get('auto') === '1';
+
+      const parsed = parsePaymentNotificationText(rawText, this.state, {
+        appHint,
+        cardHint,
+        fallbackSourceRef: fallbackSource,
+      });
+
+      const matchedCard = parsed.matchedCardId
+        ? this.state.creditCards.find((c) => c.id === parsed.matchedCardId)
+        : undefined;
+      const matchedAcc = !matchedCard && parsed.matchedAccountId
+        ? this.state.accounts.find((a) => a.id === parsed.matchedAccountId)
+        : undefined;
+
+      if (
+        autoCommit &&
+        parsed.amount > 0 &&
+        (matchedCard || matchedAcc || this.state.creditCards[0] || this.state.accounts.find((a) => a.type !== 'loan'))
+      ) {
+        const card = parsed.txType === 'expense' ? matchedCard || (!matchedAcc ? this.state.creditCards[0] : undefined) : undefined;
+        const acc = !card ? matchedAcc || this.state.accounts.find((a) => a.type !== 'loan') : undefined;
+        if (card || acc) {
+          const fx = getCurrencyRate(parsed.currency, this.state.fxRates, this.state.fxManualOverrides) || 1;
+          let grossHKD = financeMoney(parsed.amount * fx);
+          let fxFeeHKD = 0;
+          if (card && parsed.currency !== 'HKD' && Number(card.fxFeeRate || 0) > 0) {
+            fxFeeHKD = financeMoney(grossHKD * Number(card.fxFeeRate));
+            grossHKD = financeMoney(grossHKD + fxFeeHKD);
+          }
+          const date = getLocalDateStr();
+          let rebateEarned = 0;
+          let rebateUnit = null;
+          let rebateRuleId = null;
+          let rebateRuleName = null;
+          if (card) {
+            const rw = computeCardRebate(
+              card,
+              grossHKD,
+              parsed.suggestedCategory,
+              parsed.merchant,
+              date,
+              this.state.transactions,
+              undefined,
+              fxFeeHKD
+            );
+            rebateEarned = rw.rebate;
+            rebateUnit = rw.unit;
+            rebateRuleId = rw.ruleId;
+            rebateRuleName = rw.ruleName;
+          }
+          const res = commitTransaction(this.state, {
+            id: createUniqueId('tx'),
+            date,
+            type: parsed.txType,
+            title: parsed.merchant,
+            merchant: parsed.merchant,
+            category: parsed.suggestedCategory,
+            amountHKD: grossHKD,
+            grossAmountHKD: grossHKD,
+            originalCurrency: parsed.currency,
+            originalAmount: parsed.amount,
+            txFxRate: parsed.currency === 'HKD' ? 1 : Number((grossHKD / parsed.amount).toFixed(6)),
+            fxFeeHKD,
+            accountRef: card ? `card:${card.id}` : `acc:${acc!.id}`,
+            accountName: card ? card.name : acc!.name,
+            isCard: Boolean(card),
+            rebateEarned,
+            rebateUnit,
+            rebateRuleId,
+            rebateRuleName,
+            tags: [parsed.sourceApp ? parsed.sourceApp.replace(/\s+/g, '') : '通知記帳'],
+            updatedAt: new Date().toISOString(),
+          });
+          if (res.ok) {
+            triggerHapticLight();
+            await this.persist();
+            this.render();
+            this.showToast(
+              `已從通知自動記帳：${parsed.merchant} ${parsed.txType === 'income' ? '+' : '-'}$${grossHKD.toFixed(2)}（${card ? card.name : acc!.name}）`
+            );
+            return;
+          }
+        }
+      }
+
+      (await this.loadTxSheets()).openAddTxSheet(this.ctx, undefined, {
+        mode: parsed.txType === 'income' ? 'income' : 'expense',
+        cardId: matchedCard?.id,
+        accountId: matchedAcc?.id,
+        amount: parsed.amount > 0 ? parsed.amount : undefined,
+        title: parsed.merchant || undefined,
+        category: parsed.suggestedCategory || undefined,
+        currency: parsed.currency,
+      });
+      if (parsed.amount > 0) {
+        this.showToast(`已解析通知：${parsed.merchant} · ${parsed.currency} ${parsed.amount.toFixed(2)}`);
+      }
+      return;
+    }
+
     if (action === 'quick-add') {
       cleanUrl();
       if (!isFeatureEnabled(this.state, 'applePayShortcut')) {
@@ -363,23 +484,33 @@ export class Tai2Sou3App {
       const currency = String(params.get('currency') || 'HKD').trim().toUpperCase();
       const category = String(params.get('category') || '').trim();
       const sourceQuery = String(params.get('source') || '').trim();
+      const cardHint = String(params.get('card') || '').trim();
       const autoCommit = params.get('auto') === '1';
 
-      // Resolve source against cards then accounts (by ID or fuzzy name)
+      // Resolve source against cards then accounts (cardHint -> ID -> fuzzy name)
+      const lookupKey = cardHint || sourceQuery;
       let matchedCard = this.state.creditCards.find(
         (c) => c.id === sourceQuery || `card:${c.id}` === sourceQuery
       );
-      if (!matchedCard && sourceQuery) {
-        const q = sourceQuery.toLowerCase();
-        matchedCard = this.state.creditCards.find((c) => c.name.toLowerCase().includes(q) || c.bank.toLowerCase().includes(q));
+      if (!matchedCard && lookupKey) {
+        const q = lookupKey.toLowerCase();
+        matchedCard = this.state.creditCards.find(
+          (c) => c.name.toLowerCase().includes(q) || c.bank.toLowerCase().includes(q) || (c.last4 && q.includes(c.last4))
+        );
       }
       let matchedAcc = !matchedCard
         ? this.state.accounts.find((a) => a.id === sourceQuery || `acc:${a.id}` === sourceQuery)
         : undefined;
-      if (!matchedCard && !matchedAcc && sourceQuery) {
-        const q = sourceQuery.toLowerCase();
+      if (!matchedCard && !matchedAcc && lookupKey) {
+        const q = lookupKey.toLowerCase();
         matchedAcc = this.state.accounts.find((a) => a.type !== 'loan' && a.name.toLowerCase().includes(q));
       }
+
+      const parsedGuess = parsePaymentNotificationText(title, this.state);
+      const resolvedCat =
+        category && this.state.customCategories[category]
+          ? category
+          : parsedGuess.suggestedCategory || Object.keys(this.state.customCategories)[0] || '飲食';
 
       if (autoCommit && amount > 0 && (matchedCard || matchedAcc || this.state.creditCards[0] || this.state.accounts.find((a) => a.type !== 'loan'))) {
         const card = matchedCard || (!matchedAcc ? this.state.creditCards[0] : undefined);
@@ -392,14 +523,13 @@ export class Tai2Sou3App {
           grossHKD = financeMoney(grossHKD + fxFeeHKD);
         }
         const date = getLocalDateStr();
-        const cat = category && this.state.customCategories[category] ? category : Object.keys(this.state.customCategories)[0] || '飲食';
         const txTitle = title || 'Apple Pay 消費';
         let rebateEarned = 0;
         let rebateUnit = null;
         let rebateRuleId = null;
         let rebateRuleName = null;
         if (card) {
-          const rw = computeCardRebate(card, grossHKD, cat, txTitle, date, this.state.transactions, undefined, fxFeeHKD);
+          const rw = computeCardRebate(card, grossHKD, resolvedCat, txTitle, date, this.state.transactions, undefined, fxFeeHKD);
           rebateEarned = rw.rebate;
           rebateUnit = rw.unit;
           rebateRuleId = rw.ruleId;
@@ -411,7 +541,7 @@ export class Tai2Sou3App {
           type: 'expense',
           title: txTitle,
           merchant: txTitle,
-          category: cat,
+          category: resolvedCat,
           amountHKD: grossHKD,
           grossAmountHKD: grossHKD,
           originalCurrency: currency,
@@ -443,7 +573,7 @@ export class Tai2Sou3App {
         accountId: matchedAcc?.id,
         amount: amount > 0 ? amount : undefined,
         title: title || undefined,
-        category: category || undefined,
+        category: resolvedCat || undefined,
         currency,
       });
     }

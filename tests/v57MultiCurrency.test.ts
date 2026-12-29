@@ -17,6 +17,7 @@ import { computeCashflowForecast } from '../src/core/forecast.ts';
 import { mergeVaultStates } from '../src/core/cloudSync.ts';
 import { createCalibrationTransaction } from '../src/core/reconcile.ts';
 import { buildAppNotifications } from '../src/core/notifications.ts';
+import { parsePaymentNotificationText } from '../src/core/notificationParser.ts';
 import { reorderCreditCards } from '../src/core/cards.ts';
 import { renderAssetsView } from '../src/ui/views/assetsView.ts';
 import { renderDashboardView } from '../src/ui/views/dashboardView.ts';
@@ -601,5 +602,91 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     expect(stocksHtml).toContain('data-edit-holding="0288.HK|acc_futu"');
     expect(stocksHtml).not.toContain('data-zero-holding=');
     expect(stocksHtml).not.toContain('data-open-split=');
+  });
+
+  it('parses Hong Kong bank, Octopus (Wallet), PayMe, AlipayHK & overseas JPY notifications accurately', () => {
+    const s = createEmptyState();
+    s.accounts.push(
+      { id: 'acc_oct', name: '八達通 Octopus', type: 'wallet', currency: 'HKD', balance: 500 },
+      { id: 'acc_payme', name: 'PayMe', type: 'wallet', currency: 'HKD', balance: 800 },
+      { id: 'acc_alipay', name: 'AlipayHK', type: 'wallet', currency: 'HKD', balance: 300 }
+    );
+    s.creditCards.push(
+      {
+        id: 'card_red',
+        bank: '滙豐銀行 HSBC',
+        name: 'Red 信用卡',
+        last4: '3941',
+        limit: 65000,
+        statementDay: 19,
+        dueDay: 14,
+        billedAmount: 0,
+        unbilledAmount: 0,
+        prepaidBalance: 0,
+        rebateBalance: 0,
+        milesBalance: 0,
+        rewardUnit: '現金回贈',
+        baseRate: 0.004,
+        hkdPerMile: 0,
+        rules: [],
+      },
+      {
+        id: 'card_vs',
+        bank: '滙豐銀行 HSBC',
+        name: 'Visa Signature',
+        last4: '2196',
+        limit: 88000,
+        statementDay: 21,
+        dueDay: 15,
+        billedAmount: 0,
+        unbilledAmount: 0,
+        prepaidBalance: 0,
+        rebateBalance: 0,
+        milesBalance: 0,
+        rewardUnit: '現金回贈',
+        baseRate: 0.004,
+        hkdPerMile: 0,
+        rules: [],
+      }
+    );
+
+    const hsbc = parsePaymentNotificationText('HSBC HK: 你的尾號 3941 信用卡於 STARBUCKS COFFEE 簽帳 HKD 48.00', s);
+    expect(hsbc.amount).toBe(48);
+    expect(hsbc.currency).toBe('HKD');
+    expect(hsbc.txType).toBe('expense');
+    expect(hsbc.matchedCardId).toBe('card_red');
+    expect(hsbc.merchant.toUpperCase()).toContain('STARBUCKS');
+    expect(hsbc.suggestedCategory).toBe('飲食');
+
+    const jpy = parsePaymentNotificationText('HSBC HK: Card ending 2196 spent JPY 3,200 at DON QUIJOTE', s);
+    expect(jpy.amount).toBe(3200);
+    expect(jpy.currency).toBe('JPY');
+    expect(jpy.matchedCardId).toBe('card_vs');
+    expect(jpy.merchant.toUpperCase()).toContain('DON QUIJOTE');
+    expect(jpy.suggestedCategory).toBe('日常');
+
+    const oct = parsePaymentNotificationText('銀包 · 八達通已扣除 HK$24.50 · 港鐵 MTR', s);
+    expect(oct.amount).toBe(24.5);
+    expect(oct.currency).toBe('HKD');
+    expect(oct.matchedAccountId).toBe('acc_oct');
+    expect(oct.suggestedCategory).toBe('交通');
+
+    const paymeOut = parsePaymentNotificationText('PayMe: 你已支付 HK$68.00 給 譚仔三哥', s);
+    expect(paymeOut.amount).toBe(68);
+    expect(paymeOut.txType).toBe('expense');
+    expect(paymeOut.matchedAccountId).toBe('acc_payme');
+    expect(paymeOut.merchant).toContain('譚仔');
+    expect(paymeOut.suggestedCategory).toBe('飲食');
+
+    const paymeIn = parsePaymentNotificationText('PayMe: 你收到來自 Chan Tai Man 的 HK$200.00', s);
+    expect(paymeIn.amount).toBe(200);
+    expect(paymeIn.txType).toBe('income');
+    expect(paymeIn.matchedAccountId).toBe('acc_payme');
+
+    const alipay = parsePaymentNotificationText('AlipayHK：你已成功付款 HK$132.80 予 百佳超級市場', s);
+    expect(alipay.amount).toBe(132.8);
+    expect(alipay.matchedAccountId).toBe('acc_alipay');
+    expect(alipay.merchant).toContain('百佳');
+    expect(alipay.suggestedCategory).toBe('日常');
   });
 });
