@@ -17,6 +17,7 @@ import { computeCashflowForecast } from '../src/core/forecast.ts';
 import { mergeVaultStates } from '../src/core/cloudSync.ts';
 import { createCalibrationTransaction } from '../src/core/reconcile.ts';
 import { buildAppNotifications } from '../src/core/notifications.ts';
+import { reorderCreditCards } from '../src/core/cards.ts';
 import { renderAssetsView } from '../src/ui/views/assetsView.ts';
 import { renderDashboardView } from '../src/ui/views/dashboardView.ts';
 
@@ -547,17 +548,50 @@ describe('v5.7.0 Editable Opening Cash & Multi-Currency Cash Pockets', () => {
     expect(accHtml).not.toContain('data-filter-account="acc:acc_futu"');
     expect(accHtml).not.toContain('data-open-reconcile="acc:acc_futu"');
 
-    // Cards tab: pure Apple Wallet card tile clickable without dock or inline buttons
+    // Cards tab: pure Apple Wallet card tile with full-width title row, utilization bar, total debt & Sort button
+    s.creditCards.push({
+      id: 'card_mmpower',
+      bank: '恒生銀行 Hang Seng',
+      name: 'MMPOWER World Mastercard',
+      last4: '7176',
+      limit: 110000,
+      statementDay: 18,
+      dueDay: 13,
+      billedAmount: 100000,
+      unbilledAmount: 0,
+      prepaidBalance: 0,
+      rebateBalance: 0,
+      milesBalance: 0,
+      rewardUnit: '現金回贈',
+      baseRate: 0.004,
+      hkdPerMile: 0,
+      rules: [],
+    });
     s.assetsSubTab = 'cards';
     const cardsHtml = renderAssetsView(s);
     expect(cardsHtml).toContain('credit-card-tile card-clickable');
     expect(cardsHtml).toContain('data-edit-card="card_vs"');
+    expect(cardsHtml).toContain('cc-title-row');
+    expect(cardsHtml).toContain('>Visa Signature</span>');
+    expect(cardsHtml).toContain('•••• 2196');
     expect(cardsHtml).toContain('現時結欠');
     expect(cardsHtml).toContain('結單應繳結欠');
-    expect(cardsHtml).toContain('>Visa Signature <small');
+    expect(cardsHtml).toContain('cc-util-row');
+    expect(cardsHtml).toContain('cc-util-fill warn');
+    expect(cardsHtml).toContain('可用信用額');
+    expect(cardsHtml).toContain('截數日 18 號 · 還款日 13 號');
+    expect(cardsHtml).toContain('cc-footer-row');
+    expect(cardsHtml).toContain('總結欠');
+    expect(cardsHtml).toContain('data-action="open-sort-cards"');
     expect(cardsHtml).not.toContain('cc-dock');
     expect(cardsHtml).not.toContain('data-quick-card-tx=');
     expect(cardsHtml).not.toContain('data-lock-statement=');
+
+    // Custom credit card reordering preserves all cards safely
+    const reordered = reorderCreditCards(s.creditCards, ['card_mmpower', 'nonexistent', 'card_vs']);
+    expect(reordered.map((c) => c.id)).toEqual(['card_mmpower', 'card_vs']);
+    const partial = reorderCreditCards(s.creditCards, ['card_mmpower']);
+    expect(partial.map((c) => c.id)).toEqual(['card_mmpower', 'card_vs']);
 
     // Stocks tab: 2-column portfolio-hero & pure clickable holding cards without inline action buttons
     s.assetsSubTab = 'stocks';

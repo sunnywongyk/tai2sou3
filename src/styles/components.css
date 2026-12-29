@@ -603,22 +603,165 @@ input[type="date"].input {
   align-items: center;
 }
 
-/* Credit Card Visuals (v3.0 Authentic HK Card Gradients) */
+/* Credit Card Visuals (Refined Metallic HK Card Gradients + Apple Pay Sheen) */
 .credit-card-tile {
+  position: relative;
+  overflow: hidden;
   border-radius: var(--radius-lg);
-  padding: 16px;
+  padding: 15px 16px 13px;
   color: #f8fafc;
   background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-md), inset 0 1px 0 hsla(0, 0%, 100%, 0.16);
   cursor: pointer;
 }
-.credit-card-tile.card-red { background: linear-gradient(135deg, #db0011 0%, #8a000b 100%); }
-.credit-card-tile.card-emerald { background: linear-gradient(135deg, #008264 0%, #004635 100%); }
-.credit-card-tile.card-teal { background: linear-gradient(135deg, #0072aa 0%, #003a70 100%); }
-.credit-card-tile.card-indigo { background: linear-gradient(135deg, #312e81 0%, #1e1b4b 100%); }
+.credit-card-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 14% 0%, hsla(0, 0%, 100%, 0.16) 0%, transparent 52%),
+    linear-gradient(125deg, hsla(0, 0%, 100%, 0.08) 0%, transparent 45%, hsla(0, 0%, 0%, 0.14) 100%);
+  pointer-events: none;
+}
+.credit-card-tile > * {
+  position: relative;
+  z-index: 1;
+}
+.credit-card-tile.card-red { background: linear-gradient(135deg, #b91c2c 0%, #6b0f1a 100%); }
+.credit-card-tile.card-emerald { background: linear-gradient(135deg, #047857 0%, #064e3b 100%); }
+.credit-card-tile.card-teal { background: linear-gradient(135deg, #0369a1 0%, #0c365c 100%); }
+.credit-card-tile.card-indigo { background: linear-gradient(135deg, #3730a3 0%, #1e1b4b 100%); }
 .credit-card-tile.card-midnight { background: linear-gradient(135deg, #1e293b 0%, #090d16 100%); }
 .credit-card-tile.card-slate { background: linear-gradient(135deg, #475569 0%, #1e293b 100%); }
-.credit-card-tile.card-amber { background: linear-gradient(135deg, #b45309 0%, #78350f 100%); }
+.credit-card-tile.card-amber { background: linear-gradient(135deg, #b45309 0%, #6c2e0a 100%); }
+
+.cc-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+}
+.cc-card-name {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.25;
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cc-last4 {
+  font-size: 12.5px;
+  font-weight: 600;
+  opacity: 0.78;
+  white-space: nowrap;
+  flex-shrink: 0;
+  letter-spacing: 0.03em;
+}
+.cc-util-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.cc-util-track {
+  flex: 1;
+  min-width: 48px;
+  height: 5px;
+  border-radius: 999px;
+  background: hsla(0, 0%, 100%, 0.22);
+  overflow: hidden;
+}
+.cc-util-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: hsla(0, 0%, 100%, 0.92);
+  transition: width 0.25s ease;
+}
+.cc-util-fill.warn {
+  background: #fcd34d;
+}
+.cc-util-fill.danger {
+  background: #fca5a5;
+}
+.cc-util-avail {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.9;
+  white-space: nowrap;
+}
+.cc-dates-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+.cc-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid hsla(0, 0%, 100%, 0.16);
+}
+
+/* Custom Credit Card Sort Sheet */
+.cc-sort-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cc-sort-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+.cc-sort-item.dragging {
+  opacity: 0.92;
+  border-color: var(--brand-emerald);
+  box-shadow: var(--shadow-md);
+  background: var(--bg-surface-muted);
+}
+.cc-sort-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--text-tertiary);
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+.cc-sort-handle:active {
+  cursor: grabbing;
+  color: var(--text-primary);
+}
+.cc-sort-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.cc-sort-dot.card-red { background: #b91c2c; }
+.cc-sort-dot.card-emerald { background: #047857; }
+.cc-sort-dot.card-teal { background: #0369a1; }
+.cc-sort-dot.card-indigo { background: #3730a3; }
+.cc-sort-dot.card-midnight { background: #1e293b; }
+.cc-sort-dot.card-slate { background: #475569; }
+.cc-sort-dot.card-amber { background: #b45309; }
 
 /* Assets Center: Pure Master-Detail Clickable Cards & Sheet Quick Actions */
 .asset-card-clickable {

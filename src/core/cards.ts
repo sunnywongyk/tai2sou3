@@ -485,3 +485,25 @@ export function recommendBestCards(
     .sort((a, b) => b.netBenefitHKD - a.netBenefitHKD || a.fxFeeHKD - b.fxFeeHKD);
 }
 
+/**
+ * Safely reorder creditCards according to user-specified orderedIds,
+ * preserving any cards not listed in orderedIds in their relative order.
+ */
+export function reorderCreditCards(cards: CreditCard[], orderedIds: string[]): CreditCard[] {
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const result: CreditCard[] = [];
+  const seen = new Set<string>();
+  for (const id of orderedIds) {
+    if (seen.has(id)) continue;
+    const card = byId.get(id);
+    if (card) {
+      result.push(card);
+      seen.add(id);
+    }
+  }
+  for (const card of cards) {
+    if (!seen.has(card.id)) result.push(card);
+  }
+  return result;
+}
+

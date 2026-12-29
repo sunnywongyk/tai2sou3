@@ -27,7 +27,12 @@ import {
   updateAccountOpeningBalances,
   updateHoldingPrice,
 } from '../../core/ledger.ts';
-import { HK_CARD_CATALOG, recommendBestCards } from '../../core/cards.ts';
+import {
+  HK_CARD_CATALOG,
+  recommendBestCards,
+  reorderCreditCards,
+  stripBankPrefixFromCardName,
+} from '../../core/cards.ts';
 import {
   HK_ACCOUNT_PRESET_GROUPS,
   addInitialHoldingsToBrokerAccount,
@@ -2031,6 +2036,172 @@ export function openNotificationsSheet(
           else if (act === 'goto-assets') callbacks.onGotoTab('assets');
           else if (act === 'export-vault') await callbacks.onExportVault();
         });
+      });
+    }
+  );
+}
+
+export function openSortCardsSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  if (s.creditCards.length < 2) {
+    ctx.showToast('需要最少 2 張信用卡才可調整排列次序');
+    return;
+  }
+
+  const renderRowsHtml = (cards: LedgerState['creditCards']) =>
+    cards
+      .map((c, idx) => {
+        const title = stripBankPrefixFromCardName(c.bank, c.name);
+        const debt = financeMoney(c.billedAmount + c.unbilledAmount);
+        return `
+          <div class="cc-sort-item" data-sort-card-id="${escapeHtml(c.id)}">
+            <span class="cc-sort-handle" data-sort-handle role="button" tabindex="0" aria-label="按住拖曳排序 ${escapeHtml(title)}" title="按住上下拖曳">${svgIcon('grip', 'sm')}</span>
+            <span class="cc-sort-dot ${escapeHtml(c.theme || 'card-indigo')}" aria-hidden="true"></span>
+            <div style="min-width:0;flex:1">
+              <div style="font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(title)} <span class="muted tabular-nums" style="font-size:11.5px;font-weight:600">•••• ${escapeHtml(c.last4)}</span></div>
+              <div class="muted tabular-nums" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(c.bank)} · 還款 ${c.dueDay} 號 · 結欠 $${debt.toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</div>
+            </div>
+            <div class="row-gap" style="gap:4px;flex-shrink:0">
+              <button type="button" class="icon-btn" style="width:30px;height:30px" data-sort-up aria-label="上移" ${idx === 0 ? 'disabled' : ''}>${svgIcon('arrowUp', 'xs')}</button>
+              <button type="button" class="icon-btn" style="width:30px;height:30px" data-sort-down aria-label="下移" ${idx === cards.length - 1 ? 'disabled' : ''}>${svgIcon('arrowDown', 'xs')}</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+  ctx.openSheet(
+    '自訂信用卡排序',
+    `
+      <div class="stack-md">
+        <div class="row-gap" style="flex-wrap:wrap;gap:6px">
+          <span class="muted" style="font-size:11.5px;font-weight:700">一鍵快排：</span>
+          <button type="button" class="btn btn-sm btn-secondary" data-quick-sort="due">按還款日</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-quick-sort="stmt">按截數日</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-quick-sort="debt">按欠款由高至低</button>
+        </div>
+        <div class="cc-sort-list" data-cc-sort-list>
+          ${renderRowsHtml(s.creditCards)}
+        </div>
+        <div class="muted" style="font-size:11.5px;text-align:center">按住左側「=」拖曳或點按 ↑ ↓ 調整次序</div>
+        <button type="button" class="btn btn-primary btn-block" data-save-card-order>儲存排序</button>
+      </div>
+    `,
+    (panel) => {
+      const listEl = panel.querySelector<HTMLElement>('[data-cc-sort-list]')!;
+
+      const syncUpDownStates = () => {
+        const items = Array.from(listEl.querySelectorAll<HTMLElement>('.cc-sort-item'));
+        items.forEach((item, i) => {
+          const upBtn = item.querySelector<HTMLButtonElement>('[data-sort-up]');
+          const downBtn = item.querySelector<HTMLButtonElement>('[data-sort-down]');
+          if (upBtn) upBtn.disabled = i === 0;
+          if (downBtn) downBtn.disabled = i === items.length - 1;
+        });
+      };
+
+      const bindItemEvents = () => {
+        listEl.querySelectorAll<HTMLElement>('.cc-sort-item').forEach((item) => {
+          const handle = item.querySelector<HTMLElement>('[data-sort-handle]');
+          if (handle) {
+            let activePointerId: number | null = null;
+            handle.addEventListener('pointerdown', (e) => {
+              if (e.pointerType === 'mouse' && e.button !== 0) return;
+              e.preventDefault();
+              activePointerId = e.pointerId;
+              try {
+                handle.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore pointer capture errors on synthetic events
+              }
+              item.classList.add('dragging');
+            });
+            handle.addEventListener('pointermove', (e) => {
+              if (activePointerId !== e.pointerId) return;
+              const siblings = Array.from(listEl.querySelectorAll<HTMLElement>('.cc-sort-item')).filter(
+                (el) => el !== item
+              );
+              const y = e.clientY;
+              for (const sib of siblings) {
+                const rect = sib.getBoundingClientRect();
+                const mid = rect.top + rect.height / 2;
+                const itemRect = item.getBoundingClientRect();
+                if (itemRect.top < rect.top && y > mid) {
+                  listEl.insertBefore(item, sib.nextElementSibling);
+                  syncUpDownStates();
+                  break;
+                }
+                if (itemRect.top > rect.top && y < mid) {
+                  listEl.insertBefore(item, sib);
+                  syncUpDownStates();
+                  break;
+                }
+              }
+            });
+            const endDrag = (e: PointerEvent) => {
+              if (activePointerId !== e.pointerId) return;
+              activePointerId = null;
+              item.classList.remove('dragging');
+              try {
+                handle.releasePointerCapture(e.pointerId);
+              } catch {
+                // Ignore
+              }
+              syncUpDownStates();
+            };
+            handle.addEventListener('pointerup', endDrag);
+            handle.addEventListener('pointercancel', endDrag);
+          }
+
+          item.querySelector('[data-sort-up]')?.addEventListener('click', () => {
+            const prev = item.previousElementSibling;
+            if (prev) {
+              listEl.insertBefore(item, prev);
+              syncUpDownStates();
+            }
+          });
+          item.querySelector('[data-sort-down]')?.addEventListener('click', () => {
+            const next = item.nextElementSibling;
+            if (next) {
+              listEl.insertBefore(next, item);
+              syncUpDownStates();
+            }
+          });
+        });
+      };
+
+      bindItemEvents();
+
+      panel.querySelectorAll<HTMLElement>('[data-quick-sort]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = btn.dataset.quickSort;
+          const byId = new Map(ctx.getState().creditCards.map((c) => [c.id, c]));
+          const currentIds = Array.from(listEl.querySelectorAll<HTMLElement>('.cc-sort-item'))
+            .map((el) => el.dataset.sortCardId || '')
+            .filter(Boolean);
+          const cards = currentIds.map((id) => byId.get(id)).filter((c): c is NonNullable<typeof c> => Boolean(c));
+          if (mode === 'due') {
+            cards.sort((a, b) => a.dueDay - b.dueDay || a.statementDay - b.statementDay);
+          } else if (mode === 'stmt') {
+            cards.sort((a, b) => a.statementDay - b.statementDay || a.dueDay - b.dueDay);
+          } else if (mode === 'debt') {
+            cards.sort((a, b) => b.billedAmount + b.unbilledAmount - (a.billedAmount + a.unbilledAmount));
+          }
+          listEl.innerHTML = renderRowsHtml(cards);
+          bindItemEvents();
+          syncUpDownStates();
+        });
+      });
+
+      panel.querySelector('[data-save-card-order]')?.addEventListener('click', async () => {
+        const orderedIds = Array.from(listEl.querySelectorAll<HTMLElement>('.cc-sort-item'))
+          .map((el) => el.dataset.sortCardId || '')
+          .filter(Boolean);
+        const st = ctx.getState();
+        st.creditCards = reorderCreditCards(st.creditCards, orderedIds);
+        await ctx.persist();
+        ctx.closeSheet();
+        ctx.render();
+        ctx.showToast('已更新信用卡排列次序');
       });
     }
   );

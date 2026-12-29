@@ -1552,6 +1552,9 @@ export class Tai2Sou3App {
       case 'open-add-card':
         (await this.loadEntitySheets()).openAddCardSheet(this.ctx);
         break;
+      case 'open-sort-cards':
+        (await this.loadEntitySheets()).openSortCardsSheet(this.ctx);
+        break;
       case 'open-add-installment':
         (await this.loadEntitySheets()).openAddInstallmentSheet(this.ctx);
         break;

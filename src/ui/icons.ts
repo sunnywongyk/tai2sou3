@@ -52,7 +52,11 @@ export type IconName =
   | 'bell'
   | 'search'
   | 'moreHorizontal'
-  | 'chevronRight';
+  | 'chevronRight'
+  | 'sort'
+  | 'grip'
+  | 'arrowUp'
+  | 'arrowDown';
 
 const PATHS: Record<IconName, string> = {
   home: '<path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/>',
@@ -104,6 +108,10 @@ const PATHS: Record<IconName, string> = {
   search: '<circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.8-3.8"/>',
   moreHorizontal: '<circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
   chevronRight: '<path stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6"/>',
+  sort: '<path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3.5 7.5M7 4l3.5 3.5M17 8v12m0 0l3.5-3.5M17 20l-3.5-3.5"/>',
+  grip: '<path stroke-linecap="round" d="M5 9h14M5 15h14"/>',
+  arrowUp: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 19V5m0 0l-5 5m5-5l5 5"/>',
+  arrowDown: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m0 0l-5-5m5 5l5-5"/>',
 };
 
 export function svgIcon(name: IconName, size: 'xs' | 'sm' | 'md' | 'lg' = 'sm'): string {

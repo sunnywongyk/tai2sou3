@@ -215,6 +215,10 @@ export function renderAssetsView(state: LedgerState): string {
   } else if (sub === 'cards') {
     headerActionHtml = `<button type="button" class="btn btn-sm btn-primary" data-action="open-add-card">${escapeHtml(t(lang, 'addCardBtn'))}</button>`;
 
+    const totalCardDebtHKD = financeMoney(
+      state.creditCards.reduce((sum, c) => sum + Math.max(0, c.billedAmount + c.unbilledAmount), 0)
+    );
+
     const cardsHtml =
       state.creditCards.length === 0
         ? `<div class="card empty-state-card">
@@ -236,34 +240,56 @@ export function renderAssetsView(state: LedgerState): string {
 
                 const displayCardName = stripBankPrefixFromCardName(c.bank, c.name);
                 const currentBalance = financeMoney(c.billedAmount + c.unbilledAmount);
+                const usedLimit = Math.max(0, financeMoney(c.limit - avail));
+                const utilPct = c.limit > 0 ? Math.min(100, Math.max(0, Math.round((usedLimit / c.limit) * 100))) : 0;
+                const utilToneClass = utilPct >= 95 ? 'danger' : utilPct >= 80 ? 'warn' : '';
+                const dateHint =
+                  reserved > 0
+                    ? tr(lang, '已扣分期', 'Net of inst.')
+                    : c.fxFeeRate === 0
+                    ? tr(lang, '免外幣費', '0% FX')
+                    : '';
 
                 return `
                   <div class="credit-card-tile card-clickable ${escapeHtml(c.theme || 'card-indigo')}" data-edit-card="${escapeHtml(c.id)}" role="button" tabindex="0" aria-label="${tr(lang, '管理信用卡', 'Manage card')} ${escapeHtml(c.name)}">
-                    <div class="row-between" style="align-items:flex-start;gap:8px">
-                      <div style="min-width:0">
-                        <div style="font-size:11px;opacity:0.82">${escapeHtml(c.bank)}</div>
-                        <div style="font-size:15.5px;font-weight:800;line-height:1.25">${escapeHtml(displayCardName)} <small style="opacity:0.75;white-space:nowrap">•••• ${escapeHtml(c.last4)}</small></div>
-                      </div>
-                      <div class="row-gap" style="gap:5px;flex-shrink:0">
-                        ${c.lockedStatementDate ? `<span class="badge" style="background:hsla(0,0%,100%,0.22);color:#fff" title="${tr(lang, `已鎖定至 ${c.lockedStatementDate}`, `Locked to ${c.lockedStatementDate}`)}">${svgIcon('lock', 'xs')}</span>` : ''}
-                        ${rec.unreconciledCount > 0 ? `<span class="badge tabular-nums" style="background:hsla(38,95%,54%,0.28);color:#fff">${tr(lang, `未對帳 ${rec.unreconciledCount}`, `${rec.unreconciledCount} pending`)}</span>` : ''}
-                        <span class="badge" style="background:hsla(0,0%,100%,0.18);color:#fff">${escapeHtml(isMiles ? tr(lang, '飛行里數', 'Miles') : tr(lang, '現金回贈', 'Cashback'))}</span>
-                      </div>
+                    <div class="row-between" style="align-items:center;gap:8px">
+                      <span style="font-size:11px;opacity:0.84;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(c.bank)}</span>
+                      ${
+                        c.lockedStatementDate || rec.unreconciledCount > 0
+                          ? `<div class="row-gap" style="gap:5px;flex-shrink:0">
+                              ${c.lockedStatementDate ? `<span class="badge" style="background:hsla(0,0%,100%,0.22);color:#fff" title="${tr(lang, `已鎖定至 ${c.lockedStatementDate}`, `Locked to ${c.lockedStatementDate}`)}">${svgIcon('lock', 'xs')}</span>` : ''}
+                              ${rec.unreconciledCount > 0 ? `<span class="badge tabular-nums" style="background:hsla(38,95%,54%,0.28);color:#fff">${tr(lang, `未對帳 ${rec.unreconciledCount}`, `${rec.unreconciledCount} pending`)}</span>` : ''}
+                            </div>`
+                          : ''
+                      }
                     </div>
-                    <div class="form-grid-2" style="margin-top:14px">
+                    <div class="cc-title-row">
+                      <span class="cc-card-name" title="${escapeHtml(displayCardName)}">${escapeHtml(displayCardName)}</span>
+                      <span class="cc-last4 tabular-nums">•••• ${escapeHtml(c.last4)}</span>
+                    </div>
+                    <div class="form-grid-2" style="margin-top:13px">
                       <div>
-                        <div style="font-size:11px;opacity:0.75">${tr(lang, '現時結欠', 'Current Balance')}</div>
-                        <div class="tabular-nums" style="font-size:16.5px;font-weight:800">${formatMoney(currentBalance, { hideBalance: hide })}</div>
-                        <div class="tabular-nums" style="font-size:10.5px;opacity:0.78;margin-top:1px">${tr(lang, '結單應繳結欠', 'Statement Due')} ${formatMoney(c.billedAmount, { hideBalance: hide })}</div>
+                        <div style="font-size:11px;opacity:0.78">${tr(lang, '現時結欠', 'Current Balance')}</div>
+                        <div class="tabular-nums" style="font-size:18px;font-weight:800;line-height:1.2;margin-top:2px">${formatMoney(currentBalance, { hideBalance: hide })}</div>
                       </div>
                       <div style="text-align:right">
-                        <div style="font-size:11px;opacity:0.75">${tr(lang, '可用信用額', 'Available Limit')}${reserved > 0 ? tr(lang, '（已扣分期）', ' (Net)') : ''}</div>
-                        <div class="tabular-nums" style="font-size:16.5px;font-weight:800">${formatMoney(avail, { hideBalance: hide })}</div>
+                        <div style="font-size:11px;opacity:0.78">${tr(lang, '結單應繳結欠', 'Statement Due')}</div>
+                        <div class="tabular-nums" style="font-size:18px;font-weight:800;line-height:1.2;margin-top:2px;${c.billedAmount <= 0 ? 'opacity:0.72' : ''}">${formatMoney(c.billedAmount, { hideBalance: hide })}</div>
                       </div>
                     </div>
-                    <div class="row-between" style="margin-top:12px;padding-top:9px;border-top:1px solid hsla(0,0%,100%,0.16);font-size:11px;gap:6px">
-                      <span>${tr(lang, `截數 ${c.statementDay} 號 · 還款 ${c.dueDay} 號`, `Stmt ${c.statementDay} · Due ${c.dueDay}`)}${c.fxFeeRate ? ` · FX ${(c.fxFeeRate * 100).toFixed(2)}%` : ''}</span>
-                      <span class="inline-icon-label" style="gap:3px"><strong>${rewardText}</strong>${svgIcon('chevronRight', 'xs')}</span>
+                    <div class="cc-util-row" title="${tr(lang, `信用額使用率 ${utilPct}%`, `Credit utilization ${utilPct}%`)}">
+                      <div class="cc-util-track" role="progressbar" aria-valuenow="${utilPct}" aria-valuemin="0" aria-valuemax="100" aria-label="${tr(lang, '信用額使用率', 'Credit utilization')}">
+                        <div class="cc-util-fill ${utilToneClass}" style="width:${utilPct}%"></div>
+                      </div>
+                      <span class="cc-util-avail tabular-nums">${tr(lang, '可用信用額', 'Avail')} ${formatMoney(avail, { hideBalance: hide })}</span>
+                    </div>
+                    <div class="cc-dates-row">
+                      <span>${tr(lang, `截數日 ${c.statementDay} 號 · 還款日 ${c.dueDay} 號`, `Stmt Day ${c.statementDay} · Due Day ${c.dueDay}`)}</span>
+                      ${dateHint ? `<span style="opacity:0.9">${dateHint}</span>` : ''}
+                    </div>
+                    <div class="cc-footer-row">
+                      <strong class="tabular-nums" style="font-size:13.5px;font-weight:800;letter-spacing:0.01em">${rewardText}</strong>
+                      <span style="display:inline-flex;align-items:center;opacity:0.72" aria-hidden="true">${svgIcon('chevronRight', 'xs')}</span>
                     </div>
                   </div>`;
               })
@@ -300,8 +326,17 @@ export function renderAssetsView(state: LedgerState): string {
 
     content = `
       <div class="row-between" style="gap:8px;flex-wrap:wrap">
-        <span class="muted" style="font-weight:700">${tr(lang, `共 ${state.creditCards.length} 張信用卡`, `${state.creditCards.length} credit cards`)}</span>
+        <span class="muted tabular-nums" style="font-weight:700">${
+          state.creditCards.length > 0
+            ? tr(
+                lang,
+                `共 ${state.creditCards.length} 張 · 總結欠 ${formatMoney(totalCardDebtHKD, { hideBalance: hide })}`,
+                `${state.creditCards.length} cards · Total ${formatMoney(totalCardDebtHKD, { hideBalance: hide })}`
+              )
+            : tr(lang, '共 0 張信用卡', '0 credit cards')
+        }</span>
         <div class="row-gap" style="gap:6px">
+          ${state.creditCards.length > 1 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="open-sort-cards">${svgIcon('sort', 'xs')}<span>${tr(lang, '排序', 'Sort')}</span></button>` : ''}
           ${cardAdvisorEnabled && state.creditCards.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="open-card-advisor">${svgIcon('award', 'xs')}<span>${escapeHtml(t(lang, 'cardAdvisorBtn'))}</span></button>` : ''}
           <button type="button" class="btn btn-sm btn-secondary" data-action="open-add-installment">${escapeHtml(t(lang, 'addInstallmentBtn'))}</button>
         </div>
