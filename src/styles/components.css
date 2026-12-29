@@ -404,6 +404,7 @@ input[type="date"].input {
 .form-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
   gap: 10px;
   width: 100%;
   min-width: 0;
@@ -964,11 +965,32 @@ input[type="date"].input {
   to { transform: translateY(0); opacity: 1; }
 }
 
+.sheet-grab-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 0;
+  flex-shrink: 0;
+}
+
+.sheet-grab-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  opacity: 0.7;
+}
+
+@media (min-width: 720px) {
+  .sheet-grab-wrap {
+    display: none;
+  }
+}
+
 .sheet-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 15px 18px;
+  padding: 12px 18px 13px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
@@ -980,7 +1002,7 @@ input[type="date"].input {
 }
 
 .sheet-body {
-  padding: 16px 18px calc(18px + var(--safe-bottom));
+  padding: 14px 18px calc(18px + var(--safe-bottom));
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -990,6 +1012,244 @@ input[type="date"].input {
 .sheet-body > * {
   max-width: 100%;
   min-width: 0;
+}
+
+/* Quick Record Redesigned Visual Components */
+.tx-date-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 2px 0;
+}
+
+.tx-date-bar input[type="date"].input {
+  width: auto;
+  min-width: 146px;
+  max-width: 190px;
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  background: var(--bg-surface-muted);
+  border-color: var(--border-subtle);
+  font-weight: 700;
+}
+
+.tx-hero-box {
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.tx-hero-box:focus-within {
+  border-color: var(--brand-emerald);
+}
+
+.tx-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tx-hero-ccy {
+  width: auto;
+  min-width: 90px;
+  max-width: 124px;
+  flex-shrink: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  font-weight: 700;
+}
+
+.tx-hero-amt-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.tx-hero-sign {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.tx-hero-sign.expense { color: var(--danger); }
+.tx-hero-sign.income { color: var(--positive); }
+.tx-hero-sign.transfer { color: var(--info); }
+
+.tx-hero-input {
+  width: 100%;
+  min-width: 0;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 2px 0 !important;
+  text-align: right;
+  font-size: 30px !important;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.tx-hero-input.income { color: var(--positive); }
+.tx-hero-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.55;
+}
+
+.tx-flow-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.tx-flow-card {
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tx-flow-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  position: relative;
+  z-index: 2;
+}
+
+.tx-flow-swap-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: transform 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.tx-flow-swap-btn:hover {
+  border-color: var(--brand-emerald);
+  color: var(--accent-text);
+}
+
+.tx-flow-swap-btn:active {
+  transform: scale(0.92);
+}
+
+.tx-flow-arrow-pill {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tx-opt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.tx-opt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-muted);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  user-select: none;
+}
+
+.tx-opt-chip.active {
+  background: var(--accent-soft);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: var(--accent-text);
+}
+
+.tx-opt-chip .tx-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--brand-emerald);
+  display: none;
+}
+
+.tx-opt-chip.has-value .tx-chip-dot {
+  display: inline-block;
+}
+
+.tx-drawer {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.tx-preview-pill {
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(16, 185, 129, 0.24);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.tx-sticky-footer {
+  position: sticky;
+  bottom: calc(-18px - var(--safe-bottom));
+  margin: 12px -18px calc(-18px - var(--safe-bottom));
+  padding: 11px 18px calc(14px + var(--safe-bottom));
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  gap: 8px;
+  z-index: 6;
+}
+
+.seg-tab[data-tx-mode="expense"].active {
+  color: var(--text-primary);
+}
+.seg-tab[data-tx-mode="income"].active {
+  color: var(--positive);
+}
+.seg-tab[data-tx-mode="transfer"].active {
+  color: var(--info);
 }
 
 /* Popup Calculator Sheet */

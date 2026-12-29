@@ -82,6 +82,7 @@ export class SheetManager {
     backdrop.setAttribute('aria-label', displayTitle);
     backdrop.innerHTML = `
       <div class="sheet-panel" tabindex="-1">
+        <div class="sheet-grab-wrap" aria-hidden="true"><span class="sheet-grab-handle"></span></div>
         <div class="sheet-header">
           <h2 class="sheet-title">${escapeHtml(displayTitle)}</h2>
           <div class="row-gap" style="gap:8px;flex-shrink:0">
