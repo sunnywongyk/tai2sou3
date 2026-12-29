@@ -137,21 +137,22 @@ export function accountTypeIcon(type: AccountType, size: 'sm' | 'md' | 'lg' = 'm
   }
 }
 
-export function accountTypeTag(type: AccountType): string {
+export function accountTypeTag(type: AccountType, lang?: 'zh-HK' | 'en'): string {
+  const isEn = lang === 'en';
   switch (type) {
     case 'wallet':
-      return '錢包';
+      return isEn ? 'Wallet' : '錢包';
     case 'broker':
-      return '證券';
+      return isEn ? 'Broker' : '證券';
     case 'loan':
-      return '貸款';
+      return isEn ? 'Loan' : '貸款';
     case 'cash':
-      return '現金';
+      return isEn ? 'Cash' : '現金';
     case 'deposit':
-      return '定期';
+      return isEn ? 'Deposit' : '定期';
     case 'mpf':
       return 'MPF';
     default:
-      return '銀行';
+      return isEn ? 'Bank' : '銀行';
   }
 }

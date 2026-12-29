@@ -33,7 +33,11 @@ export class PopupCalculator {
     // Never force users to delete a pre-filled zero before typing
     this.expr = raw === '0' || raw === '0.0' || raw === '0.00' ? '' : raw;
     const labelEl = input.closest('.field')?.querySelector<HTMLElement>('.field-label');
-    this.fieldTitle = labelEl?.textContent?.trim().replace(/（點擊彈出.*）$/, '') || '';
+    this.fieldTitle =
+      labelEl?.textContent
+        ?.trim()
+        .replace(/（點擊彈出.*）$/, '')
+        .replace(/\s*\(Tap for Calculator\)$/i, '') || '';
     this.render();
     this.bindKeyboard();
   }
@@ -219,28 +223,33 @@ export class PopupCalculator {
 
   private render(): void {
     this.root?.remove();
+    const isEn = typeof document !== 'undefined' && document.documentElement.lang === 'en';
     const wrap = document.createElement('div');
     wrap.className = 'calc-backdrop';
     wrap.setAttribute('role', 'dialog');
     wrap.setAttribute('aria-modal', 'true');
-    wrap.setAttribute('aria-label', '金額小算盤');
+    wrap.setAttribute('aria-label', isEn ? 'Amount Calculator' : '金額小算盤');
     const keys: Array<[string, string, string]> = [
       ['C', 'C', 'op'], ['BACK', '⌫', 'op'], ['/', '÷', 'op'], ['*', '×', 'op'],
       ['7', '7', ''], ['8', '8', ''], ['9', '9', ''], ['-', '−', 'op'],
       ['4', '4', ''], ['5', '5', ''], ['6', '6', ''], ['+', '+', 'op'],
       ['1', '1', ''], ['2', '2', ''], ['3', '3', ''], ['=', '=', 'op'],
-      ['0', '0', ''], ['00', '00', ''], ['.', '.', ''], ['OK', '確定', 'confirm'],
+      ['0', '0', ''], ['00', '00', ''], ['.', '.', ''], ['OK', isEn ? 'Done' : '確定', 'confirm'],
     ];
 
     const headerTitle = this.fieldTitle
-      ? `小算盤 · ${this.fieldTitle}${this.allowNegative ? '（支援負數）' : ''}`
+      ? isEn
+        ? `Calc · ${this.fieldTitle}${this.allowNegative ? ' (Neg. OK)' : ''}`
+        : `小算盤 · ${this.fieldTitle}${this.allowNegative ? '（支援負數）' : ''}`
+      : isEn
+      ? 'Calculator (Expressions Supported)'
       : '小算盤（支援鍵盤與算式）';
 
     wrap.innerHTML = `
       <div class="calc-sheet">
         <div class="row-between" style="margin-bottom:10px;gap:8px">
           <strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(headerTitle)}</strong>
-          <button type="button" class="btn btn-secondary btn-sm" data-calc-close aria-label="取消並關閉小算盤">取消</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-calc-close aria-label="${isEn ? 'Cancel and close calculator' : '取消並關閉小算盤'}">${isEn ? 'Cancel' : '取消'}</button>
         </div>
         <div class="calc-screen">
           <div class="calc-expr" data-calc-expr>${escapeHtml(this.expr || ' ')}</div>

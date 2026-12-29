@@ -169,7 +169,7 @@ export function renderSettingsView(
                   <div class="settings-row-title">${escapeHtml(t(lang, 'languageLabel'))}</div>
                 </div>
                 <div class="seg-tabs">
-                  <button type="button" class="seg-tab ${lang === 'zh-HK' ? 'active' : ''}" data-set-lang="zh-HK">繁體中文</button>
+                  <button type="button" class="seg-tab ${lang === 'zh-HK' ? 'active' : ''}" data-set-lang="zh-HK" data-no-i18n="1">繁體中文</button>
                   <button type="button" class="seg-tab ${lang === 'en' ? 'active' : ''}" data-set-lang="en">English</button>
                 </div>
               </div>
@@ -360,7 +360,7 @@ export function renderSettingsView(
       <input id="csv-file-input" type="file" accept=".csv,text/csv" class="hidden" />
 
       <div class="settings-footer tabular-nums">
-        LookUp$ 睇數 v5.7 · ${tr(lang, `本機儲存 ${kb} KB`, `Local ${kb} KB`)}${health?.persisted ? ` · ${tr(lang, '持久保護已啟用', 'Persistent')}` : ''}
+        ${escapeHtml(t(lang, 'brandTitle'))} v5.7 · ${tr(lang, `本機儲存 ${kb} KB`, `Local ${kb} KB`)}${health?.persisted ? ` · ${tr(lang, '持久保護已啟用', 'Persistent')}` : ''}
       </div>
     </div>
   `;

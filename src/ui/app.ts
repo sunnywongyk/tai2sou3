@@ -32,7 +32,7 @@ import {
   getLocalDateStr,
   parseFormAmount,
 } from '../core/money.ts';
-import { localizeElementTreeForEnglish, localizeToastForEnglish, resolveLanguage, t } from '../core/i18n.ts';
+import { localizeElementTreeForEnglish, localizeToastForEnglish, resolveLanguage, t, tr } from '../core/i18n.ts';
 import {
   exportFileCrossPlatform,
   initBoundVaultHandle,
@@ -707,10 +707,11 @@ export class Tai2Sou3App {
       shield.id = 'privacy-shield';
       shield.className = 'privacy-shield';
       shield.setAttribute('aria-hidden', 'true');
+      const initLang = resolveLanguage(this.state.generalSettings.language);
       shield.innerHTML = `
         <div style="width:52px;height:52px;border-radius:16px;background:rgba(16,185,129,0.18);color:#34d399;display:flex;align-items:center;justify-content:center">${svgIcon('lock', 'lg')}</div>
-        <div style="font-size:17px;font-weight:800;letter-spacing:-0.01em">LookUp$ 睇數</div>
-        <div style="font-size:12.5px;opacity:0.72">私隱保護中 · 返回畫面自動解除</div>
+        <div data-privacy-shield-title style="font-size:17px;font-weight:800;letter-spacing:-0.01em">${escapeHtml(t(initLang, 'brandTitle'))}</div>
+        <div data-privacy-shield-sub style="font-size:12.5px;opacity:0.72">${tr(initLang, '私隱保護中 · 返回畫面自動解除', 'Privacy Protected · Return to continue')}</div>
       `;
       shield.addEventListener('pointerdown', () => {
         document.body.classList.remove('privacy-blur');
@@ -951,7 +952,10 @@ export class Tai2Sou3App {
         triggerHapticLight();
         if (this.state.txReconcileFilter === 'all') {
           recBtn.classList.toggle('checked', tx.reconciled);
-          recBtn.title = tx.reconciled ? '已對帳核對' : '點擊標記為已核對';
+          const recLang = resolveLanguage(this.state.generalSettings.language);
+        recBtn.title = tx.reconciled
+          ? tr(recLang, '已對帳核對', 'Reconciled')
+          : tr(recLang, '點擊標記為已核對', 'Tap to mark reconciled');
           await this.persist();
         } else {
           await this.persist();
@@ -1153,20 +1157,31 @@ export class Tai2Sou3App {
     const rolloverCardId = target.closest<HTMLElement>('[data-card-rollover]')?.dataset.cardRollover;
     if (rolloverCardId) {
       const card = this.state.creditCards.find((x) => x.id === rolloverCardId);
+      const lang = resolveLanguage(this.state.generalSettings.language);
       if (card) {
         this.sheets.openConfirm({
-          title: `結轉「${card.name}」未出帳單？`,
-          message: `將把 $${card.unbilledAmount.toFixed(2)} 未出帳單結轉為已出月結單，並建立可追溯的月結單結轉紀錄。`,
-          confirmLabel: '確認結轉',
+          title: tr(lang, `結轉「${card.name}」未出帳單？`, `Roll Over "${card.name}" Unbilled Balance?`),
+          message: tr(
+            lang,
+            `將把 $${card.unbilledAmount.toFixed(2)} 未出帳單結轉為已出月結單，並建立可追溯的月結單結轉紀錄。`,
+            `Moves $${card.unbilledAmount.toFixed(2)} from unbilled to statement due and records a traceable statement-close entry.`
+          ),
+          confirmLabel: tr(lang, '確認結轉', 'Confirm Rollover'),
           onConfirm: async () => {
             const res = manualStatementRollover(this.state, card.id);
             if (!res.ok) {
-              this.showToast(res.error || '結轉失敗', { isError: true });
+              this.showToast(res.error || tr(lang, '結轉失敗', 'Rollover failed'), { isError: true });
               return;
             }
             await this.persist();
             this.render();
-            this.showToast(`已結轉 $${Number(res.rolledHKD || 0).toFixed(2)} 至已出月結單`);
+            this.showToast(
+              tr(
+                lang,
+                `已結轉 $${Number(res.rolledHKD || 0).toFixed(2)} 至已出月結單`,
+                `Rolled over $${Number(res.rolledHKD || 0).toFixed(2)} to statement due`
+              )
+            );
           },
         });
       }
@@ -1204,11 +1219,16 @@ export class Tai2Sou3App {
     const lockCardId = target.closest<HTMLElement>('[data-lock-statement]')?.dataset.lockStatement;
     if (lockCardId) {
       const c = this.state.creditCards.find((x) => x.id === lockCardId);
+      const lang = resolveLanguage(this.state.generalSettings.language);
       if (c) {
         c.lockedStatementDate = c.lockedStatementDate ? undefined : getLocalDateStr();
         await this.persist();
         this.render();
-        this.showToast(c.lockedStatementDate ? `已鎖定「${c.name}」至 ${c.lockedStatementDate} 的對帳期` : `已解鎖「${c.name}」結單鎖定`);
+        this.showToast(
+          c.lockedStatementDate
+            ? tr(lang, `已鎖定「${c.name}」至 ${c.lockedStatementDate} 的對帳期`, `Locked "${c.name}" statement through ${c.lockedStatementDate}`)
+            : tr(lang, `已解鎖「${c.name}」結單鎖定`, `Unlocked "${c.name}" statement lock`)
+        );
       }
       return;
     }
@@ -1237,10 +1257,15 @@ export class Tai2Sou3App {
     const zeroKey = target.closest<HTMLElement>('[data-zero-holding]')?.dataset.zeroHolding;
     if (zeroKey) {
       const [ticker, accId] = zeroKey.split('|');
+      const lang = resolveLanguage(this.state.generalSettings.language);
       this.sheets.openConfirm({
-        title: `確認將「${ticker}」持倉歸零？`,
-        message: '此操作屬於帳面持倉調整，不會把任何金額加回銀行或證券戶口；原交易歷史會完整保留。',
-        confirmLabel: '確認歸零',
+        title: tr(lang, `確認將「${ticker}」持倉歸零？`, `Zero Out "${ticker}" Holding?`),
+        message: tr(
+          lang,
+          '此操作屬於帳面持倉調整，不會把任何金額加回銀行或證券戶口；原交易歷史會完整保留。',
+          'This is a book holding adjustment. No cash will be credited back to any bank or broker account, and past trade history remains intact.'
+        ),
+        confirmLabel: tr(lang, '確認歸零', 'Confirm Zero Out'),
         danger: true,
         onConfirm: async () => {
           const h = this.state.holdings.find((x) => x.ticker === ticker && x.accountId === accId);
@@ -1260,15 +1285,15 @@ export class Tai2Sou3App {
             targetFxRate: h.costBasisFxRate,
             currency: h.currency,
             amountHKD: 0,
-            title: `持倉歸零：${ticker}`,
+            title: tr(lang, `持倉歸零：${ticker}`, `Zero Holding: ${ticker}`),
             category: '持倉調整',
           });
           if (res.ok) {
             await this.persist();
             this.render();
-            this.showToast(`已將 ${ticker} 調整為零股數`);
+            this.showToast(tr(lang, `已將 ${ticker} 調整為零股數`, `Adjusted ${ticker} to 0 shares`));
           } else {
-            this.showToast(res.error || '歸零失敗', { isError: true });
+            this.showToast(res.error || tr(lang, '歸零失敗', 'Adjustment failed'), { isError: true });
           }
         },
       });
@@ -1528,6 +1553,7 @@ export class Tai2Sou3App {
         this.render();
         break;
       case 'export-tax-csv': {
+        const lang = resolveLanguage(this.state.generalSettings.language);
         const taxSummary = computeAnnualTaxAndClaimsSummary(this.state, this.taxYear, this.taxBasis);
         const totalBucketTx = taxSummary.buckets.reduce((s, b) => s + b.txCount, 0);
         if (
@@ -1536,20 +1562,38 @@ export class Tai2Sou3App {
           taxSummary.totalDividendHKD === 0 &&
           totalBucketTx === 0
         ) {
-          this.showToast(`${taxSummary.periodLabelZh}尚無符合報稅或公司報銷條件的紀錄`, { isError: true });
+          this.showToast(
+            tr(
+              lang,
+              `${taxSummary.periodLabelZh}尚無符合報稅或公司報銷條件的紀錄`,
+              `No tax-deductible or reimbursement entries found for ${taxSummary.periodLabelEn}`
+            ),
+            { isError: true }
+          );
           break;
         }
-        const csv = exportAnnualTaxSummaryCsv(taxSummary);
+        const csv = exportAnnualTaxSummaryCsv(taxSummary, lang);
         const fileTag = this.taxBasis === 'hk_tax' ? `${this.taxYear}_${String(this.taxYear + 1).slice(-2)}_ird` : String(this.taxYear);
         this.downloadTextFile(`lookup_hk_tax_claims_${fileTag}.csv`, csv, 'text/csv;charset=utf-8');
-        this.showToast(`已匯出 ${this.taxYear} 年度報稅／報銷清單 CSV（${taxSummary.periodLabelZh}）`);
+        this.showToast(
+          tr(
+            lang,
+            `已匯出 ${this.taxYear} 年度報稅／報銷清單 CSV（${taxSummary.periodLabelZh}）`,
+            `Exported Tax & Claims CSV (${taxSummary.periodLabelEn})`
+          )
+        );
         break;
       }
-      case 'unlock-corrupt-reset':
+      case 'unlock-corrupt-reset': {
+        const lang = resolveLanguage(this.state.generalSettings.language);
         this.sheets.openConfirm({
-          title: '解鎖寫入並建立全新空白帳本？',
-          message: '此動作會解除安全恢復鎖定並重新開始。如果你曾匯出加密 Vault 備份或看到上方本機快照，建議優先選擇回復備份。',
-          confirmLabel: '確認重新開始',
+          title: tr(lang, '解鎖寫入並建立全新空白帳本？', 'Unlock Writes & Start Fresh?'),
+          message: tr(
+            lang,
+            '此動作會解除安全恢復鎖定並重新開始。如果你曾匯出加密 Vault 備份或看到上方本機快照，建議優先選擇回復備份。',
+            'This unlocks Safe Recovery write protection and starts a blank ledger. If you have a local snapshot or encrypted .lookupbackup file, restore that first.'
+          ),
+          confirmLabel: tr(lang, '確認重新開始', 'Start Fresh'),
           danger: true,
           onConfirm: async () => {
             this.storage.unlockWrites();
@@ -1558,10 +1602,11 @@ export class Tai2Sou3App {
             this.state.appVersion = '5.7.0 PWA';
             await this.persist('由安全恢復模式重設全新帳本', true);
             this.render(true);
-            this.showToast('已解除寫入保護並建立全新帳本');
+            this.showToast(tr(lang, '已解除寫入保護並建立全新帳本', 'Write protection unlocked — started fresh ledger'));
           },
         });
         break;
+      }
       case 'toggle-hide-zero-holdings':
         this.state.hideZeroHoldings = !this.state.hideZeroHoldings;
         await this.persist();
@@ -1620,10 +1665,12 @@ export class Tai2Sou3App {
         break;
       }
       case 'load-demo': {
+        const prevLang = resolveLanguage(this.state.generalSettings.language);
         const { buildHongKongDemoState } = await import('../core/demo.ts');
         this.storage.unlockWrites();
         this.stateLoadError = false;
         this.state = buildHongKongDemoState();
+        this.state.generalSettings.language = prevLang;
         this.state.appVersion = '5.7.0 PWA';
         await this.persist('載入香港示範帳本');
         this.render(true);
@@ -1850,11 +1897,15 @@ export class Tai2Sou3App {
         (await this.loadSettingsSheets()).openExportEncryptedVaultSheet(this.ctx, true);
         break;
       case 'export-plain-json': {
+        const lang = resolveLanguage(this.state.generalSettings.language);
         this.sheets.openConfirm({
-          title: '匯出未加密明文 JSON？',
-          message:
+          title: tr(lang, '匯出未加密明文 JSON？', 'Export Unencrypted Plain JSON?'),
+          message: tr(
+            lang,
             '明文 JSON 包含完整財務明細且未經加密，請勿直接上載至公開雲端或通訊軟件。若用於 iCloud Drive／Google Drive 同步，強烈建議改用「匯出加密備份 (.lookupbackup)」。',
-          confirmLabel: '明白，仍要匯出明文 JSON',
+            'Plain JSON contains full unencrypted financial records. Do not upload to public clouds or chat apps. For iCloud / Google Drive sync, use Encrypted Backup (.lookupbackup) instead.'
+          ),
+          confirmLabel: tr(lang, '明白，仍要匯出明文 JSON', 'Export Plain JSON'),
           onConfirm: async () => {
             const payload = JSON.stringify(
               { schemaVersion: this.state.schemaVersion, appVersion: this.state.appVersion, exportedAt: new Date().toISOString(), state: this.state },
@@ -1864,7 +1915,7 @@ export class Tai2Sou3App {
             this.state.lastBackupAt = new Date().toISOString();
             await this.persist();
             this.downloadTextFile(`lookup_emergency_${getLocalDateStr()}.json`, payload, 'application/json');
-            this.showToast('已匯出緊急明文 JSON 備份檔案');
+            this.showToast(tr(lang, '已匯出緊急明文 JSON 備份檔案', 'Exported emergency plain JSON backup'));
           },
         });
         break;
@@ -1885,11 +1936,20 @@ export class Tai2Sou3App {
       case 'trigger-csv-import':
         (document.getElementById('csv-file-input') as HTMLInputElement | null)?.click();
         break;
-      case 'clear-trash':
+      case 'clear-trash': {
+        const lang = resolveLanguage(this.state.generalSettings.language);
         this.sheets.openConfirm({
-          title: `永久清空回收筒（${this.state.deletedTransactions.length} 筆）？`,
-          message: '清空後回收筒內的交易與孤立收據相片將無法再還原，但不影響現有帳本結餘。',
-          confirmLabel: '確認清空回收筒',
+          title: tr(
+            lang,
+            `永久清空回收筒（${this.state.deletedTransactions.length} 筆）？`,
+            `Empty Recycle Bin (${this.state.deletedTransactions.length} tx)?`
+          ),
+          message: tr(
+            lang,
+            '清空後回收筒內的交易與孤立收據相片將無法再還原，但不影響現有帳本結餘。',
+            'Deleted items and orphaned receipt photos will be permanently removed. Current ledger balances are unaffected.'
+          ),
+          confirmLabel: tr(lang, '確認清空回收筒', 'Empty Recycle Bin'),
           danger: true,
           onConfirm: async () => {
             this.state.deletedTransactions = [];
@@ -1898,37 +1958,54 @@ export class Tai2Sou3App {
             this.render();
             this.showToast(
               freed > 0
-                ? `已永久清空 30 日交易回收筒（同步清理 ${freed} 張孤立收據相片）`
-                : '已永久清空 30 日交易回收筒'
+                ? tr(
+                    lang,
+                    `已永久清空 30 日交易回收筒（同步清理 ${freed} 張孤立收據相片）`,
+                    `Recycle Bin emptied (${freed} orphaned receipt photo(s) cleaned)`
+                  )
+                : tr(lang, '已永久清空 30 日交易回收筒', 'Recycle Bin permanently emptied')
             );
           },
         });
         break;
-      case 'clear-all-data':
+      }
+      case 'clear-all-data': {
+        const lang = resolveLanguage(this.state.generalSettings.language);
         this.sheets.openConfirm({
-          title: '永久清空全部帳本資料？',
-          message: '清空前會自動建立本機還原點快照。確認清空後將回到空白狀態。',
-          confirmLabel: '確認清空',
+          title: tr(lang, '永久清空全部帳本資料？', 'Clear All Ledger Data?'),
+          message: tr(
+            lang,
+            '清空前會自動建立本機還原點快照。確認清空後將回到空白狀態。',
+            'A local rolling snapshot will be saved automatically before resetting your ledger to blank.'
+          ),
+          confirmLabel: tr(lang, '確認清空', 'Clear All'),
           danger: true,
           onConfirm: async () => {
             await this.storage.createRollingSnapshot(this.state, '清空全部資料前自動備份');
             this.state = createEmptyState();
+            this.state.generalSettings.language = lang;
             await this.persist(undefined, true);
             this.render(true);
-            this.showToast('已清空全部資料（可隨時於本機還原點回復）');
+            this.showToast(tr(lang, '已清空全部資料（可隨時於本機還原點回復）', 'All local data cleared (snapshot saved)'));
           },
         });
         break;
+      }
     }
   }
 
   private confirmRestoreSnapshot(snapId: string): void {
     const snap = this.snapshots.find((s) => s.id === snapId);
     if (!snap) return;
+    const lang = resolveLanguage(this.state.generalSettings.language);
     this.sheets.openConfirm({
-      title: '回復至本機歷史快照？',
-      message: `將還原至 ${snap.savedAt.replace('T', ' ').slice(0, 16)}（${snap.reason} · ${snap.txCount} 筆交易）。目前狀態會先自動保存為新快照。`,
-      confirmLabel: '確認回復',
+      title: tr(lang, '回復至本機歷史快照？', 'Restore Local Snapshot?'),
+      message: tr(
+        lang,
+        `將還原至 ${snap.savedAt.replace('T', ' ').slice(0, 16)}（${snap.reason} · ${snap.txCount} 筆交易）。目前狀態會先自動保存為新快照。`,
+        `Restores to ${snap.savedAt.replace('T', ' ').slice(0, 16)} (${snap.txCount} transactions). Your current state will be saved as a new snapshot first.`
+      ),
+      confirmLabel: tr(lang, '確認回復', 'Restore Snapshot'),
       onConfirm: async () => {
         if (!this.stateLoadError) {
           await this.storage.createRollingSnapshot(this.state, '回復快照前自動備份');
@@ -1940,7 +2017,7 @@ export class Tai2Sou3App {
         rebuildFinanceState(this.state);
         await this.persist(undefined, true);
         this.render(true);
-        this.showToast('已成功回復至所選歷史快照');
+        this.showToast(tr(lang, '已成功回復至所選歷史快照', 'Restored selected local snapshot'));
       },
     });
   }
@@ -1982,9 +2059,9 @@ export class Tai2Sou3App {
     if (this.shellMounted && this.root.querySelector('.app-shell')) return;
     this.root.innerHTML = `
       <div class="app-shell">
-        <aside class="desktop-sidebar" aria-label="主導覽列">
+        <aside class="desktop-sidebar" data-shell-sidebar aria-label="Main navigation">
           <div class="brand-lockup">
-            <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
+            <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$" data-shell-brand-img /></div>
             <div>
               <div class="brand-title" data-shell-sidebar-title></div>
               <div class="brand-sub" data-shell-sidebar-sub></div>
@@ -1993,18 +2070,15 @@ export class Tai2Sou3App {
 
           <button type="button" class="btn btn-block sidebar-cta" data-action="open-add-tx" data-shell-sidebar-cta></button>
 
-          <nav class="sidebar-nav" aria-label="桌面分頁切換" data-shell-sidebar-nav></nav>
+          <nav class="sidebar-nav" data-shell-sidebar-nav aria-label="Desktop navigation"></nav>
 
-          <div class="sidebar-footer">
-            <div>IndexedDB v3 本機優先 · 零追蹤</div>
-            <div style="margin-top:3px">AES-256 端對端加密 · 離線 PWA</div>
-          </div>
+          <div class="sidebar-footer" data-shell-sidebar-footer></div>
         </aside>
 
         <div class="app-main-wrap">
           <header class="top-header">
             <div class="brand-lockup">
-              <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
+              <div class="brand-mark"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$" data-shell-brand-img /></div>
               <div>
                 <div class="brand-title" data-shell-header-title></div>
                 <div class="brand-sub" data-shell-header-sub></div>
@@ -2016,7 +2090,7 @@ export class Tai2Sou3App {
           <main class="main-content" data-shell-main></main>
         </div>
 
-        <nav class="bottom-nav" aria-label="手機底部導覽" data-shell-bottom-nav></nav>
+        <nav class="bottom-nav" data-shell-bottom-nav aria-label="Bottom navigation"></nav>
       </div>
     `;
     this.shellMounted = true;
@@ -2033,6 +2107,18 @@ export class Tai2Sou3App {
       this.state.accounts.length === 0 &&
       this.state.transactions.length === 0;
     const tab = this.state.activeTab;
+
+    const lang = resolveLanguage(this.state.generalSettings.language);
+    document.documentElement.lang = lang;
+    document.title =
+      lang === 'en'
+        ? 'LookUp$ - Expense · Cards · Stocks · Personal Finance'
+        : 'LookUp$ 睇數 - 記賬．卡數．股票．個人理財．睇實自己盤數';
+
+    const shieldTitle = document.querySelector<HTMLElement>('[data-privacy-shield-title]');
+    const shieldSub = document.querySelector<HTMLElement>('[data-privacy-shield-sub]');
+    if (shieldTitle) shieldTitle.textContent = t(lang, 'brandTitle');
+    if (shieldSub) shieldSub.textContent = tr(lang, '私隱保護中 · 返回畫面自動解除', 'Privacy Protected · Return to continue');
 
     const mainHtml = showOnboarding
       ? renderOnboardingView(this.state)
@@ -2065,22 +2151,19 @@ export class Tai2Sou3App {
           canInstallPwa: this.deferredInstallPrompt !== null,
         });
 
-    const lang = resolveLanguage(this.state.generalSettings.language);
-    document.documentElement.lang = lang;
-
     const safeRecoveryBanner = this.stateLoadError
       ? `<section class="card stack-sm" role="alert" style="margin-bottom:14px;border-color:var(--danger);background:var(--bg-surface)">
           <div class="row-gap" style="gap:8px;color:var(--danger)">
             ${svgIcon('alert', 'md')}
-            <strong>安全恢復模式：偵測到本機帳本資料異常，已自動鎖定寫入以防覆蓋原資料</strong>
+            <strong>${tr(lang, '安全恢復模式：偵測到本機帳本資料異常，已自動鎖定寫入以防覆蓋原資料', 'Safe Recovery Mode: Local ledger issue detected. Writes are locked to protect your data.')}</strong>
           </div>
           <p class="muted" style="font-size:12.5px">
-            請先選擇下方的本機滾動快照或匯入你曾保存的加密備份 (.lookupbackup) 進行還原；如確定不再需要舊資料，才按「解鎖並重新開始」。
+            ${tr(lang, '請先選擇下方的本機滾動快照或匯入你曾保存的加密備份 (.lookupbackup) 進行還原；如確定不再需要舊資料，才按「解鎖並重新開始」。', 'Restore from a local rolling snapshot below or import your encrypted .lookupbackup file. Only unlock and start fresh if you no longer need the old data.')}
           </p>
           ${
             this.snapshots.length > 0
               ? `<div class="stack-sm">
-                  <div class="muted" style="font-size:12px;font-weight:600">可即時回復的本機快照（共 ${this.snapshots.length} 個）：</div>
+                  <div class="muted" style="font-size:12px;font-weight:600">${tr(lang, `可即時回復的本機快照（共 ${this.snapshots.length} 個）：`, `Available local snapshots (${this.snapshots.length}):`)}</div>
                   ${this.snapshots
                     .slice(0, 4)
                     .map(
@@ -2088,9 +2171,9 @@ export class Tai2Sou3App {
                     <div class="row-between" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;gap:8px">
                       <div>
                         <div style="font-size:12.5px;font-weight:700">${escapeHtml(s.reason)}</div>
-                        <div class="muted" style="font-size:11px">${escapeHtml(s.savedAt.replace('T', ' ').slice(0, 16))} · ${s.txCount} 筆交易</div>
+                        <div class="muted" style="font-size:11px">${escapeHtml(s.savedAt.replace('T', ' ').slice(0, 16))} · ${s.txCount} ${tr(lang, '筆交易', 'tx')}</div>
                       </div>
-                      <button type="button" class="btn btn-sm btn-primary" data-restore-snapshot="${escapeHtml(s.id)}">回復此快照</button>
+                      <button type="button" class="btn btn-sm btn-primary" data-restore-snapshot="${escapeHtml(s.id)}">${tr(lang, '回復此快照', 'Restore')}</button>
                     </div>`
                     )
                     .join('')}
@@ -2098,8 +2181,8 @@ export class Tai2Sou3App {
               : ''
           }
           <div class="row-gap" style="flex-wrap:wrap;gap:8px">
-            <button type="button" class="btn btn-sm btn-primary" data-action="trigger-import-vault">${svgIcon('upload', 'xs')}<span>匯入加密備份還原</span></button>
-            <button type="button" class="btn btn-sm btn-danger-soft" data-action="unlock-corrupt-reset">解鎖並重新開始</button>
+            <button type="button" class="btn btn-sm btn-primary" data-action="trigger-import-vault">${svgIcon('upload', 'xs')}<span>${tr(lang, '匯入加密備份還原', 'Import Encrypted Backup')}</span></button>
+            <button type="button" class="btn btn-sm btn-danger-soft" data-action="unlock-corrupt-reset">${tr(lang, '解鎖並重新開始', 'Unlock & Start Fresh')}</button>
           </div>
           <input id="vault-file-input" type="file" style="display:none" />
         </section>`
@@ -2135,27 +2218,43 @@ export class Tai2Sou3App {
 
     this.ensurePersistentShell();
 
+    const sidebarEl = this.root.querySelector<HTMLElement>('[data-shell-sidebar]');
     const sidebarTitle = this.root.querySelector<HTMLElement>('[data-shell-sidebar-title]');
     const sidebarSub = this.root.querySelector<HTMLElement>('[data-shell-sidebar-sub]');
     const sidebarCta = this.root.querySelector<HTMLElement>('[data-shell-sidebar-cta]');
     const sidebarNav = this.root.querySelector<HTMLElement>('[data-shell-sidebar-nav]');
+    const sidebarFooter = this.root.querySelector<HTMLElement>('[data-shell-sidebar-footer]');
     const headerTitle = this.root.querySelector<HTMLElement>('[data-shell-header-title]');
     const headerSub = this.root.querySelector<HTMLElement>('[data-shell-header-sub]');
     const headerActions = this.root.querySelector<HTMLElement>('[data-shell-header-actions]');
     const mainEl = this.root.querySelector<HTMLElement>('[data-shell-main]');
     const bottomNav = this.root.querySelector<HTMLElement>('[data-shell-bottom-nav]');
 
+    this.root.querySelectorAll<HTMLImageElement>('[data-shell-brand-img]').forEach((img) => {
+      img.alt = t(lang, 'brandTitle');
+    });
+    if (sidebarEl) sidebarEl.setAttribute('aria-label', tr(lang, '主導覽列', 'Main navigation'));
+    if (sidebarNav) sidebarNav.setAttribute('aria-label', tr(lang, '桌面分頁切換', 'Desktop tabs'));
+    if (bottomNav) bottomNav.setAttribute('aria-label', tr(lang, '手機底部導覽', 'Mobile bottom navigation'));
+
     if (sidebarTitle) sidebarTitle.textContent = t(lang, 'brandTitle');
     if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.7.0`;
     if (sidebarCta) sidebarCta.textContent = t(lang, 'quickAdd');
+    if (sidebarFooter) {
+      sidebarFooter.innerHTML = `
+        <div>${tr(lang, 'IndexedDB v3 本機優先 · 零追蹤', 'IndexedDB v3 Local-First · Zero Tracking')}</div>
+        <div style="margin-top:3px">${tr(lang, 'AES-256 端對端加密 · 離線 PWA', 'AES-256 E2E Encryption · Offline PWA')}</div>
+      `;
+    }
     if (headerTitle) headerTitle.textContent = t(lang, 'brandTitle');
     if (headerSub) headerSub.textContent = t(lang, 'brandSub');
 
     if (sidebarNav) {
+      const unsyncedAria = tr(lang, '有未同步變更', 'Unsynced changes');
       sidebarNav.innerHTML = navItems
         .map(
           ([k, label, icon]) =>
-            `<button type="button" class="sidebar-btn ${tab === k ? 'active' : ''}" data-goto-tab="${k}" aria-current="${tab === k ? 'page' : 'false'}" style="position:relative">${icon}<span>${escapeHtml(label)}</span>${k === 'settings' && showSyncDot ? '<span class="nav-dot-badge" aria-label="有未同步變更"></span>' : ''}</button>`
+            `<button type="button" class="sidebar-btn ${tab === k ? 'active' : ''}" data-goto-tab="${k}" aria-current="${tab === k ? 'page' : 'false'}" style="position:relative">${icon}<span>${escapeHtml(label)}</span>${k === 'settings' && showSyncDot ? `<span class="nav-dot-badge" aria-label="${unsyncedAria}"></span>` : ''}</button>`
         )
         .join('');
     }
@@ -2167,27 +2266,28 @@ export class Tai2Sou3App {
           : '';
       const bellAria =
         notifSummary.urgentCount > 0
-          ? `通知與提醒中心（${notifSummary.urgentCount} 項待處理提醒）`
-          : '通知與提醒中心（現金流與備份狀態）';
+          ? tr(lang, `通知與提醒中心（${notifSummary.urgentCount} 項待處理提醒）`, `Notifications (${notifSummary.urgentCount} pending)`)
+          : tr(lang, '通知與提醒中心（現金流與備份狀態）', 'Notifications (Cashflow & Backup Status)');
       headerActions.innerHTML = `
-        <button type="button" class="icon-btn ${notifSummary.urgentCount > 0 ? 'active' : ''}" data-action="open-notifications" title="通知與提醒中心" aria-label="${bellAria}">${iconBell}${bellBadge}</button>
-        <button type="button" class="icon-btn ${this.state.hideBalance ? 'active' : ''}" data-action="toggle-privacy" title="隱藏或顯示資產金額" aria-label="切換資產隱私模式">${iconEye}</button>
-        <button type="button" class="icon-btn" data-set-theme="${isDark ? 'light' : 'dark'}" title="切換深淺色模式" aria-label="切換深淺色主題">${iconTheme}</button>
+        <button type="button" class="icon-btn ${notifSummary.urgentCount > 0 ? 'active' : ''}" data-action="open-notifications" title="${tr(lang, '通知與提醒中心', 'Notifications')}" aria-label="${bellAria}">${iconBell}${bellBadge}</button>
+        <button type="button" class="icon-btn ${this.state.hideBalance ? 'active' : ''}" data-action="toggle-privacy" title="${tr(lang, '隱藏或顯示資產金額', 'Hide or show balances')}" aria-label="${tr(lang, '切換資產隱私模式', 'Toggle balance privacy')}">${iconEye}</button>
+        <button type="button" class="icon-btn" data-set-theme="${isDark ? 'light' : 'dark'}" title="${tr(lang, '切換深淺色模式', 'Switch light/dark theme')}" aria-label="${tr(lang, '切換深淺色主題', 'Switch light/dark theme')}">${iconTheme}</button>
         ${
           this.state.security.pinEnabled
-            ? `<button type="button" class="icon-btn" data-action="lock-now" title="立即上鎖" aria-label="立即鎖定帳本">${iconLock}</button>`
+            ? `<button type="button" class="icon-btn" data-action="lock-now" title="${tr(lang, '立即上鎖', 'Lock now')}" aria-label="${tr(lang, '立即鎖定帳本', 'Lock ledger now')}">${iconLock}</button>`
             : ''
         }
       `;
     }
 
     if (bottomNav) {
+      const unsyncedAria = tr(lang, '有未同步變更', 'Unsynced changes');
       bottomNav.innerHTML = `
-        <button type="button" class="nav-item ${tab === 'dashboard' ? 'active' : ''}" data-goto-tab="dashboard" aria-label="總覽與流水">${iconHome}<span>${escapeHtml(t(lang, 'navDashboard'))}</span></button>
-        <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="報表與預算">${iconAnalytics}<span>${escapeHtml(t(lang, 'navAnalytics'))}</span></button>
-        <button type="button" class="nav-fab" data-action="open-add-tx" aria-label="新增記帳">+</button>
-        <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="資產與卡股">${iconAssets}<span>${escapeHtml(t(lang, 'navAssets'))}</span></button>
-        <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="設定與安全" style="position:relative">${iconSettings}<span>${escapeHtml(t(lang, 'navSettings'))}</span>${showSyncDot ? '<span class="nav-dot-badge" aria-label="有未同步變更"></span>' : ''}</button>
+        <button type="button" class="nav-item ${tab === 'dashboard' ? 'active' : ''}" data-goto-tab="dashboard" aria-label="${tr(lang, '總覽與流水', 'Home & Ledger')}">${iconHome}<span>${escapeHtml(t(lang, 'navDashboard'))}</span></button>
+        <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="${tr(lang, '報表與預算', 'Reports & Budget')}">${iconAnalytics}<span>${escapeHtml(t(lang, 'navAnalytics'))}</span></button>
+        <button type="button" class="nav-fab" data-action="open-add-tx" aria-label="${tr(lang, '新增記帳', 'Quick Record')}">+</button>
+        <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="${tr(lang, '資產與卡股', 'Assets, Cards & Stocks')}">${iconAssets}<span>${escapeHtml(t(lang, 'navAssets'))}</span></button>
+        <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="${tr(lang, '設定與安全', 'Settings & Security')}" style="position:relative">${iconSettings}<span>${escapeHtml(t(lang, 'navSettings'))}</span>${showSyncDot ? `<span class="nav-dot-badge" aria-label="${unsyncedAria}"></span>` : ''}</button>
       `;
     }
 

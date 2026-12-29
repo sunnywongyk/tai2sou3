@@ -1,3 +1,5 @@
+import { displayHolidayName } from './i18n.ts';
+
 export const DEFAULT_FX_RATES: Record<string, number> = {
   HKD: 1.0,
   CNY: 1.075,
@@ -295,7 +297,10 @@ const HK_PUBLIC_HOLIDAYS: Record<string, string> = {
   '2027-12-27': '聖誕節後第一個周日',
 };
 
-export function getHkPublicHolidayName(isoDate: string): string | null {
-  return HK_PUBLIC_HOLIDAYS[String(isoDate || '').slice(0, 10)] || null;
+export function getHkPublicHolidayName(isoDate: string, lang?: 'zh-HK' | 'en'): string | null {
+  const zh = HK_PUBLIC_HOLIDAYS[String(isoDate || '').slice(0, 10)] || null;
+  if (!zh) return null;
+  if (lang === 'en') return displayHolidayName(zh, 'en');
+  return zh;
 }
 

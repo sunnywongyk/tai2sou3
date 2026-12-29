@@ -12,7 +12,7 @@ import { getCardAvailableLimitHKD, getCardInstallmentReservedHKD, stripBankPrefi
 import { evaluateHoldingPnL, getTickerInfo, isHKStampExemptETF, mergeHoldingsByTicker } from '../../core/stocks.ts';
 import { computeReconcileSummary } from '../../core/reconcile.ts';
 import { escapeHtml, financeMoney, formatMoney, getLocalDateStr } from '../../core/money.ts';
-import { resolveLanguage, t, tr } from '../../core/i18n.ts';
+import { displayAccountGroupName, displayBankName, displayCardName as localizeCardName, resolveLanguage, t, tr } from '../../core/i18n.ts';
 import { accountTypeIcon, svgIcon } from '../icons.ts';
 
 function accountTypeDisplayLabel(type: AccountType, lang: 'zh-HK' | 'en'): string {
@@ -175,7 +175,7 @@ export function renderAssetsView(state: LedgerState): string {
         groupedSections.push(`
           <div class="stack-sm">
             <div class="row-between" style="padding:2px 2px">
-              <strong style="font-size:13px;color:var(--text-secondary)">${escapeHtml(grp.name)}（${members.length}）</strong>
+              <strong style="font-size:13px;color:var(--text-secondary)">${escapeHtml(displayAccountGroupName(grp.name, lang))}${lang === 'en' ? ` (${members.length})` : `（${members.length}）`}</strong>
               <span class="muted tabular-nums" style="font-size:12px">${formatMoney(grpTotalHKD, { hideBalance: hide })}</span>
             </div>
             <div class="grid-2">${members.map(renderAccountCard).join('')}</div>
@@ -186,7 +186,7 @@ export function renderAssetsView(state: LedgerState): string {
         groupedSections.push(`
           <div class="stack-sm">
             <div class="row-between" style="padding:2px 2px">
-              <strong style="font-size:13px;color:var(--text-secondary)">${tr(lang, '其他戶口', 'Other Accounts')}（${ungrouped.length}）</strong>
+              <strong style="font-size:13px;color:var(--text-secondary)">${tr(lang, '其他戶口', 'Other Accounts')}${lang === 'en' ? ` (${ungrouped.length})` : `（${ungrouped.length}）`}</strong>
               <span class="muted tabular-nums" style="font-size:12px">${formatMoney(calcGroupTotalHKD(ungrouped), { hideBalance: hide })}</span>
             </div>
             <div class="grid-2">${ungrouped.map(renderAccountCard).join('')}</div>
@@ -202,7 +202,7 @@ export function renderAssetsView(state: LedgerState): string {
         typeSections.push(`
           <div class="stack-sm">
             <div class="row-between" style="padding:2px 2px">
-              <strong style="font-size:13px;color:var(--text-secondary)">${accountTypeDisplayLabel(accType, lang)}（${members.length}）</strong>
+              <strong style="font-size:13px;color:var(--text-secondary)">${accountTypeDisplayLabel(accType, lang)}${lang === 'en' ? ` (${members.length})` : `（${members.length}）`}</strong>
               <span class="muted tabular-nums" style="font-size:12px">${formatMoney(secTotalHKD, { hideBalance: hide })}</span>
             </div>
             <div class="grid-2">${members.map(renderAccountCard).join('')}</div>
@@ -235,10 +235,13 @@ export function renderAssetsView(state: LedgerState): string {
                 const rec = computeReconcileSummary(state, `card:${c.id}`);
                 const isMiles = c.rewardUnit === '飛行里數';
                 const rewardText = isMiles
-                  ? `${hide ? '••••' : c.milesBalance.toLocaleString('en-HK')} ${tr(lang, '里', 'mi')}（$${c.hkdPerMile}/${tr(lang, '里', 'mi')}）`
+                  ? lang === 'en'
+                    ? `${hide ? '••••' : c.milesBalance.toLocaleString('en-HK')} mi ($${c.hkdPerMile}/mi)`
+                    : `${hide ? '••••' : c.milesBalance.toLocaleString('en-HK')} 里（$${c.hkdPerMile}/里）`
                   : `${formatMoney(c.rebateBalance, { hideBalance: hide })} ${tr(lang, '回贈', 'Rebate')}`;
 
-                const displayCardName = stripBankPrefixFromCardName(c.bank, c.name);
+                const displayCardName = localizeCardName(stripBankPrefixFromCardName(c.bank, c.name), lang);
+                const bankLabel = displayBankName(c.bank, lang);
                 const currentBalance = financeMoney(c.billedAmount + c.unbilledAmount);
                 const usedLimit = Math.max(0, financeMoney(c.limit - avail));
                 const utilPct = c.limit > 0 ? Math.min(100, Math.max(0, Math.round((usedLimit / c.limit) * 100))) : 0;
@@ -251,9 +254,9 @@ export function renderAssetsView(state: LedgerState): string {
                     : '';
 
                 return `
-                  <div class="credit-card-tile card-clickable ${escapeHtml(c.theme || 'card-indigo')}" data-edit-card="${escapeHtml(c.id)}" role="button" tabindex="0" aria-label="${tr(lang, '管理信用卡', 'Manage card')} ${escapeHtml(c.name)}">
+                  <div class="credit-card-tile card-clickable ${escapeHtml(c.theme || 'card-indigo')}" data-edit-card="${escapeHtml(c.id)}" role="button" tabindex="0" aria-label="${tr(lang, '管理信用卡', 'Manage card')} ${escapeHtml(displayCardName)}">
                     <div class="row-between" style="align-items:center;gap:8px">
-                      <span style="font-size:11px;opacity:0.84;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(c.bank)}</span>
+                      <span style="font-size:11px;opacity:0.84;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(bankLabel)}</span>
                       ${
                         c.lockedStatementDate || rec.unreconciledCount > 0
                           ? `<div class="row-gap" style="gap:5px;flex-shrink:0">
@@ -312,9 +315,9 @@ export function renderAssetsView(state: LedgerState): string {
               return `
                 <div class="stack-sm" style="gap:6px;padding:8px 0;border-bottom:1px solid var(--border-subtle)">
                   <div class="row-between" style="font-size:13px;flex-wrap:wrap">
-                    <span><strong>${escapeHtml(p.title)}</strong> <span class="muted">· ${escapeHtml(card?.name || '')}</span></span>
+                    <span><strong>${escapeHtml(p.title)}</strong> <span class="muted">· ${escapeHtml(card ? localizeCardName(card.name, lang) : '')}</span></span>
                     <div class="row-gap">
-                      <span class="tabular-nums">${tr(lang, '每期', 'Monthly')} ${formatMoney(p.monthlyAmountHKD, { hideBalance: hide })}（${p.postedMonths}/${p.totalMonths}）</span>
+                      <span class="tabular-nums">${tr(lang, '每期', 'Monthly')} ${formatMoney(p.monthlyAmountHKD, { hideBalance: hide })} (${p.postedMonths}/${p.totalMonths})</span>
                       <button type="button" class="btn btn-sm btn-secondary" data-settle-installment="${escapeHtml(p.id)}">${tr(lang, '提早清還', 'Early Settle')}</button>
                     </div>
                   </div>

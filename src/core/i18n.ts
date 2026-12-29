@@ -46,7 +46,7 @@ const DICT: Record<AppLanguage, Record<string, string>> = {
     analyticsTabBreakdown: '分類與配置',
     analyticsTabTrend: '收支與淨值',
     analyticsTabTags: '標籤與報銷',
-    languageLabel: '介面語言 / Language',
+    languageLabel: '介面語言',
     themeLabel: '深淺色主題',
     themeSystem: '跟隨系統',
     themeLight: '淺色',
@@ -79,7 +79,7 @@ const DICT: Record<AppLanguage, Record<string, string>> = {
     reconcileDone: '已核對',
   },
   en: {
-    brandTitle: 'LookUp$ 睇數',
+    brandTitle: 'LookUp$',
     brandSub: 'Expense · Cards · Stocks · Personal Finance',
     quickAdd: '+ Quick Record',
     navDashboard: 'Home',
@@ -123,7 +123,7 @@ const DICT: Record<AppLanguage, Record<string, string>> = {
     analyticsTabBreakdown: 'Spending & Mix',
     analyticsTabTrend: 'Trend & Net Worth',
     analyticsTabTags: 'Tags & Claims',
-    languageLabel: 'Language / 介面語言',
+    languageLabel: 'Language',
     themeLabel: 'Appearance',
     themeSystem: 'System',
     themeLight: 'Light',
@@ -134,7 +134,7 @@ const DICT: Record<AppLanguage, Record<string, string>> = {
     printPdfBtn: 'Print PDF Report',
     unsyncedChangesBanner: 'unsynced local changes pending Cloud Vault export',
     syncNowBtn: 'Sync Now',
-    swUpdateTitle: 'Update Ready',
+    swUpdateTitle: 'LookUp$ Update Ready',
     swUpdateDesc: 'Tap to reload with the latest offline cache.',
     swUpdateBtn: 'Update Now',
     exportCsvBtn: 'Export CSV',
@@ -173,6 +173,350 @@ export function tr(lang: AppLanguage | undefined, zhHK: string, en: string): str
   return resolveLanguage(lang) === 'en' ? en : zhHK;
 }
 
+/**
+ * Display-only mappings for built-in HK finance terms (never mutates stored ledger data keys).
+ */
+const CATEGORY_EN_MAP: Record<string, string> = {
+  // Expense main categories
+  飲食: 'Dining',
+  餐飲: 'Dining',
+  交通: 'Transport',
+  日常: 'Daily',
+  日常雜費: 'Daily',
+  服飾: 'Shopping',
+  購物: 'Shopping',
+  網購: 'Online Shopping',
+  居住: 'Housing',
+  居住與水電: 'Housing & Utilities',
+  娛樂: 'Entertainment',
+  醫療: 'Healthcare',
+  醫療保險: 'Healthcare & Insurance',
+  教育: 'Education',
+  學習與訂閱: 'Learning & Subscriptions',
+  利息手續費: 'Fees & Interest',
+  其他: 'Other',
+  // Income main categories
+  薪金: 'Salary',
+  薪酬獎金: 'Salary & Bonus',
+  投資: 'Investment',
+  股息利息: 'Dividends & Interest',
+  退款: 'Refund',
+  兼職: 'Side Income',
+  // System/generated categories
+  未分類: 'Uncategorized',
+  分期: 'Installment',
+  免息分期: '0% Installment',
+  股票股息: 'Stock Dividend',
+  股票交易: 'Stock Trade',
+  持倉調整: 'Holding Adjustment',
+  信用卡還款: 'Card Repayment',
+  卡數還款: 'Card Repayment',
+  貸款還款: 'Loan Repayment',
+  內部轉帳: 'Transfer',
+  戶口轉帳: 'Transfer',
+  外幣兌換: 'FX Exchange',
+  貨幣兌換: 'FX Exchange',
+  套現: 'Cashout',
+  信用卡套現: 'Card Cashout',
+  回贈套現: 'Rebate Cashout',
+  回贈抵銷: 'Rebate Redemption',
+  月結單結轉: 'Statement Rollover',
+  卡數退款: 'Card Refund',
+  定期結算: 'Deposit Maturity',
+  銀行匯入: 'Bank Import',
+  自動記帳: 'Auto Entry',
+};
+
+const SUBCATEGORY_EN_MAP: Record<string, string> = {
+  早餐: 'Breakfast',
+  午餐: 'Lunch',
+  晚餐: 'Dinner',
+  咖啡茶飲: 'Coffee & Tea',
+  外賣: 'Takeaway',
+  買餸: 'Groceries',
+  港鐵: 'MTR',
+  巴士小巴: 'Bus / Minibus',
+  '的士/Uber': 'Taxi / Uber',
+  泊車隧道: 'Parking & Tolls',
+  超市: 'Supermarket',
+  超市雜貨: 'Supermarket & Groceries',
+  日用品: 'Household',
+  個人護理: 'Personal Care',
+  家居: 'Home',
+  衫褲鞋襪: 'Apparel',
+  飾物: 'Accessories',
+  網購: 'Online Shopping',
+  租金: 'Rent',
+  管理費: 'Management Fee',
+  水電煤: 'Utilities',
+  寬頻電話: 'Internet & Mobile',
+  電影: 'Movies',
+  旅遊: 'Travel',
+  遊戲訂閱: 'Games & Subs',
+  運動: 'Sports & Fitness',
+  診金: 'Clinic',
+  藥房: 'Pharmacy',
+  保險: 'Insurance',
+  書籍: 'Books',
+  課程: 'Courses',
+  貸款利息: 'Loan Interest',
+  銀行手續費: 'Bank Fee',
+  外幣手續費: 'FX Fee',
+  雜項: 'Misc',
+  禮物利是: 'Gifts / Red Packet',
+  月薪: 'Monthly Salary',
+  花紅: 'Bonus',
+  雙糧: '13th-Month Pay',
+  津貼: 'Allowance',
+  股息: 'Dividends',
+  定期利息: 'Deposit Interest',
+  賣股獲利: 'Capital Gain',
+  網購退款: 'Online Refund',
+  信用卡退款: 'Card Refund',
+  報銷收回: 'Reimbursement',
+  自由業: 'Freelance',
+  二手出售: 'Secondhand Sale',
+  利是: 'Red Packet',
+  雜項收入: 'Misc Income',
+};
+
+const CURRENCY_EN_MAP: Record<string, string> = {
+  HKD: 'Hong Kong Dollar',
+  USD: 'US Dollar',
+  CNY: 'Chinese Yuan',
+  JPY: 'Japanese Yen',
+  EUR: 'Euro',
+  GBP: 'British Pound',
+  CHF: 'Swiss Franc',
+  TWD: 'New Taiwan Dollar',
+  KRW: 'South Korean Won',
+  AUD: 'Australian Dollar',
+  CAD: 'Canadian Dollar',
+  SGD: 'Singapore Dollar',
+  NZD: 'New Zealand Dollar',
+  THB: 'Thai Baht',
+  MYR: 'Malaysian Ringgit',
+  MOP: 'Macau Pataca',
+};
+
+const ACCOUNT_GROUP_EN_MAP: Record<string, string> = {
+  銀行戶口: 'Bank Accounts',
+  電子錢包及現金: 'E-Wallets & Cash',
+  證券投資戶口: 'Brokerage Accounts',
+  貸款與負債: 'Loans & Liabilities',
+  其他戶口: 'Other Accounts',
+  未分組: 'Ungrouped',
+};
+
+const ACCOUNT_GROUP_DESC_EN_MAP: Record<string, string> = {
+  '儲蓄、支票及定期存款': 'Savings, checking & time deposits',
+  '八達通、PayMe、AlipayHK 及現金': 'Octopus, PayMe, AlipayHK & cash',
+  '富途、IBKR、SoFi 等券商戶口': 'Futu, IBKR, SoFi & other brokers',
+  '按揭、私人貸款及學貸': 'Mortgages, personal & student loans',
+};
+
+const HOLIDAY_EN_MAP: Record<string, string> = {
+  元旦: "New Year's Day",
+  農曆年初一: 'Lunar New Year Day 1',
+  農曆年初二: 'Lunar New Year Day 2',
+  農曆年初三: 'Lunar New Year Day 3',
+  農曆年初四: 'Lunar New Year Day 4',
+  清明節: 'Ching Ming Festival',
+  清明節翌日: 'Day after Ching Ming',
+  耶穌受難節: 'Good Friday',
+  耶穌受難節翌日: 'Day after Good Friday',
+  復活節星期一: 'Easter Monday',
+  復活節星期一翌日: 'Day after Easter Monday',
+  勞動節: 'Labour Day',
+  佛誕: "Buddha's Birthday",
+  佛誕翌日: "Day after Buddha's Birthday",
+  端午節: 'Tuen Ng Festival',
+  香港特區成立紀念日: 'HKSAR Establishment Day',
+  中秋節翌日: 'Day after Mid-Autumn',
+  國慶日: 'National Day',
+  重陽節: 'Chung Yeung Festival',
+  重陽節翌日: 'Day after Chung Yeung',
+  聖誕節: 'Christmas Day',
+  聖誕節後第一個周日: 'Boxing Day',
+};
+
+const ASSET_BUCKET_EN_MAP: Record<string, string> = {
+  流動現金: 'Liquid Cash',
+  定期存款: 'Time Deposits',
+  港美歐股票: 'Equities',
+  'MPF 強積金': 'MPF',
+};
+
+const FREQUENCY_EN_MAP: Record<string, string> = {
+  每日: 'Daily',
+  每週: 'Weekly',
+  每月: 'Monthly',
+  每年: 'Yearly',
+  免息分期: '0% Installment',
+};
+
+const BANK_EN_MAP: Record<string, string> = {
+  '滙豐銀行 HSBC': 'HSBC',
+  '恒生銀行 Hang Seng': 'Hang Seng Bank',
+  '渣打銀行 Standard Chartered': 'Standard Chartered',
+  '中銀香港 BOCHK': 'BOCHK',
+  '花旗銀行 Citibank': 'Citibank',
+  '信銀國際 CNCBI': 'CNCBI',
+  '星展銀行 DBS': 'DBS',
+  '安信 PrimeCredit': 'PrimeCredit',
+  '東亞銀行 BEA': 'BEA',
+  '大新銀行 Dah Sing': 'Dah Sing Bank',
+  '美國運通 American Express': 'American Express',
+  '建行(亞洲) CCB Asia': 'CCB Asia',
+  '富邦銀行 Fubon': 'Fubon Bank',
+  '銀聯 UnionPay': 'UnionPay',
+  '工銀亞洲 ICBC Asia': 'ICBC Asia',
+  '眾安銀行 ZA Bank': 'ZA Bank',
+  'Mox Bank': 'Mox Bank',
+  'ZA Bank': 'ZA Bank',
+  'WeLab Bank': 'WeLab Bank',
+  'Livi Bank': 'Livi Bank',
+  'AEON 信貸': 'AEON Credit',
+};
+
+const CARD_NAME_EN_MAP: Record<string, string> = {
+  'Red 信用卡': 'Red Credit Card',
+  '國泰 Mastercard': 'Cathay Mastercard',
+  'Motion 信用卡': 'Motion Credit Card',
+  'EarnMORE 銀聯信用卡': 'EarnMORE UnionPay Card',
+  '銀聯雙幣白金卡': 'UnionPay Dual Currency Platinum',
+  'WeWa 銀聯卡': 'WeWa UnionPay Card',
+  'WAKU 信用卡': 'WAKU Credit Card',
+};
+
+export function displayCategory(cat: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en' || !cat) return cat;
+  if (cat.includes('·')) {
+    return cat
+      .split('·')
+      .map((part, idx) => {
+        const p = part.trim();
+        return idx === 0 ? CATEGORY_EN_MAP[p] || SUBCATEGORY_EN_MAP[p] || p : SUBCATEGORY_EN_MAP[p] || CATEGORY_EN_MAP[p] || p;
+      })
+      .join(' · ');
+  }
+  return CATEGORY_EN_MAP[cat] || SUBCATEGORY_EN_MAP[cat] || cat;
+}
+
+export function displaySubcategory(sub: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en' || !sub) return sub;
+  return SUBCATEGORY_EN_MAP[sub] || CATEGORY_EN_MAP[sub] || sub;
+}
+
+export function displayCurrencyName(code: string, zhName: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return zhName;
+  return CURRENCY_EN_MAP[String(code || '').toUpperCase()] || code;
+}
+
+export function displayAccountGroupName(name: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return name;
+  return ACCOUNT_GROUP_EN_MAP[name] || name;
+}
+
+export function displayAccountGroupDesc(desc: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return desc;
+  return ACCOUNT_GROUP_DESC_EN_MAP[desc] || desc;
+}
+
+export function displayHolidayName(zhName: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return zhName;
+  return HOLIDAY_EN_MAP[zhName] || zhName;
+}
+
+export function displayAssetBucket(name: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return name;
+  return ASSET_BUCKET_EN_MAP[name] || name;
+}
+
+export function displayFrequency(freq: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return freq;
+  return FREQUENCY_EN_MAP[freq] || freq;
+}
+
+export function displayRewardUnit(unit: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return unit;
+  return unit === '飛行里數' ? 'Air Miles' : 'Cash Rebate';
+}
+
+export function displayBankName(bank: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en' || !bank) return bank;
+  if (BANK_EN_MAP[bank]) return BANK_EN_MAP[bank];
+  // Fallback: if bilingual "中文銀行 English Bank", extract the Latin portion cleanly
+  const m = bank.match(/[A-Za-z][A-Za-z0-9 &().'-]+$/);
+  return m ? m[0].trim() : bank;
+}
+
+export function displayCardName(name: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en' || !name) return name;
+  if (CARD_NAME_EN_MAP[name]) return CARD_NAME_EN_MAP[name];
+  return name.replace(/信用卡/g, 'Credit Card').replace(/銀聯卡/g, 'UnionPay Card');
+}
+
+const PRESET_GROUP_EN_MAP: Record<string, string> = {
+  '香港傳統及商業銀行（按 HKICL 官方編號排列）': 'Hong Kong Retail & Commercial Banks (HKICL Code)',
+  '香港數字／虛擬銀行（按 HKICL 官方編號排列）': 'Hong Kong Digital / Virtual Banks (HKICL Code)',
+  '電子錢包（香港常用）': 'E-Wallets (Hong Kong)',
+  '常用證券商（自動連動費率）': 'Stock Brokers (Auto Fee Schedule)',
+  現金與貸款: 'Cash & Loans',
+};
+
+const PRESET_OPTION_EXACT_EN: Record<string, string> = {
+  '現金錢包（銀包紙幣）': 'Cash Wallet (Notes & Coins)',
+  現金錢包: 'Cash Wallet',
+  '私人分期貸款 / 稅貸': 'Personal / Tax Loan',
+  私人分期貸款: 'Personal Loan',
+  物業按揭貸款: 'Mortgage Loan',
+  'Ping An Digital Bank (原 PAObank)': 'Ping An Digital Bank (formerly PAObank)',
+  'ELE Bank (原 天星銀行 airstar)': 'ELE Bank (formerly airstar)',
+  'AlipayHK 支付寶': 'AlipayHK',
+  '支付寶 AlipayHK': 'AlipayHK',
+  '八達通 Octopus': 'Octopus',
+  '八達通銀包 Octopus Wallet': 'Octopus Wallet',
+  '拍住賞 Tap & Go': 'Tap & Go',
+  'Tap & Go 拍住賞': 'Tap & Go',
+  '微信支付 WeChat Pay HK': 'WeChat Pay HK',
+  'WeChat Pay HK 微信支付': 'WeChat Pay HK',
+};
+
+export function displayPresetGroupLabel(label: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return label;
+  return PRESET_GROUP_EN_MAP[label] || label;
+}
+
+export function displayPresetOptionLabel(label: string, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en' || !label) return label;
+  if (PRESET_OPTION_EXACT_EN[label]) return PRESET_OPTION_EXACT_EN[label];
+  // Format "(004) 香港上海滙豐銀行 HSBC" -> "(004) HSBC"
+  const codeMatch = label.match(/^(\(\d{3}\))\s+(.*)$/);
+  if (codeMatch) {
+    const code = codeMatch[1];
+    const rest = codeMatch[2];
+    if (PRESET_OPTION_EXACT_EN[rest]) return `${code} ${PRESET_OPTION_EXACT_EN[rest]}`;
+    const latin = rest.match(/[A-Za-z][A-Za-z0-9 &().,'/-]*$/);
+    if (latin) return `${code} ${latin[0].trim()}`;
+  }
+  const latin = label.match(/[A-Za-z][A-Za-z0-9 &().,'/-]*$/);
+  if (latin) return latin[0].trim();
+  return label;
+}
+
+export function displayMonthLabel(year: number, monthZero: number, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return `${year} 年 ${monthZero + 1} 月`;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${months[monthZero] || ''} ${year}`;
+}
+
+export function displayShortMonth(monthOneBased: number, lang?: AppLanguage): string {
+  if (resolveLanguage(lang) !== 'en') return `${monthOneBased}月`;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return months[(monthOneBased - 1 + 12) % 12] || `M${monthOneBased}`;
+}
+
 const EN_UI_PHRASES: Array<[string, string]> = [
   // Sheet titles & primary actions
   ['快速記帳', 'Quick Record'],
@@ -181,14 +525,26 @@ const EN_UI_PHRASES: Array<[string, string]> = [
   ['新增戶口', 'Add Account'],
   ['管理戶口', 'Manage Account'],
   ['新增香港信用卡', 'Add HK Credit Card'],
+  ['管理信用卡', 'Manage Credit Card'],
+  ['自訂信用卡排列次序', 'Reorder Credit Cards'],
   ['新增信用卡免息分期', 'Add 0% Card Installment'],
+  ['管理持倉', 'Manage Holding'],
+  ['批次輸入現價', 'Batch Edit Stock Prices'],
   ['定期到期結算', 'Settle Matured Deposit'],
+  ['一般與財務偏好', 'General & Finance Preferences'],
   ['功能模組開關（按需要自由簡化）', 'Feature Modules (Customize UI)'],
   ['自訂主分類與子分類管理', 'Categories & Subcategories'],
   ['常用 #標籤管理', 'Favorite #Tags'],
   ['自訂戶口群組管理', 'Custom Account Groups'],
   ['啟用貨幣篩選', 'Enabled Currencies'],
   ['個人雲端端對端加密同步（iCloud / Google Drive）', 'E2E Encrypted Cloud Vault (iCloud / Drive)'],
+  ['個人雲端同步與備份', 'Cloud Sync & Encrypted Backups'],
+  ['私隱與安全保護', 'Privacy & Security'],
+  ['定期交易與訂閱管理', 'Recurring & Subscriptions'],
+  ['CSV 匯入與匯出', 'CSV Import & Export'],
+  ['30 日交易回收筒', '30-Day Recycle Bin'],
+  ['本機歷史快照還原', 'Local Snapshot Restore'],
+  ['Apple Pay 及銀行通知自動記帳設定', 'Apple Pay & Bank Alert Auto-Record Setup'],
   ['解密 .lookupbackup 加密備份', 'Decrypt .lookupbackup Backup'],
   ['每月預算、分類結轉與年度儲備基金', 'Monthly Budget, Rollover & Sinking Funds'],
   ['私隱承諾、資料歸屬與診斷支援', 'Privacy Pledge & Diagnostics'],
@@ -197,6 +553,8 @@ const EN_UI_PHRASES: Array<[string, string]> = [
   ['設定安全密碼鎖與閒置自動上鎖', 'Set PIN Lock & Auto-Lock'],
   ['更改安全密碼鎖與閒置時間', 'Change PIN & Auto-Lock'],
   ['停用 App 安全密碼鎖', 'Disable PIN Lock'],
+  ['批量整理已選交易', 'Batch Edit Selected Transactions'],
+  ['通知與財務提醒', 'Notifications & Alerts'],
   // Common tabs & form labels
   ['支出', 'Expense'],
   ['收入', 'Income'],
@@ -259,83 +617,11 @@ const EN_UI_PHRASES: Array<[string, string]> = [
   ['幣種', 'Currency'],
   ['刪除', 'Delete'],
   ['重命名', 'Rename'],
-  // Dashboard & Analytics views
-  ['本月淨支出（已扣信用卡退款）', 'Monthly Net Spend (ex-Card Refunds)'],
-  ['每月總預算、分類與儲備基金', 'Monthly Budget, Categories & Sinking Funds'],
-  ['設定預算／儲備', 'Edit Budget / Funds'],
-  ['年度儲備基金（Sinking Funds）', 'Annual Sinking Funds'],
-  ['固定訂閱與定期開支透視（Burn Rate）', 'Recurring & Subscription Burn Rate'],
-  ['每月固定底薪開支', 'Monthly Fixed Commitments'],
-  ['生效項目數', 'Active Schedules'],
-  ['未來 30 日現金流與還款預測', '30-Day Cashflow & Card Due Forecast'],
-  ['未來 90 日現金流與還款預測', '90-Day Cashflow & Card Due Forecast'],
-  ['現時流動資金', 'Current Liquid Cash'],
-  ['30 日後預估結餘', '30-Day Projected Balance'],
-  ['90 日後預估結餘', '90-Day Projected Balance'],
-  ['流動性充足', 'Healthy Liquidity'],
-  ['資金不足預警', 'Cash Shortfall Alert'],
-  ['支出分類分佈（含多分類拆帳）', 'Spending by Category (incl. Splits)'],
-  ['總資產配置分佈（流動／定期／股票／MPF）', 'Gross Asset Allocation (Cash / Deposit / Stocks / MPF)'],
-  ['點擊或滑過上方圓餅圖扇區以顯示詳細分類金額', 'Tap or hover a slice above for exact category totals'],
-  ['近 6 個月收支走勢與儲蓄率', '6-Month Cashflow Trend & Savings Rate'],
-  ['淨資產歷史成長曲線', 'Net Worth Growth Curve'],
-  ['標籤專案收支統計', 'Tag & Project Breakdown'],
-  ['匯出月結 PDF 報告', 'Export Monthly PDF'],
+  ['確定', 'Done'],
+  ['關閉', 'Close'],
+  ['完成', 'Done'],
   ['預算與預測', 'Budget & Forecast'],
-  ['支出與資產', 'Breakdown'],
-  ['收支與淨值', 'Trends'],
-  ['標籤專案', 'Tags'],
-  ['今日安全可花額度', 'Safe-to-Spend Today'],
-  ['待報銷／未收 AA', 'Pending Claims / AA'],
-  ['含收據相片', 'With Receipt'],
-  ['大額支出 (≥$500)', 'Large (≥$500)'],
-  ['全部類型', 'All Types'],
-  ['收支', 'Income/Exp'],
-  ['訂閱', 'Subscriptions'],
-  ['轉帳／卡數', 'Transfers/Cards'],
-  ['證券', 'Equities'],
-  ['全部狀態', 'All Status'],
-  ['未對帳', 'Pending'],
-  ['已核對', 'Matched'],
-  ['清單', 'List'],
-  ['月曆', 'Calendar'],
-  ['介面外觀與一般財務偏好', 'Appearance & General Finance Preferences'],
-  ['跟隨系統', 'System'],
-  ['淺色', 'Light'],
-  ['深色', 'Dark'],
-  ['每月糧期起始日（預算週期）', 'Payday / Budget Cycle Start Day'],
-  ['日期顯示格式', 'Date Display Format'],
-  ['股票持倉成本計法', 'Equity Cost Basis Method'],
-  ['流水帳顯示交易紀錄時間（HH:mm）', 'Show Transaction Timestamp (HH:mm)'],
-  ['將投資買入金額計入現金流支出', 'Include Stock Buys in Cashflow Spend'],
-  ['於流水日期列標註香港公眾假期', 'Show Hong Kong Public Holidays'],
-  ['代墊待報銷支出不計入個人預算', 'Exclude Reimbursable Expenses from Budget'],
-  ['將銀行 CSV 匯入紀錄計入收支摘要', 'Include Imported Bank CSV in Summary'],
-  ['切出背景時自動模糊畫面保護私隱', 'Blur Screen Automatically in Background'],
-  ['App 安全密碼鎖（PBKDF2-SHA256）', 'App Passcode Lock (PBKDF2-SHA256)'],
-  ['個人雲端端對端加密同步（iCloud / Drive）', 'E2E Encrypted Personal Cloud Sync (iCloud / Drive)'],
-  ['個人化設定、模組開關與資料工具', 'Personalization, Feature Modules & Data Tools'],
-  ['即時匯率與手動鎖定', 'Live FX Rates & Manual Locks'],
-  ['本機歷史快照（7 份滾動備份）', 'Local Rolling Snapshots (Last 7)'],
   ['同步香港卡／券商範本', 'Sync HK Card / Broker Rules'],
-  ['自動更新全部現價', 'Auto-Update All Quotes'],
-  ['批次輸入現價', 'Batch Edit Prices'],
-  ['批量整理', 'Batch Edit'],
-  ['進階篩選', 'Filters'],
-  ['一鍵重設全部篩選', 'Clear All Filters'],
-  ['上月財務回顧', 'Last Cycle Wrap-Up'],
-  ['香港年度報稅與報銷匯總', 'HK Annual Tax & Claims Summary'],
-  ['匯出報稅／報銷 CSV', 'Export Tax & Claims CSV'],
-  ['本機資料保護模式', 'Safe Recovery Mode'],
-  ['+ 存入本月', '+ Top Up'],
-  ['已達標', 'Funded'],
-  ['本月', 'Month'],
-  ['上月', 'Last Mo'],
-  ['近季', 'Quarter'],
-  ['本年', 'Year'],
-  ['全部', 'All'],
-  ['30 日', '30D'],
-  ['90 日', '90D'],
 ];
 
 const EN_TOAST_REPLACEMENTS: Array<[RegExp, string]> = [
@@ -356,6 +642,84 @@ const EN_TOAST_REPLACEMENTS: Array<[RegExp, string]> = [
   [/^已將 (\d+) 筆交易標記為已報銷$/, 'Marked $1 transactions as reimbursed'],
   [/^本機儲存寫入失敗.*$/, 'Local storage write failed — please export an encrypted Vault backup now!'],
   [/^已匯出 (\d{4}) 年度報稅／報銷清單 CSV.*$/, 'Exported $1 HK Tax & Claims CSV'],
+  [/^已更新信用卡排列次序$/, 'Credit card order saved'],
+  [/^已更新即時匯率（(\d+) 種貨幣）$/, 'Live FX rates updated ($1 currencies)'],
+  [/^未能連線取得即時匯率，已保留現有匯率$/, 'Unable to fetch live FX rates; keeping existing rates'],
+  [/^已從回收筒永久刪除該筆交易$/, 'Permanently deleted from Recycle Bin'],
+  [/^已套用「(.+)」模組預設$/, 'Applied "$1" module preset'],
+  [/^已載入示範帳本，歡迎自由體驗！$/, 'Demo ledger loaded — feel free to explore!'],
+  [/^已完成帳本初始化設定！$/, 'Ledger setup complete!'],
+  [/^已成功解鎖帳本$/, 'Ledger unlocked'],
+  [/^已設定 App 安全密碼鎖$/, 'App PIN lock enabled'],
+  [/^已更新 App 安全密碼鎖設定$/, 'App PIN lock settings updated'],
+  [/^已停用 App 安全密碼鎖$/, 'App PIN lock disabled'],
+  [/^已還原歷史快照$/, 'Snapshot restored'],
+  [/^已更新 (\d+) 隻股票即時現價$/, 'Updated live prices for $1 holdings'],
+  [/^已匯出加密備份檔 (.+)$/, 'Exported encrypted backup $1'],
+  [/^已更新戶口設定與結餘$/, 'Account settings & balances updated'],
+  [/^已新增戶口並更新總資產$/, 'Account added and balances updated'],
+  [/^已新增信用卡$/, 'Credit card added'],
+  [/^已更新信用卡設定$/, 'Credit card updated'],
+  [/^已刪除交易並移至 30 日回收筒$/, 'Deleted and moved to 30-day Recycle Bin'],
+  [/^已新增免息分期計劃$/, '0% installment plan added'],
+  [/^已更新持倉資料$/, 'Holding updated'],
+  [/^已複製 (.+)$/, 'Copied $1'],
+  [/^已匯出目前篩選流水 CSV（(\d+) 筆）$/, 'Exported filtered CSV ($1 rows)'],
+  [/^已同步香港卡／券商規則範本$/, 'Synced HK card & broker templates'],
+  [/^已清除全部資料並重設密碼鎖$/, 'Local data cleared & PIN lock reset'],
+  [/^已自動同步另一分頁的最新帳本變更$/, 'Synced latest changes from another tab'],
+  [/^另一分頁已更新帳本，關閉目前視窗後將自動同步$/, 'Another tab updated your ledger; will sync when this dialog closes'],
+  [/^已排程原生通知：(.+) 將於 (.+) 09:00 提醒還款$/, 'Scheduled reminder: $1 due alert on $2 at 09:00'],
+  [/^已匯出「(.+)」每月 (\d+) 號還款日曆提醒（\.ics）$/, 'Exported monthly day-$2 payment reminder (.ics) for $1'],
+  [/^已發送「(.+)」還款提醒通知$/, 'Sent payment reminder for $1'],
+  [/^目前裝置不支援通知或日曆匯出$/, 'Notifications or calendar export not supported on this device'],
+  [/^已自動入帳 (\d+) 筆到期定期／分期交易$/, 'Auto-posted $1 due recurring/installment transaction(s)'],
+  [/^捷徑連線測試成功！.*$/, 'Shortcut test succeeded! LookUp$ is ready for auto-recording.'],
+  [/^已從通知自動記帳：(.+)$/, 'Auto-recorded from notification: $1'],
+  [/^已解析通知：(.+)$/, 'Parsed notification: $1'],
+  [/^已自動記帳：(.+)$/, 'Auto-recorded: $1'],
+  [/^已清除本機帳本，你可重新開帳或匯入個人雲端加密 Vault$/, 'Local ledger cleared — start fresh or import your encrypted Vault'],
+  [/^已更新代墊報銷預算設定$/, 'Updated reimbursable expense budget setting'],
+  [/^已更新 CSV 紀錄納入收支摘要設定$/, 'Updated CSV summary inclusion setting'],
+  [/^已開啟流水帳交易時間顯示$/, 'Transaction timestamps enabled'],
+  [/^已關閉流水帳交易時間顯示$/, 'Transaction timestamps hidden'],
+  [/^已將股票買入計入現金流支出$/, 'Stock buys included in cashflow spend'],
+  [/^已將股票買入從現金流支出排除$/, 'Stock buys excluded from cashflow spend'],
+  [/^已開啟香港公眾假期標註$/, 'HK public holiday labels enabled'],
+  [/^已隱藏香港公眾假期標註$/, 'HK public holiday labels hidden'],
+  [/^已將每月糧期起始日設為每月 (\d+) 號$/, 'Monthly cycle start day set to day $1'],
+  [/^日期格式已切換為 (.+)$/, 'Date format set to $1'],
+  [/^股票成本計法已更新為移動加權平均$/, 'Stock cost basis set to Weighted Average'],
+  [/^股票成本計法已更新為攤薄成本$/, 'Stock cost basis set to Diluted Cost'],
+  [/^已更新背景私隱模糊設定$/, 'Background privacy blur setting updated'],
+  [/^帳本已準備就緒，歡迎使用 LookUp\$ 睇數.*$/, 'Your ledger is ready — welcome to LookUp$ v5.7!'],
+  [/^「(.+)」分佈於多個證券倉，已切換至「按券商分倉」編輯$/, '$1 is held across multiple brokers — switched to By Broker view'],
+  [/^已暫停「(.+)」$/, 'Paused "$1"'],
+  [/^已恢復「(.+)」$/, 'Resumed "$1"'],
+  [/^已刪除定期交易排程$/, 'Recurring schedule deleted'],
+  [/^還原失敗$/, 'Restore failed'],
+  [/^已為「(.+)」存入本月儲備 \$(.+)$/, 'Topped up "$1" by $$$2'],
+  [/^請先點選至少 1 筆交易$/, 'Select at least 1 transaction first'],
+  [/^請先選擇新分類或輸入要加上的 #標籤$/, 'Choose a category or enter a #tag to apply'],
+  [/^所選交易皆已標記報銷$/, 'All selected transactions are already marked claimed'],
+  [/^所選交易皆已對帳$/, 'All selected transactions are already reconciled'],
+  [/^目前篩選條件沒有可匯出的交易紀錄$/, 'No matching transactions to export'],
+  [/^已匯出 (\d+) 筆篩選流水 CSV.*$/, 'Exported $1 filtered transaction(s) to CSV'],
+  [/^目前帳本尚無可匯出的交易紀錄$/, 'No transactions to export yet'],
+  [/^已匯出全部 (\d+) 筆流水 CSV.*$/, 'Exported all $1 transaction(s) to CSV'],
+  [/^已載入香港全能示範帳本.*$/, 'HK demo ledger loaded!'],
+  [/^請先設定 6 位數字密碼鎖，再啟用 Face ID／指紋解鎖$/, 'Set a 6-digit PIN lock first before enabling biometrics'],
+  [/^已停用本機 Face ID／指紋解鎖$/, 'Biometric unlock disabled'],
+  [/^已成功綁定本機 Face ID／指紋生物辨識解鎖$/, 'Biometric unlock enabled on this device'],
+  [/^未能啟用生物辨識解鎖$/, 'Unable to enable biometric unlock'],
+  [/^股票即時自動報價已關閉.*$/, 'Live stock quotes are turned off — enable them in Settings → Feature Modules'],
+  [/^正在自動抓取全部持股最新現價…$/, 'Fetching live quotes for all holdings…'],
+  [/^未能自動取得股票報價.*$/, 'Unable to fetch live quotes — check network or edit manually'],
+  [/^已自動更新 (\d+) 隻股票現價並重算浮盈(.*)$/, 'Updated live prices for $1 holding(s)$2'],
+  [/^全部 (\d+) 隻股票現價已為最新(.*)$/, 'All $1 holding price(s) are already up to date$2'],
+  [/^正在同步香港信用卡／券商公開費率範本…$/, 'Syncing HK card & broker fee templates…'],
+  [/^未能連線同步規則範本$/, 'Unable to sync templates — check network'],
+  [/^範本同步完成（(.+)）：更新 (\d+) 間券商、(\d+) 張信用卡規則$/, 'Templates synced ($1): updated $2 broker(s) & $3 card(s)'],
 ];
 
 export function localizeToastForEnglish(msg: string): string {
@@ -380,20 +744,42 @@ export function localizeTextForEnglish(text: string): string {
   return out;
 }
 
+const LOCALIZABLE_ATTRS = ['placeholder', 'title', 'aria-label', 'alt'] as const;
+
 /**
- * Safely translates static UI text nodes (never touching input values or custom data attributes)
+ * Safely translates static UI text nodes and accessibility/input attributes
  * inside mounted modal sheets and primary views when the user selects English.
+ * Skips any subtree marked with data-no-i18n="1" (such as the native language selector button).
  */
 export function localizeElementTreeForEnglish(root: HTMLElement): void {
   if (typeof document === 'undefined' || typeof NodeFilter === 'undefined') return;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let node: Node | null = walker.nextNode();
   while (node) {
-    const parentTag = node.parentElement?.tagName;
-    if (parentTag !== 'SCRIPT' && parentTag !== 'STYLE' && parentTag !== 'CODE' && node.nodeValue) {
+    const parent = node.parentElement;
+    const parentTag = parent?.tagName;
+    if (
+      parentTag !== 'SCRIPT' &&
+      parentTag !== 'STYLE' &&
+      parentTag !== 'CODE' &&
+      !parent?.closest('[data-no-i18n="1"]') &&
+      node.nodeValue
+    ) {
       const next = localizeTextForEnglish(node.nodeValue);
       if (next !== node.nodeValue) node.nodeValue = next;
     }
     node = walker.nextNode();
+  }
+
+  const elements = [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))];
+  for (const el of elements) {
+    if (el.closest('[data-no-i18n="1"]')) continue;
+    for (const attr of LOCALIZABLE_ATTRS) {
+      const val = el.getAttribute(attr);
+      if (val && /[\u4e00-\u9fff]/.test(val)) {
+        const next = localizeTextForEnglish(val);
+        if (next !== val) el.setAttribute(attr, next);
+      }
+    }
   }
 }

@@ -281,7 +281,8 @@ export function computeAnnualTaxAndClaimsSummary(
   };
 }
 
-export function exportAnnualTaxSummaryCsv(summary: AnnualTaxAndClaimsSummary): string {
+export function exportAnnualTaxSummaryCsv(summary: AnnualTaxAndClaimsSummary, lang?: 'zh-HK' | 'en'): string {
+  const isEn = lang === 'en';
   const esc = (v: unknown) => {
     let s = String(v ?? '');
     const isNumericLiteral = /^[+-]?\d+(?:\.\d+)?$/.test(s.trim());
@@ -290,15 +291,25 @@ export function exportAnnualTaxSummaryCsv(summary: AnnualTaxAndClaimsSummary): s
     }
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const lines: string[] = [
-    ['項目類別', '名稱', '筆數', '港幣總額 (HKD)'].map(esc).join(','),
-    ['報稅期間', `${summary.periodLabelZh} (${summary.rangeStart} ～ ${summary.rangeEnd})`, '', ''].map(esc).join(','),
-    ['年度概覽', `${summary.periodLabelZh} 總收入（含股息）`, '', summary.totalIncomeHKD.toFixed(2)].map(esc).join(','),
-    ['年度概覽', `${summary.periodLabelZh} 總個人支出（已扣退款）`, '', summary.totalExpenseHKD.toFixed(2)].map(esc).join(','),
-    ['年度概覽', `${summary.periodLabelZh} 累計股息`, '', summary.totalDividendHKD.toFixed(2)].map(esc).join(','),
-    ...summary.buckets.map((b) => ['香港扣稅／報銷', b.labelZh, b.txCount, b.totalHKD.toFixed(2)].map(esc).join(',')),
-    ...summary.categoryTotals.map((c) => ['支出分類年度總計', c.category, c.txCount, c.amountHKD.toFixed(2)].map(esc).join(',')),
-  ];
+  const lines: string[] = isEn
+    ? [
+        ['Section', 'Item', 'Count', 'Total (HKD)'].map(esc).join(','),
+        ['Period', `${summary.periodLabelEn} (${summary.rangeStart} - ${summary.rangeEnd})`, '', ''].map(esc).join(','),
+        ['Overview', `${summary.periodLabelEn} Total Income (incl. Dividends)`, '', summary.totalIncomeHKD.toFixed(2)].map(esc).join(','),
+        ['Overview', `${summary.periodLabelEn} Personal Spend (ex-Refunds)`, '', summary.totalExpenseHKD.toFixed(2)].map(esc).join(','),
+        ['Overview', `${summary.periodLabelEn} Total Dividends`, '', summary.totalDividendHKD.toFixed(2)].map(esc).join(','),
+        ...summary.buckets.map((b) => ['HK Tax / Claims', b.labelEn, b.txCount, b.totalHKD.toFixed(2)].map(esc).join(',')),
+        ...summary.categoryTotals.map((c) => ['Annual Spend by Category', c.category, c.txCount, c.amountHKD.toFixed(2)].map(esc).join(',')),
+      ]
+    : [
+        ['項目類別', '名稱', '筆數', '港幣總額 (HKD)'].map(esc).join(','),
+        ['報稅期間', `${summary.periodLabelZh} (${summary.rangeStart} ～ ${summary.rangeEnd})`, '', ''].map(esc).join(','),
+        ['年度概覽', `${summary.periodLabelZh} 總收入（含股息）`, '', summary.totalIncomeHKD.toFixed(2)].map(esc).join(','),
+        ['年度概覽', `${summary.periodLabelZh} 總個人支出（已扣退款）`, '', summary.totalExpenseHKD.toFixed(2)].map(esc).join(','),
+        ['年度概覽', `${summary.periodLabelZh} 累計股息`, '', summary.totalDividendHKD.toFixed(2)].map(esc).join(','),
+        ...summary.buckets.map((b) => ['香港扣稅／報銷', b.labelZh, b.txCount, b.totalHKD.toFixed(2)].map(esc).join(',')),
+        ...summary.categoryTotals.map((c) => ['支出分類年度總計', c.category, c.txCount, c.amountHKD.toFixed(2)].map(esc).join(',')),
+      ];
   return `\uFEFF${lines.join('\r\n')}`;
 }
 

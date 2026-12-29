@@ -385,7 +385,7 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
       expect(dashHtml).toContain('data-action="toggle-batch-mode"');
       expect(dashHtml).toContain('data-adv-filter="dateFrom"');
       expect(dashHtml).toContain('data-action="batch-mark-reconciled"');
-      expect(dashHtml).toContain('本機儲存寫入失敗警告');
+      expect(dashHtml).toContain(lang === 'en' ? 'Local Storage Write Warning' : '本機儲存寫入失敗警告');
       expect(dashHtml).not.toContain('NaN');
 
       state.analyticsSubTab = 'tags';

@@ -174,13 +174,14 @@ export class SheetManager {
   }
 
   openConfirm(opts: ConfirmSheetOpts): void {
+    const isEn = typeof document !== 'undefined' && document.documentElement.lang === 'en';
     this.open(
       opts.title,
       `
         <div class="stack-md">
           <p style="margin:0;font-size:14px;color:var(--text-secondary)">${escapeHtml(opts.message)}</p>
           <div class="form-grid-2">
-            <button type="button" class="btn btn-secondary" data-sheet-close>取消</button>
+            <button type="button" class="btn btn-secondary" data-sheet-close>${isEn ? 'Cancel' : '取消'}</button>
             <button type="button" class="btn ${opts.danger ? 'btn-danger' : 'btn-primary'}" data-confirm-go>${escapeHtml(opts.confirmLabel)}</button>
           </div>
         </div>

@@ -1,4 +1,13 @@
 import type { LedgerState, SummaryPeriod, Transaction } from '../types/ledger.ts';
+import {
+  type AppLanguage,
+  displayAssetBucket,
+  displayCategory,
+  displayMonthLabel,
+  displayShortMonth,
+  resolveLanguage,
+  tr,
+} from './i18n.ts';
 import { escapeHtml, financeMoney, getLocalDateStr } from './money.ts';
 import { getPersonalExpenseHKD } from './merchantMemory.ts';
 
@@ -24,18 +33,19 @@ export function isTxCountedInSummary(state: LedgerState, tx: Transaction): boole
   return true;
 }
 
-export function getPeriodLabel(period: SummaryPeriod): string {
+export function getPeriodLabel(period: SummaryPeriod, lang?: AppLanguage): string {
+  const l = resolveLanguage(lang);
   switch (period) {
     case 'lastMonth':
-      return '上月';
+      return tr(l, '上月', 'Last Mo');
     case 'quarter':
-      return '近季';
+      return tr(l, '近季', 'Quarter');
     case 'year':
-      return '本年';
+      return tr(l, '本年', 'Year');
     case 'all':
-      return '全部';
+      return tr(l, '全部', 'All');
     default:
-      return '本月';
+      return tr(l, '本月', 'Month');
   }
 }
 
@@ -105,7 +115,7 @@ export function computePeriodCashflowSummary(
   const netInc = financeMoney(income);
   return {
     range,
-    periodLabel: getPeriodLabel(period),
+    periodLabel: getPeriodLabel(period, state.generalSettings?.language),
     income: netInc,
     expense: netExp,
     net: financeMoney(netInc - netExp),
@@ -361,7 +371,7 @@ export function computeMonthlyCashflowTrend(state: LedgerState, months = 6, now 
     const eDate = new Date(nDate.getFullYear(), nDate.getMonth(), nDate.getDate() - 1);
     const start = getLocalDateStr(sDate);
     const end = getLocalDateStr(eDate);
-    const label = `${sDate.getMonth() + 1}月`;
+    const label = displayShortMonth(sDate.getMonth() + 1, state.generalSettings?.language);
 
     let income = 0;
     let expense = 0;
@@ -447,9 +457,16 @@ export function computeTagProjectSummary(state: LedgerState, period: SummaryPeri
     .sort((a, b) => b.expense + b.income - (a.expense + a.income));
 }
 
-export function buildInteractiveDonutSvg(items: CategorySlice[], total: number, hideBalance: boolean): string {
+export function buildInteractiveDonutSvg(
+  items: CategorySlice[],
+  total: number,
+  hideBalance: boolean,
+  lang?: AppLanguage,
+  centerLabelOverride?: string
+): string {
+  const l = resolveLanguage(lang);
   if (!items.length || total <= 0) {
-    return `<div class="empty-inline">所選週期暫無支出紀錄</div>`;
+    return `<div class="empty-inline">${tr(l, '所選週期暫無支出紀錄', 'No data in the selected period')}</div>`;
   }
   const r = 52;
   const cx = 70;
@@ -460,7 +477,8 @@ export function buildInteractiveDonutSvg(items: CategorySlice[], total: number, 
     .slice(0, 8)
     .map((it) => {
       const dash = (it.amount / total) * circ;
-      const tip = `${it.category}：${hideBalance ? '••••••' : `$${it.amount.toLocaleString('en-HK', { minimumFractionDigits: 2 })}`} (${it.pct}%)`;
+      const dispCat = displayAssetBucket(displayCategory(it.category, l), l);
+      const tip = `${dispCat}${l === 'en' ? ': ' : '：'}${hideBalance ? '••••••' : `$${it.amount.toLocaleString('en-HK', { minimumFractionDigits: 2 })}`} (${it.pct}%)`;
       const seg = `<circle class="svg-interactive" cx="${cx}" cy="${cy}" r="${r}" fill="transparent" stroke="${it.color}" stroke-width="18" stroke-dasharray="${dash.toFixed(2)} ${(circ - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" data-tooltip="${escapeHtml(tip)}" tabindex="0" role="img" aria-label="${escapeHtml(tip)}"><title>${escapeHtml(tip)}</title></circle>`;
       offset += dash;
       return seg;
@@ -468,12 +486,13 @@ export function buildInteractiveDonutSvg(items: CategorySlice[], total: number, 
     .join('');
 
   const centerText = hideBalance ? '••••' : `$${total.toLocaleString('en-HK', { maximumFractionDigits: 0 })}`;
+  const centerTitle = centerLabelOverride || tr(l, '總支出', 'Total');
   return `
     <div class="chart-donut-wrap">
-      <svg viewBox="0 0 140 140" class="chart-donut-svg" role="img" aria-label="支出分類圓餅圖">
+      <svg viewBox="0 0 140 140" class="chart-donut-svg" role="img" aria-label="${tr(l, '支出分類圓餅圖', 'Breakdown Donut Chart')}">
         <circle cx="${cx}" cy="${cy}" r="${r}" fill="transparent" stroke="var(--border-subtle)" stroke-width="18" />
         ${slices}
-        <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="var(--text-muted)" font-size="9" font-weight="600">總支出</text>
+        <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="var(--text-muted)" font-size="9" font-weight="600">${escapeHtml(centerTitle)}</text>
         <text x="${cx}" y="${cy + 12}" text-anchor="middle" fill="var(--text-primary)" font-size="13" font-weight="800" class="tabular-nums">${escapeHtml(centerText)}</text>
       </svg>
       <div class="chart-legend">
@@ -483,7 +502,7 @@ export function buildInteractiveDonutSvg(items: CategorySlice[], total: number, 
             (it) => `
           <div class="chart-legend-row">
             <span class="chart-dot" style="background:${it.color}"></span>
-            <span class="chart-legend-name">${escapeHtml(it.category)}</span>
+            <span class="chart-legend-name">${escapeHtml(displayAssetBucket(displayCategory(it.category, l), l))}</span>
             <span class="chart-legend-val tabular-nums">${hideBalance ? '••••' : `$${it.amount.toLocaleString('en-HK', { maximumFractionDigits: 0 })}`} <small>(${it.pct}%)</small></span>
           </div>`
           )
@@ -493,7 +512,12 @@ export function buildInteractiveDonutSvg(items: CategorySlice[], total: number, 
   `;
 }
 
-export function buildInteractiveTrendSvg(buckets: MonthlyTrendBucket[], hideBalance: boolean): string {
+export function buildInteractiveTrendSvg(
+  buckets: MonthlyTrendBucket[],
+  hideBalance: boolean,
+  lang?: AppLanguage
+): string {
+  const l = resolveLanguage(lang);
   const maxVal = Math.max(100, ...buckets.map((b) => Math.max(b.income, b.expense)));
   const w = 320;
   const h = 150;
@@ -508,7 +532,10 @@ export function buildInteractiveTrendSvg(buckets: MonthlyTrendBucket[], hideBala
       const bw = groupW * 0.28;
       const incH = (b.income / maxVal) * chartH;
       const expH = (b.expense / maxVal) * chartH;
-      const tip = `${b.label}｜收入 ${hideBalance ? '••••' : '$' + b.income.toFixed(0)} · 支出 ${hideBalance ? '••••' : '$' + b.expense.toFixed(0)} · 儲蓄率 ${b.savingsRate}%`;
+      const tip =
+        l === 'en'
+          ? `${b.label} | Income ${hideBalance ? '••••' : '$' + b.income.toFixed(0)} · Spend ${hideBalance ? '••••' : '$' + b.expense.toFixed(0)} · Savings ${b.savingsRate}%`
+          : `${b.label}｜收入 ${hideBalance ? '••••' : '$' + b.income.toFixed(0)} · 支出 ${hideBalance ? '••••' : '$' + b.expense.toFixed(0)} · 儲蓄率 ${b.savingsRate}%`;
       return `
         <g class="svg-interactive" data-tooltip="${escapeHtml(tip)}" tabindex="0" role="img" aria-label="${escapeHtml(tip)}">
           <title>${escapeHtml(tip)}</title>
@@ -520,12 +547,17 @@ export function buildInteractiveTrendSvg(buckets: MonthlyTrendBucket[], hideBala
     })
     .join('');
 
-  return `<svg viewBox="0 0 ${w} ${h}" class="chart-wide-svg" role="img" aria-label="近六個月收支趨勢柱狀圖">${bars}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" class="chart-wide-svg" role="img" aria-label="${tr(l, '近六個月收支趨勢柱狀圖', '6-Month Cashflow Bar Chart')}">${bars}</svg>`;
 }
 
-export function buildNetWorthCurveSvg(points: LedgerState['netWorthHistory'], hideBalance: boolean): string {
+export function buildNetWorthCurveSvg(
+  points: LedgerState['netWorthHistory'],
+  hideBalance: boolean,
+  lang?: AppLanguage
+): string {
+  const l = resolveLanguage(lang);
   if (points.length < 2) {
-    return `<div class="empty-inline">持續記帳 2 日或以上後，此處將自動繪製淨資產歷史走勢曲線</div>`;
+    return `<div class="empty-inline">${tr(l, '持續記帳 2 日或以上後，此處將自動繪製淨資產歷史走勢曲線', 'Record for 2+ days to unlock your historical net worth trend chart.')}</div>`;
   }
   const recent = points.slice(-30);
   const vals = recent.map((p) => p.netWorthHKD);
@@ -548,13 +580,16 @@ export function buildNetWorthCurveSvg(points: LedgerState['netWorthHistory'], hi
 
   const dots = coords
     .map(({ x, y, p }) => {
-      const tip = `${p.date}｜總淨值 ${hideBalance ? '••••••' : `$${p.netWorthHKD.toLocaleString('en-HK', { minimumFractionDigits: 2 })}`}`;
+      const tip =
+        l === 'en'
+          ? `${p.date} | Net Worth ${hideBalance ? '••••••' : `$${p.netWorthHKD.toLocaleString('en-HK', { minimumFractionDigits: 2 })}`}`
+          : `${p.date}｜總淨值 ${hideBalance ? '••••••' : `$${p.netWorthHKD.toLocaleString('en-HK', { minimumFractionDigits: 2 })}`}`;
       return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="var(--accent-primary)" class="svg-interactive" data-tooltip="${escapeHtml(tip)}"><title>${escapeHtml(tip)}</title></circle>`;
     })
     .join('');
 
   return `
-    <svg viewBox="0 0 ${w} ${h}" class="chart-wide-svg" role="img" aria-label="淨資產歷史走勢曲線">
+    <svg viewBox="0 0 ${w} ${h}" class="chart-wide-svg" role="img" aria-label="${tr(l, '淨資產歷史走勢曲線', 'Historical Net Worth Chart')}">
       <path d="${areaD}" fill="var(--accent-soft)" opacity="0.55" />
       <path d="${pathD}" fill="none" stroke="var(--accent-primary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
       ${dots}
@@ -714,7 +749,7 @@ export function computeMonthlyCalendarCells(
   return {
     year,
     monthZero,
-    monthLabel: `${year} 年 ${monthZero + 1} 月`,
+    monthLabel: displayMonthLabel(year, monthZero, state.generalSettings?.language),
     noSpendDaysCount,
     cells,
   };
@@ -735,6 +770,7 @@ export function computeRecurringBurnRate(state: LedgerState): {
   annualTotalHKD: number;
   items: RecurringBurnItem[];
 } {
+  const lang = resolveLanguage(state.generalSettings?.language);
   const items: RecurringBurnItem[] = [];
   for (const r of state.recurringTransactions) {
     if (!r.enabled || r.paused || r.flowType !== 'expense') continue;
@@ -764,7 +800,7 @@ export function computeRecurringBurnRate(state: LedgerState): {
     const monthly = financeMoney(p.monthlyAmountHKD);
     items.push({
       id: p.id,
-      title: `${p.title}（餘 ${remMonths} 期）`,
+      title: lang === 'en' ? `${p.title} (${remMonths} mo left)` : `${p.title}（餘 ${remMonths} 期）`,
       frequency: '免息分期',
       kind: 'installment',
       monthlyEquivalentHKD: monthly,
@@ -778,17 +814,21 @@ export function computeRecurringBurnRate(state: LedgerState): {
   return { monthlyTotalHKD, annualTotalHKD, items };
 }
 
-export function computeAssetAllocation(nw: {
-  liquidHKD: number;
-  depositHKD: number;
-  mpfHKD: number;
-  stockHKD: number;
-}): { totalGrossAssetsHKD: number; items: CategorySlice[] } {
+export function computeAssetAllocation(
+  nw: {
+    liquidHKD: number;
+    depositHKD: number;
+    mpfHKD: number;
+    stockHKD: number;
+  },
+  lang?: AppLanguage
+): { totalGrossAssetsHKD: number; items: CategorySlice[] } {
+  const l = resolveLanguage(lang);
   const raw: Array<[string, number, string]> = [
-    ['流動現金', Math.max(0, financeMoney(nw.liquidHKD)), '#10b981'],
-    ['定期存款', Math.max(0, financeMoney(nw.depositHKD)), '#0284c7'],
-    ['港美歐股票', Math.max(0, financeMoney(nw.stockHKD)), '#4f46e5'],
-    ['MPF 強積金', Math.max(0, financeMoney(nw.mpfHKD)), '#f59e0b'],
+    [tr(l, '流動現金', 'Liquid Cash'), Math.max(0, financeMoney(nw.liquidHKD)), '#10b981'],
+    [tr(l, '定期存款', 'Time Deposits'), Math.max(0, financeMoney(nw.depositHKD)), '#0284c7'],
+    [tr(l, '港美歐股票', 'Equities'), Math.max(0, financeMoney(nw.stockHKD)), '#4f46e5'],
+    [tr(l, 'MPF 強積金', 'MPF'), Math.max(0, financeMoney(nw.mpfHKD)), '#f59e0b'],
   ];
   const nonZero = raw.filter(([, amt]) => amt > 0);
   const totalGrossAssetsHKD = financeMoney(nonZero.reduce((s, [, amt]) => s + amt, 0));

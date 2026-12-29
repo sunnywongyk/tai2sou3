@@ -106,7 +106,7 @@ export function mountLockScreen(
 
     overlay.innerHTML = `
       <div class="lock-card">
-        <div class="brand-mark" style="width:56px;height:56px;border-radius:14px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="LookUp$ 睇數" /></div>
+        <div class="brand-mark" style="width:56px;height:56px;border-radius:14px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="${trLock('LookUp$ 睇數', 'LookUp$')}" /></div>
         <div>
           <h1 style="margin:0;font-size:20px;font-weight:800">${trLock('LookUp$ 睇數', 'LookUp$')}</h1>
           <p class="muted" style="margin:4px 0 0" aria-live="polite">${statusLine}</p>

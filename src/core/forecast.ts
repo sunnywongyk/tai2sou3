@@ -1,4 +1,5 @@
 import type { CreditCard, LedgerState } from '../types/ledger.ts';
+import { displayCardName } from './i18n.ts';
 import { financeMoney, getCurrencyRate, getLocalDateStr, safeDateISO } from './money.ts';
 import { computeAccountTotalHKD } from './ledger.ts';
 import { addRecurringDate } from './recurring.ts';
@@ -65,6 +66,7 @@ export function computeCashflowForecast(
   const endDt = new Date(y, m - 1, d + horizonDays);
   const endISO = getLocalDateStr(endDt);
 
+  const isEn = state.generalSettings?.language === 'en';
   let startingLiquidHKD = 0;
   const rawEvents: Array<{ date: string; label: string; kind: ForecastEvent['kind']; deltaHKD: number }> = [];
 
@@ -83,7 +85,9 @@ export function computeCashflowForecast(
         const estInterestHKD = apr > 0 ? financeMoney(valHKD * (apr / 100) * (termDays / 365)) : 0;
         rawEvents.push({
           date: mat,
-          label: `定期到期回流：${a.name}${estInterestHKD > 0 ? `（含息約 $${estInterestHKD.toFixed(0)}）` : ''}`,
+          label: isEn
+            ? `Deposit Maturity: ${a.name}${estInterestHKD > 0 ? ` (est. interest $${estInterestHKD.toFixed(0)})` : ''}`
+            : `定期到期回流：${a.name}${estInterestHKD > 0 ? `（含息約 $${estInterestHKD.toFixed(0)}）` : ''}`,
           kind: 'deposit_maturity',
           deltaHKD: financeMoney(valHKD + estInterestHKD),
         });
@@ -185,7 +189,7 @@ export function computeCashflowForecast(
   for (const bucket of cardDueBuckets.values()) {
     rawEvents.push({
       date: bucket.date,
-      label: `${bucket.cardName} 卡數還款`,
+      label: isEn ? `${displayCardName(bucket.cardName, 'en')} Card Bill Due` : `${bucket.cardName} 卡數還款`,
       kind: 'card_due',
       deltaHKD: -bucket.amountHKD,
     });

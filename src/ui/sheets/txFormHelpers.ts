@@ -1,4 +1,5 @@
 import type { LedgerState } from '../../types/ledger.ts';
+import { displayCardName, displayCurrencyName, resolveLanguage, tr } from '../../core/i18n.ts';
 import { escapeHtml, getActiveCurrencies, getLocalDateStr } from '../../core/money.ts';
 import { getAccountCurrencies, isMultiCurrencyAccount } from '../../core/ledger.ts';
 import { sortAccountsByType } from '../../core/accountCatalog.ts';
@@ -9,17 +10,18 @@ import { accountTypeTag } from '../icons.ts';
  */
 export function openReceiptLightbox(dataUrl: string): void {
   if (!dataUrl || typeof document === 'undefined') return;
+  const lang = document.documentElement.lang === 'en' ? 'en' : 'zh-HK';
   const overlay = document.createElement('div');
   overlay.className = 'receipt-lightbox';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
-  overlay.setAttribute('aria-label', '收據相片放大檢視');
+  overlay.setAttribute('aria-label', tr(lang, '收據相片放大檢視', 'Receipt Photo Preview'));
   overlay.innerHTML = `
     <div class="receipt-lightbox-toolbar">
-      <a class="btn btn-sm btn-secondary" href="${escapeHtml(dataUrl)}" download="lookup_receipt_${getLocalDateStr()}.webp">下載圖片</a>
-      <button type="button" class="btn btn-sm btn-primary" data-close-lightbox>關閉</button>
+      <a class="btn btn-sm btn-secondary" href="${escapeHtml(dataUrl)}" download="lookup_receipt_${getLocalDateStr()}.webp">${tr(lang, '下載圖片', 'Download')}</a>
+      <button type="button" class="btn btn-sm btn-primary" data-close-lightbox>${tr(lang, '關閉', 'Close')}</button>
     </div>
-    <img src="${escapeHtml(dataUrl)}" alt="收據原圖" class="receipt-lightbox-img" />
+    <img src="${escapeHtml(dataUrl)}" alt="${tr(lang, '收據原圖', 'Receipt image')}" class="receipt-lightbox-img" />
   `;
   const close = () => {
     overlay.remove();
@@ -51,37 +53,44 @@ export function buildTxFormOptionGroups(
   state: LedgerState,
   opts: { initCurrency: string; tagsEnabled: boolean }
 ): TxFormOptionGroups {
+  const lang = resolveLanguage(state.generalSettings?.language);
   const sortedAccounts = sortAccountsByType(state.accounts);
   const accLabel = (a: LedgerState['accounts'][number]) =>
-    `${escapeHtml(a.name)}${a.note ? `（${escapeHtml(a.note)}）` : ''}`;
+    `${escapeHtml(a.name)}${a.note ? (lang === 'en' ? ` (${escapeHtml(a.note)})` : `（${escapeHtml(a.note)}）`) : ''}`;
   const accCcyTag = (a: LedgerState['accounts'][number]) =>
     isMultiCurrencyAccount(a) ? getAccountCurrencies(a).join('/') : a.currency;
 
   const accOpts = sortedAccounts
     .filter((a) => a.type !== 'loan')
-    .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${escapeHtml(accCcyTag(a))})</option>`)
+    .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type, lang)}] ${accLabel(a)} (${escapeHtml(accCcyTag(a))})</option>`)
     .join('');
 
+  const cardTag = tr(lang, '信用卡', 'Card');
   const cardOpts = state.creditCards
-    .map((c) => `<option value="card:${escapeHtml(c.id)}">[信用卡] ${escapeHtml(c.name)}</option>`)
+    .map((c) => `<option value="card:${escapeHtml(c.id)}">[${cardTag}] ${escapeHtml(displayCardName(c.name, lang))}</option>`)
     .join('');
 
   const allAccOpts = sortedAccounts
     .map(
       (a) =>
-        `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${accLabel(a)} (${escapeHtml(accCcyTag(a))}${a.type === 'loan' ? ' · 貸款' : ''})</option>`
+        `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type, lang)}] ${accLabel(a)} (${escapeHtml(accCcyTag(a))}${a.type === 'loan' ? ` · ${tr(lang, '貸款', 'Loan')}` : ''})</option>`
     )
     .join('');
 
   const cashCards = state.creditCards.filter((c) => c.rewardUnit !== '飛行里數' && c.rebateBalance > 0);
   const rebateOffsetOpts =
-    `<option value="">不使用回贈抵銷</option>` +
+    `<option value="">${tr(lang, '不使用回贈抵銷', 'No Rebate Offset')}</option>` +
     cashCards
-      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}（可用 $${c.rebateBalance.toFixed(2)}）</option>`)
+      .map(
+        (c) =>
+          `<option value="${escapeHtml(c.id)}">${escapeHtml(displayCardName(c.name, lang))}${
+            lang === 'en' ? ` (Avail $${c.rebateBalance.toFixed(2)})` : `（可用 $${c.rebateBalance.toFixed(2)}）`
+          }</option>`
+      )
       .join('');
 
   const curOpts = getActiveCurrencies(state.enabledCurrencies, opts.initCurrency ? [opts.initCurrency] : [])
-    .map((c) => `<option value="${c.code}" ${opts.initCurrency === c.code ? 'selected' : ''}>${c.code} ${c.name}</option>`)
+    .map((c) => `<option value="${c.code}" ${opts.initCurrency === c.code ? 'selected' : ''}>${c.code} ${displayCurrencyName(c.code, c.name, lang)}</option>`)
     .join('');
 
   const presetTagChipsHtml =

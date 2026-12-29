@@ -1,6 +1,16 @@
 import type { LedgerState, RecurringFrequency, SplitCategoryItem, Transaction } from '../../types/ledger.ts';
 import type { AppContext } from './sheetManager.ts';
 import {
+  displayBankName,
+  displayCardName,
+  displayCategory,
+  displayCurrencyName,
+  displayFrequency,
+  displaySubcategory,
+  resolveLanguage,
+  tr,
+} from '../../core/i18n.ts';
+import {
   createUniqueId,
   escapeHtml,
   evalSafeAmountExpression,
@@ -32,6 +42,26 @@ import { accountTypeTag, svgIcon } from '../icons.ts';
 import { openAddAccountSheet, openAddCardSheet, openCardAdvisorSheet } from './entitySheets.ts';
 import { buildTxFormOptionGroups, openReceiptLightbox } from './txFormHelpers.ts';
 
+function displayStockMarketLabel(info: { market: string; label: string }, lang: 'zh-HK' | 'en'): string {
+  if (lang !== 'en') return info.label;
+  return `${info.market} Stock`;
+}
+
+function displayRebateRuleName(ruleName: string, lang: 'zh-HK' | 'en'): string {
+  if (lang !== 'en' || !ruleName) return ruleName;
+  if (/^基本\s*/.test(ruleName)) {
+    return ruleName.replace(/^基本\s*/, 'Base ').replace(/\/里/g, '/mi');
+  }
+  if (/[\u4e00-\u9fff]/.test(ruleName)) {
+    const mileMatch = ruleName.match(/\$?\d+(?:\.\d+)?\s*\/\s*里/);
+    if (mileMatch) return `Promo ${mileMatch[0].replace(/\s*\/\s*里/, '/mi')}`;
+    const pctMatch = ruleName.match(/\d+(?:\.\d+)?%/);
+    if (pctMatch) return `Promo ${pctMatch[0]}`;
+    return 'Promo Rule';
+  }
+  return ruleName;
+}
+
 export interface AddTxInitialOptions {
   mode?: 'expense' | 'income' | 'transfer' | 'repay' | 'cashout' | 'stock';
   cardId?: string;
@@ -49,6 +79,7 @@ export function openAddTxSheet(
   initialOpts?: AddTxInitialOptions
 ): void {
   const state = ctx.getState();
+  const lang = resolveLanguage(state.generalSettings.language);
   const stocksEnabled = isFeatureEnabled(state, 'stocks');
   const cardAdvisorEnabled = isFeatureEnabled(state, 'cardAdvisor');
   const tagsEnabled = isFeatureEnabled(state, 'tags');
@@ -70,20 +101,20 @@ export function openAddTxSheet(
     buildTxFormOptionGroups(state, { initCurrency, tagsEnabled });
 
   const modeTabs: Array<[string, string]> = [
-    ['expense', '支出'],
-    ['income', '收入'],
-    ['transfer', '轉帳'],
-    ['repay', '還卡數'],
-    ['cashout', '套現'],
-    ...(stocksEnabled ? ([['stock', '股票']] as Array<[string, string]>) : []),
+    ['expense', tr(lang, '支出', 'Expense')],
+    ['income', tr(lang, '收入', 'Income')],
+    ['transfer', tr(lang, '轉帳', 'Transfer')],
+    ['repay', tr(lang, '還卡數', 'Repay')],
+    ['cashout', tr(lang, '套現', 'Cashout')],
+    ...(stocksEnabled ? ([['stock', tr(lang, '股票', 'Stocks')]] as Array<[string, string]>) : []),
   ];
 
   const advisorHeaderBtnHtml = cardAdvisorEnabled
-    ? `<button type="button" class="btn btn-sm" data-open-advisor-from-tx title="精明揀卡軍師" aria-label="開啟精明揀卡軍師" style="background:var(--accent-soft);color:var(--accent-text);border:1px solid rgba(16,185,129,0.32);border-radius:999px;padding:4px 10px;font-size:11.5px;gap:4px">${svgIcon('award', 'xs')}<span>揀卡</span></button>`
+    ? `<button type="button" class="btn btn-sm" data-open-advisor-from-tx title="${tr(lang, '精明揀卡軍師', 'Smart Card Advisor')}" aria-label="${tr(lang, '開啟精明揀卡軍師', 'Open Smart Card Advisor')}" style="background:var(--accent-soft);color:var(--accent-text);border:1px solid rgba(16,185,129,0.32);border-radius:999px;padding:4px 10px;font-size:11.5px;gap:4px">${svgIcon('award', 'xs')}<span>${tr(lang, '揀卡', 'Best Card')}</span></button>`
     : '';
 
   ctx.openSheet(
-    '快速記帳',
+    tr(lang, '快速記帳', 'Quick Record'),
     `
       <form id="sheet-add-tx-form" class="stack-md">
         <div class="seg-tabs seg-tabs-full">
@@ -97,62 +128,62 @@ export function openAddTxSheet(
         <input type="hidden" name="mode" value="${escapeHtml(startMode)}" />
 
         <label class="field">
-          <span class="field-label">交易日期</span>
+          <span class="field-label">${tr(lang, '交易日期', 'Date')}</span>
           <input class="input" name="date" type="date" value="${getLocalDateStr()}" required />
         </label>
 
         <div data-pane="standard" class="stack-sm">
           <div class="form-grid-2">
             <label class="field">
-              <span class="field-label">金額</span>
+              <span class="field-label">${tr(lang, '金額', 'Amount')}</span>
               <input class="input input-lg tabular-nums" name="amount" type="text" inputmode="none" placeholder="0.00" value="${escapeHtml(initAmount)}" data-open-calc required />
             </label>
             <label class="field">
-              <span class="field-label">交易貨幣</span>
+              <span class="field-label">${tr(lang, '交易貨幣', 'Currency')}</span>
               <select class="select" name="currency">${curOpts}</select>
             </label>
           </div>
           <div class="form-grid-2">
             <label class="field">
-              <span class="field-label">主分類</span>
+              <span class="field-label">${tr(lang, '主分類', 'Category')}</span>
               <select class="select" name="category"></select>
             </label>
             <label class="field">
-              <span class="field-label">子分類</span>
+              <span class="field-label">${tr(lang, '子分類', 'Subcategory')}</span>
               <select class="select" name="subcategory"></select>
             </label>
           </div>
           <div class="field">
             <div class="row-between" style="gap:6px">
-              <span class="field-label">付款／入帳來源</span>
+              <span class="field-label">${tr(lang, '付款／入帳來源', 'Account / Card')}</span>
               <div class="row-gap" style="gap:6px">
-                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>+ 新增戶口</button>
-                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-card>+ 新增信用卡</button>
+                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>${tr(lang, '+ 新增戶口', '+ Add Account')}</button>
+                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-card>${tr(lang, '+ 新增信用卡', '+ Add Card')}</button>
               </div>
             </div>
             <select class="select" name="accountRef">${accOpts}${cardOpts}</select>
           </div>
           <label class="field hidden" data-std-acc-ccy-wrap>
-            <span class="field-label">扣款／入帳銀行子倉幣種</span>
+            <span class="field-label">${tr(lang, '扣款／入帳銀行子倉幣種', 'Account Currency Pocket')}</span>
             <select class="select" name="stdAccountCurrency"></select>
           </label>
           <div data-refund-link-wrap class="field hidden">
-            <span class="field-label">連結原信用卡消費（退款時自動按比例沖回回贈／里數）</span>
-            <select class="select" name="refundOfTxId"><option value="">不連結（一般信用卡退款）</option></select>
+            <span class="field-label">${tr(lang, '連結原信用卡消費（退款時自動按比例沖回回贈／里數）', 'Link Original Card Spend (Auto-clawback Rebate/Miles)')}</span>
+            <select class="select" name="refundOfTxId"><option value="">${tr(lang, '不連結（一般信用卡退款）', 'Unlinked (General Card Refund)')}</option></select>
           </div>
           <div data-rebate-offset-wrap class="form-grid-2">
             <label class="field">
-              <span class="field-label">回贈抵銷來源（選填）</span>
+              <span class="field-label">${tr(lang, '回贈抵銷來源（選填）', 'Rebate Offset Source (Optional)')}</span>
               <select class="select" name="rebateOffsetCardId">${rebateOffsetOpts}</select>
             </label>
             <label class="field">
-              <span class="field-label">抵銷金額 (HKD)</span>
+              <span class="field-label">${tr(lang, '抵銷金額 (HKD)', 'Offset Amount (HKD)')}</span>
               <input class="input tabular-nums" name="rebateOffsetAmt" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" />
             </label>
           </div>
           <label class="field">
-            <span class="field-label">商戶／描述（自動記憶常用分類與卡）</span>
-            <input class="input" name="title" list="tx-merchant-datalist" autocomplete="off" placeholder="例如：Starbucks、大家樂、港鐵、百佳" value="${escapeHtml(initTitle)}" />
+            <span class="field-label">${tr(lang, '商戶／描述（自動記憶常用分類與卡）', 'Merchant / Title (Auto-memory)')}</span>
+            <input class="input" name="title" list="tx-merchant-datalist" autocomplete="off" placeholder="${tr(lang, '例如：Starbucks、大家樂、港鐵、百佳', 'e.g. Starbucks, Cafe de Coral, MTR, PARKnSHOP')}" value="${escapeHtml(initTitle)}" />
             <datalist id="tx-merchant-datalist"></datalist>
             <span class="muted hidden" data-merchant-hint style="color:var(--positive);font-size:11px"></span>
           </label>
@@ -160,88 +191,88 @@ export function openAddTxSheet(
             ${
               tagsEnabled
                 ? `<label class="field">
-                    <span class="field-label">標籤（逗號分隔或點選下方膠囊）</span>
-                    <input class="input" name="tags" placeholder="日常, 旅行, 報銷" value="${escapeHtml((preset?.tags || []).join(', '))}" />
+                    <span class="field-label">${tr(lang, '標籤（逗號分隔或點選下方膠囊）', 'Tags (comma-separated or tap below)')}</span>
+                    <input class="input" name="tags" placeholder="${tr(lang, '日常, 旅行, 報銷', 'daily, travel, claim')}" value="${escapeHtml((preset?.tags || []).join(', '))}" />
                   </label>`
                 : `<input type="hidden" name="tags" value="" />`
             }
             <label class="field">
-              <span class="field-label">結單實扣港幣（選填，外幣用）</span>
-              <input class="input tabular-nums" name="actualHKD" type="text" inputmode="none" data-open-calc placeholder="留空按匯率換算" />
+              <span class="field-label">${tr(lang, '結單實扣港幣（選填，外幣用）', 'Statement Billed HKD (Optional, FX)')}</span>
+              <input class="input tabular-nums" name="actualHKD" type="text" inputmode="none" data-open-calc placeholder="${tr(lang, '留空按匯率換算', 'Leave blank for auto FX')}" />
             </label>
           </div>
           ${presetTagChipsHtml}
           ${
             notesEnabled
               ? `<label class="field">
-                  <span class="field-label">備註（選填）</span>
-                  <input class="input" name="note" placeholder="例如：與朋友食飯、保養單號、報銷說明" />
+                  <span class="field-label">${tr(lang, '備註（選填）', 'Note (Optional)')}</span>
+                  <input class="input" name="note" placeholder="${tr(lang, '例如：與朋友食飯、保養單號、報銷說明', 'e.g. Dinner with friends, warranty ID, claim note')}" />
                 </label>`
               : `<input type="hidden" name="note" value="" />`
           }
-          <div class="chart-tooltip-bar" data-live-tx-preview>輸入金額以即時試算折算港幣、外幣費與信用卡回贈</div>
+          <div class="chart-tooltip-bar" data-live-tx-preview>${tr(lang, '輸入金額以即時試算折算港幣、外幣費與信用卡回贈', 'Enter an amount to preview HKD equivalent, FX fee & card rewards')}</div>
           <div class="row-gap" style="flex-wrap:wrap">
             <label class="row-gap ${splitCatEnabled ? '' : 'hidden'}" style="font-size:13px;cursor:pointer" data-split-cat-toggle-wrap>
-              <input type="checkbox" name="enableSplitCat" /> <span>拆單多分類</span>
+              <input type="checkbox" name="enableSplitCat" /> <span>${tr(lang, '拆單多分類', 'Split Categories')}</span>
             </label>
             <label class="row-gap" style="font-size:13px;cursor:pointer" data-aa-toggle-wrap>
-              <input type="checkbox" name="enableAASplit" /> <span>AA 夾錢分帳</span>
+              <input type="checkbox" name="enableAASplit" /> <span>${tr(lang, 'AA 夾錢分帳', 'AA Split Bill')}</span>
             </label>
             <label class="row-gap" style="font-size:13px;cursor:pointer">
-              <input type="checkbox" name="reimbursable" /> <span>代墊待報銷</span>
+              <input type="checkbox" name="reimbursable" /> <span>${tr(lang, '代墊待報銷', 'Reimbursable')}</span>
             </label>
             <label class="row-gap ${subEnabled ? '' : 'hidden'}" style="font-size:13px;cursor:pointer">
-              <input type="checkbox" name="makeRecurring" /> <span>設為定期交易</span>
+              <input type="checkbox" name="makeRecurring" /> <span>${tr(lang, '設為定期交易', 'Make Recurring')}</span>
             </label>
             <label class="row-gap" style="font-size:13px;cursor:pointer">
-              <input type="checkbox" name="saveAsTemplate" /> <span>存為常用範本</span>
+              <input type="checkbox" name="saveAsTemplate" /> <span>${tr(lang, '存為常用範本', 'Save as Template')}</span>
             </label>
           </div>
           <div data-split-cat-wrap class="stack-sm hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
             <div class="row-between" style="flex-wrap:wrap;gap:6px">
-              <span class="field-label" style="margin:0">一筆交易拆帳至多個預算分類 (HKD)</span>
-              <button type="button" class="btn btn-sm btn-secondary" data-add-split-row>+ 新增分類</button>
+              <span class="field-label" style="margin:0">${tr(lang, '一筆交易拆帳至多個預算分類 (HKD)', 'Split one transaction across categories (HKD)')}</span>
+              <button type="button" class="btn btn-sm btn-secondary" data-add-split-row>${tr(lang, '+ 新增分類', '+ Add Split')}</button>
             </div>
             <div data-split-cat-rows class="stack-sm" style="gap:6px"></div>
             <div class="muted tabular-nums" data-split-cat-summary style="font-size:11.5px"></div>
           </div>
           <div data-aa-split-wrap class="form-grid-2 hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
             <label class="field">
-              <span class="field-label">我的個人份額 (HKD)</span>
-              <input class="input tabular-nums" name="aaOwnShareHKD" type="text" inputmode="none" data-open-calc placeholder="例如總數 ÷ 人數" />
+              <span class="field-label">${tr(lang, '我的個人份額 (HKD)', 'My Share (HKD)')}</span>
+              <input class="input tabular-nums" name="aaOwnShareHKD" type="text" inputmode="none" data-open-calc placeholder="${tr(lang, '例如總數 ÷ 人數', 'e.g. total ÷ people')}" />
             </label>
             <div class="field" style="justify-content:center">
-              <span class="field-label">待朋友 PayMe/FPS 歸還</span>
+              <span class="field-label">${tr(lang, '待朋友 PayMe/FPS 歸還', 'Owed by Friends (PayMe/FPS)')}</span>
               <strong class="tabular-nums" data-aa-peer-preview style="font-size:15px;color:var(--info)">$0.00</strong>
             </div>
           </div>
           <div data-inline-rec-wrap class="form-grid-2 hidden" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
             <label class="field">
-              <span class="field-label">重複頻率</span>
+              <span class="field-label">${tr(lang, '重複頻率', 'Frequency')}</span>
               <select class="select" name="recFreq">
-                <option value="每日">每日</option>
-                <option value="每週">每週</option>
-                <option value="每月" selected>每月</option>
-                <option value="每年">每年</option>
+                <option value="每日">${displayFrequency('每日', lang)}</option>
+                <option value="每週">${displayFrequency('每週', lang)}</option>
+                <option value="每月" selected>${displayFrequency('每月', lang)}</option>
+                <option value="每年">${displayFrequency('每年', lang)}</option>
               </select>
             </label>
             <label class="field">
-              <span class="field-label">重覆次數（留空 = 無限期）</span>
-              <input class="input tabular-nums" name="recTotalCount" type="number" min="0" value="" placeholder="無限期" />
+              <span class="field-label">${tr(lang, '重覆次數（留空 = 無限期）', 'Repeat Count (blank = Indefinite)')}</span>
+              <input class="input tabular-nums" name="recTotalCount" type="number" min="0" value="" placeholder="${tr(lang, '無限期', 'Indefinite')}" />
             </label>
           </div>
           ${
             receiptPhotosEnabled
               ? `<div data-receipt-wrap class="stack-sm" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
                   <div class="row-between" style="flex-wrap:wrap;gap:6px">
-                    <span class="field-label" style="margin:0">收據相片附件（本機離線壓縮 WebP · 點圖放大）</span>
+                    <span class="field-label" style="margin:0">${tr(lang, '收據相片附件（本機離線壓縮 WebP · 點圖放大）', 'Receipt Photo (Local WebP · Tap to Zoom)')}</span>
                     <div class="row-gap" style="gap:6px">
-                      <button type="button" class="btn btn-sm btn-secondary" data-pick-receipt>${svgIcon('camera', 'xs')}<span>拍照／選取收據</span></button>
-                      <button type="button" class="btn btn-sm btn-danger-soft hidden" data-clear-receipt>移除</button>
+                      <button type="button" class="btn btn-sm btn-secondary" data-pick-receipt>${svgIcon('camera', 'xs')}<span>${tr(lang, '拍照／選取收據', 'Photo / Receipt')}</span></button>
+                      <button type="button" class="btn btn-sm btn-danger-soft hidden" data-clear-receipt>${tr(lang, '移除', 'Remove')}</button>
                     </div>
                   </div>
                   <input type="file" accept="image/*" capture="environment" class="hidden" data-receipt-file />
-                  <img class="receipt-thumb hidden" data-receipt-preview alt="收據預覽" title="點擊全屏放大檢視" style="cursor:zoom-in" />
+                  <img class="receipt-thumb hidden" data-receipt-preview alt="${tr(lang, '收據預覽', 'Receipt preview')}" title="${tr(lang, '點擊全屏放大檢視', 'Tap to zoom fullscreen')}" style="cursor:zoom-in" />
                 </div>`
               : ''
           }
@@ -249,46 +280,46 @@ export function openAddTxSheet(
 
         <div data-pane="transfer" class="stack-sm hidden">
           <div class="row-between" style="flex-wrap:wrap;gap:6px">
-            <span class="muted">戶口轉帳、同戶口倉內換匯或償還貸款</span>
+            <span class="muted">${tr(lang, '戶口轉帳、同戶口倉內換匯或償還貸款', 'Transfer between accounts, convert FX in-account, or repay a loan')}</span>
             <div class="row-gap" style="gap:6px">
-              <button type="button" class="btn btn-sm btn-secondary hidden" style="padding:2px 8px;font-size:11px" data-xfer-same-acc-fx>倉內換匯</button>
-              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>+ 新增戶口</button>
+              <button type="button" class="btn btn-sm btn-secondary hidden" style="padding:2px 8px;font-size:11px" data-xfer-same-acc-fx>${tr(lang, '倉內換匯', 'In-Account FX')}</button>
+              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>${tr(lang, '+ 新增戶口', '+ Add Account')}</button>
             </div>
           </div>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">轉出戶口</span><select class="select" name="fromAcc">${allAccOpts}</select></label>
-            <label class="field"><span class="field-label">轉入戶口（可選同戶口換匯或貸款）</span><select class="select" name="toAcc">${allAccOpts}</select></label>
+            <label class="field"><span class="field-label">${tr(lang, '轉出戶口', 'From Account')}</span><select class="select" name="fromAcc">${allAccOpts}</select></label>
+            <label class="field"><span class="field-label">${tr(lang, '轉入戶口（可選同戶口換匯或貸款）', 'To Account (Same for FX or Loan)')}</span><select class="select" name="toAcc">${allAccOpts}</select></label>
           </div>
           <div class="form-grid-2 hidden" data-xfer-ccy-row>
-            <label class="field"><span class="field-label">轉出幣種（現金子倉）</span><select class="select" name="fromCurrency"></select></label>
-            <label class="field"><span class="field-label">轉入幣種（可自動開啟新子倉）</span><select class="select" name="toCurrency"></select></label>
+            <label class="field"><span class="field-label">${tr(lang, '轉出幣種（現金子倉）', 'From Currency (Pocket)')}</span><select class="select" name="fromCurrency"></select></label>
+            <label class="field"><span class="field-label">${tr(lang, '轉入幣種（可自動開啟新子倉）', 'To Currency (Auto-creates Pocket)')}</span><select class="select" name="toCurrency"></select></label>
           </div>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">轉出金額（按轉出幣種）</span><input class="input tabular-nums" name="xferFromAmt" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
-            <label class="field"><span class="field-label">實際到帳（跨幣種選填）</span><input class="input tabular-nums" name="xferToAmt" type="text" inputmode="none" data-open-calc placeholder="留空自動換算" /></label>
+            <label class="field"><span class="field-label">${tr(lang, '轉出金額（按轉出幣種）', 'Amount Sent (Source Currency)')}</span><input class="input tabular-nums" name="xferFromAmt" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
+            <label class="field"><span class="field-label">${tr(lang, '實際到帳（跨幣種選填）', 'Actual Received (Optional, FX)')}</span><input class="input tabular-nums" name="xferToAmt" type="text" inputmode="none" data-open-calc placeholder="${tr(lang, '留空自動換算', 'Leave blank for auto FX')}" /></label>
           </div>
-          <label class="field"><span class="field-label">其中貸款利息（HKD · 還貸款選填）</span><input class="input tabular-nums" name="loanInterest" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
-          <div class="chart-tooltip-bar" data-live-xfer-preview>跨幣轉帳或倉內換匯可輸入實際到帳金額以檢視隱含匯率</div>
+          <label class="field"><span class="field-label">${tr(lang, '其中貸款利息（HKD · 還貸款選填）', 'Loan Interest Portion (HKD, Optional)')}</span><input class="input tabular-nums" name="loanInterest" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
+          <div class="chart-tooltip-bar" data-live-xfer-preview>${tr(lang, '跨幣轉帳或倉內換匯可輸入實際到帳金額以檢視隱含匯率', 'Enter actual received amount on FX transfers to see implied rate')}</div>
         </div>
 
         <div data-pane="repay" class="stack-sm hidden">
           <div class="row-between">
-            <span class="muted">由銀行戶口償還信用卡結欠</span>
+            <span class="muted">${tr(lang, '由銀行戶口償還信用卡結欠', 'Repay credit card balance from a bank account')}</span>
             <div class="row-gap" style="gap:6px">
-              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>+ 戶口</button>
-              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-card>+ 信用卡</button>
+              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-account>${tr(lang, '+ 戶口', '+ Account')}</button>
+              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-inline-add-card>${tr(lang, '+ 信用卡', '+ Card')}</button>
             </div>
           </div>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">扣款戶口</span><select class="select" name="repayAcc">${allAccOpts}</select></label>
-            <label class="field"><span class="field-label">還款信用卡</span><select class="select" name="repayCard">${state.creditCards.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (欠 $${(c.billedAmount + c.unbilledAmount).toFixed(0)})</option>`).join('')}</select></label>
+            <label class="field"><span class="field-label">${tr(lang, '扣款戶口', 'Pay From Account')}</span><select class="select" name="repayAcc">${allAccOpts}</select></label>
+            <label class="field"><span class="field-label">${tr(lang, '還款信用卡', 'Credit Card')}</span><select class="select" name="repayCard">${state.creditCards.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(displayCardName(c.name, lang))} (${tr(lang, '欠', 'Due')} $${(c.billedAmount + c.unbilledAmount).toFixed(0)})</option>`).join('')}</select></label>
           </div>
           <div class="field">
             <div class="row-between" style="flex-wrap:wrap;gap:6px">
-              <span class="field-label">還款金額 (HKD)</span>
+              <span class="field-label">${tr(lang, '還款金額 (HKD)', 'Repayment Amount (HKD)')}</span>
               <div class="row-gap" style="gap:6px">
-                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-fill-card-debt="billed">填入已出結欠</button>
-                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-fill-card-debt="total">填入全部欠款</button>
+                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-fill-card-debt="billed">${tr(lang, '填入已出結欠', 'Fill Billed')}</button>
+                <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:11px" data-fill-card-debt="total">${tr(lang, '填入全部欠款', 'Fill Total')}</button>
               </div>
             </div>
             <input class="input tabular-nums" name="repayAmt" type="text" inputmode="none" data-open-calc placeholder="0.00" />
@@ -298,56 +329,56 @@ export function openAddTxSheet(
 
         <div data-pane="cashout" class="stack-sm hidden">
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">套現信用卡</span><select class="select" name="coCard">${state.creditCards.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('')}</select></label>
-            <label class="field"><span class="field-label">入帳銀行／錢包</span><select class="select" name="coDest">${allAccOpts}</select></label>
+            <label class="field"><span class="field-label">${tr(lang, '套現信用卡', 'Credit Card')}</span><select class="select" name="coCard">${state.creditCards.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(displayCardName(c.name, lang))}</option>`).join('')}</select></label>
+            <label class="field"><span class="field-label">${tr(lang, '入帳銀行／錢包', 'Deposit To Account / Wallet')}</span><select class="select" name="coDest">${allAccOpts}</select></label>
           </div>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">套現總額 (HKD)</span><input class="input tabular-nums" name="coGross" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
-            <label class="field"><span class="field-label">手續費 (HKD)</span><input class="input tabular-nums" name="coFee" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
+            <label class="field"><span class="field-label">${tr(lang, '套現總額 (HKD)', 'Gross Cashout (HKD)')}</span><input class="input tabular-nums" name="coGross" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
+            <label class="field"><span class="field-label">${tr(lang, '手續費 (HKD)', 'Handling Fee (HKD)')}</span><input class="input tabular-nums" name="coFee" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
           </div>
         </div>
 
         <div data-pane="stock" class="stack-sm hidden">
           <div class="form-grid-2">
             <label class="field">
-              <span class="field-label">操作</span>
+              <span class="field-label">${tr(lang, '操作', 'Action')}</span>
               <select class="select" name="stockAction">
-                <option value="buy">買入股票</option>
-                <option value="sell">賣出股票</option>
-                <option value="dividend">記錄股息</option>
+                <option value="buy">${tr(lang, '買入股票', 'Buy Stock')}</option>
+                <option value="sell">${tr(lang, '賣出股票', 'Sell Stock')}</option>
+                <option value="dividend">${tr(lang, '記錄股息', 'Record Dividend')}</option>
               </select>
             </label>
-            <label class="field"><span class="field-label">股票代號（如 2800.HK / NVDA）</span><input class="input mono" name="ticker" placeholder="2800.HK" /></label>
+            <label class="field"><span class="field-label">${tr(lang, '股票代號（如 2800.HK / NVDA）', 'Ticker (e.g. 2800.HK / NVDA)')}</span><input class="input mono" name="ticker" placeholder="2800.HK" /></label>
           </div>
           <label class="field">
-            <span class="field-label">股票名稱</span>
-            <input class="input" name="stockName" placeholder="如：盈富基金、騰訊控股、NVIDIA" />
+            <span class="field-label">${tr(lang, '股票名稱', 'Stock Name')}</span>
+            <input class="input" name="stockName" placeholder="${tr(lang, '如：盈富基金、騰訊控股、NVIDIA', 'e.g. Tracker Fund, Tencent, NVIDIA')}" />
           </label>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">股數（股息免填）</span><input class="input tabular-nums" name="shares" type="text" inputmode="none" data-open-calc placeholder="100" /></label>
-            <label class="field"><span class="field-label">成交價／股息總額（原幣）</span><input class="input tabular-nums" name="price" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
+            <label class="field"><span class="field-label">${tr(lang, '股數（股息免填）', 'Shares (Skip for Dividend)')}</span><input class="input tabular-nums" name="shares" type="text" inputmode="none" data-open-calc placeholder="100" /></label>
+            <label class="field"><span class="field-label">${tr(lang, '成交價／股息總額（原幣）', 'Price / Gross Dividend (Orig. CCY)')}</span><input class="input tabular-nums" name="price" type="text" inputmode="none" data-open-calc placeholder="0.00" /></label>
           </div>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">扣款／入帳券商戶口</span><select class="select" name="stockAcc">${allAccOpts}</select></label>
-            <label class="field"><span class="field-label">券商費率範本</span><select class="select" name="brokerId">${state.brokers.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('')}</select></label>
+            <label class="field"><span class="field-label">${tr(lang, '扣款／入帳券商戶口', 'Brokerage Account')}</span><select class="select" name="stockAcc">${allAccOpts}</select></label>
+            <label class="field"><span class="field-label">${tr(lang, '券商費率範本', 'Broker Fee Schedule')}</span><select class="select" name="brokerId">${state.brokers.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(displayBankName(b.name, lang))}</option>`).join('')}</select></label>
           </div>
           <label class="field hidden" data-stock-cash-ccy-wrap>
-            <span class="field-label">結算現金子倉幣種</span>
+            <span class="field-label">${tr(lang, '結算現金子倉幣種', 'Settlement Cash Pocket')}</span>
             <select class="select" name="stockCashCurrency"></select>
           </label>
           <div class="form-grid-2">
-            <label class="field"><span class="field-label">實際手續費覆寫（原幣，留空自動計）</span><input class="input tabular-nums" name="customFeeOrig" type="text" inputmode="none" data-open-calc placeholder="自動套用券商費率" /></label>
-            <label class="field"><span class="field-label">股息預扣稅（原幣）</span><input class="input tabular-nums" name="taxOrig" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
+            <label class="field"><span class="field-label">${tr(lang, '實際手續費覆寫（原幣，留空自動計）', 'Custom Fee Override (Blank = Auto)')}</span><input class="input tabular-nums" name="customFeeOrig" type="text" inputmode="none" data-open-calc placeholder="${tr(lang, '自動套用券商費率', 'Auto broker fee')}" /></label>
+            <label class="field"><span class="field-label">${tr(lang, '股息預扣稅（原幣）', 'Dividend Withholding Tax (Orig. CCY)')}</span><input class="input tabular-nums" name="taxOrig" type="text" inputmode="none" data-open-calc placeholder="0.00" value="" /></label>
           </div>
           <div class="row-between">
-            <div class="chart-tooltip-bar" data-live-stock-preview style="flex:1;margin-top:0">輸入代號、股數與成交價以預覽費用（ETF 自動 0% 印花稅）</div>
-            <button type="button" class="btn btn-sm btn-secondary" data-us-div-tax style="margin-left:8px">美股 30% 稅</button>
+            <div class="chart-tooltip-bar" data-live-stock-preview style="flex:1;margin-top:0">${tr(lang, '輸入代號、股數與成交價以預覽費用（ETF 自動 0% 印花稅）', 'Enter ticker, shares & price to preview fees (0% HK stamp duty on ETFs)')}</div>
+            <button type="button" class="btn btn-sm btn-secondary" data-us-div-tax style="margin-left:8px">${tr(lang, '美股 30% 稅', 'US 30% Tax')}</button>
           </div>
         </div>
 
         <div class="row-gap">
-          <button type="submit" class="btn btn-primary" style="flex:1">儲存記帳</button>
-          <button type="button" class="btn btn-secondary" data-save-another>儲存並再記一筆</button>
+          <button type="submit" class="btn btn-primary" style="flex:1">${tr(lang, '儲存記帳', 'Save Entry')}</button>
+          <button type="button" class="btn btn-secondary" data-save-another>${tr(lang, '儲存並再記一筆', 'Save & Add Another')}</button>
         </div>
       </form>
     `,
@@ -371,14 +402,18 @@ export function openAddTxSheet(
         const s = ctx.getState();
         const map = flow === 'income' ? s.customIncomeCategories : s.customCategories;
         const cats = Object.keys(map);
-        catSel.innerHTML = cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        catSel.innerHTML = cats
+          .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(displayCategory(c, lang))}</option>`)
+          .join('');
         const targetCat = initialOpts?.category || preset?.category;
         if (targetCat && cats.includes(targetCat)) catSel.value = targetCat;
         const fillSub = () => {
           const subs = map[catSel.value] || [];
           subSel.innerHTML =
-            `<option value="">（不指定）</option>` +
-            subs.map((sub) => `<option value="${escapeHtml(sub)}">${escapeHtml(sub)}</option>`).join('');
+            `<option value="">${tr(lang, '（不指定）', '(None)')}</option>` +
+            subs
+              .map((sub) => `<option value="${escapeHtml(sub)}">${escapeHtml(displaySubcategory(sub, lang))}</option>`)
+              .join('');
           if (preset?.subcategory && subs.includes(preset.subcategory)) subSel.value = preset.subcategory;
         };
         fillSub();
@@ -398,7 +433,7 @@ export function openAddTxSheet(
             .transactions.filter((t) => t.type === 'expense' && t.accountRef === accSel.value)
             .slice(0, 30);
           refundSel.innerHTML =
-            `<option value="">不連結（一般信用卡退款）</option>` +
+            `<option value="">${tr(lang, '不連結（一般信用卡退款）', 'Unlinked (General Card Refund)')}</option>` +
             candidates
               .map(
                 (t) =>
@@ -413,7 +448,11 @@ export function openAddTxSheet(
         const fd = new FormData(form);
         const val = evalSafeAmountExpression(fd.get('amount'));
         if (!Number.isFinite(val) || val <= 0) {
-          livePreview.textContent = '輸入金額以即時試算折算港幣、外幣費與信用卡回贈';
+          livePreview.textContent = tr(
+            lang,
+            '輸入金額以即時試算折算港幣、外幣費與信用卡回贈',
+            'Enter an amount to preview HKD equivalent, FX fee & card rewards'
+          );
           return;
         }
         const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
@@ -446,20 +485,34 @@ export function openAddTxSheet(
               undefined,
               fxFeeHKD
             );
-            parts.push(`實付 $${netHKD.toFixed(2)}`);
-            if (fxFeeHKD > 0) parts.push(`含外幣費 $${fxFeeHKD.toFixed(2)}`);
-            parts.push(`預計回贈 +${rw.rebate}${rw.unit === '飛行里數' ? '里' : '元'}（${rw.ruleName}）`);
+            parts.push(tr(lang, `實付 $${netHKD.toFixed(2)}`, `Net $${netHKD.toFixed(2)}`));
+            if (fxFeeHKD > 0) parts.push(tr(lang, `含外幣費 $${fxFeeHKD.toFixed(2)}`, `incl. FX fee $${fxFeeHKD.toFixed(2)}`));
+            const ruleDisp = displayRebateRuleName(rw.ruleName, lang);
+            parts.push(
+              tr(
+                lang,
+                `預計回贈 +${rw.rebate}${rw.unit === '飛行里數' ? '里' : '元'}（${ruleDisp}）`,
+                `Est. Reward +${rw.unit === '飛行里數' ? `${rw.rebate} mi` : `$${rw.rebate}`} (${ruleDisp})`
+              )
+            );
           }
         } else {
           const netHKD = Math.max(0, financeMoney(grossHKD - offsetAmt));
-          parts.push(`折算港幣 $${netHKD.toFixed(2)}${ccy !== 'HKD' ? ` (1 ${ccy} ≈ ${fx.toFixed(4)} HKD)` : ''}`);
+          const fxNote = ccy !== 'HKD' ? ` (1 ${ccy} ≈ ${fx.toFixed(4)} HKD)` : '';
+          parts.push(tr(lang, `折算港幣 $${netHKD.toFixed(2)}${fxNote}`, `HKD Equivalent $${netHKD.toFixed(2)}${fxNote}`));
           if (accRef.startsWith('acc:')) {
             const acc = s.accounts.find((a) => a.id === accRef.slice(4));
             if (acc && isMultiCurrencyAccount(acc)) {
               const explicitPocket = String(fd.get('stdAccountCurrency') || '').trim().toUpperCase();
               const pockets = getAccountCurrencyBalances(acc);
               const matched = explicitPocket || (ccy in pockets ? ccy : acc.currency);
-              parts.push(`${modeInput.value === 'income' ? '入帳' : '扣款'} ${matched} 子倉`);
+              parts.push(
+                tr(
+                  lang,
+                  `${modeInput.value === 'income' ? '入帳' : '扣款'} ${matched} 子倉`,
+                  `${modeInput.value === 'income' ? 'Credit' : 'Debit'} ${matched} pocket`
+                )
+              );
             }
           }
         }
@@ -476,32 +529,58 @@ export function openAddTxSheet(
         const fAmt = parseFormAmount(fd.get('xferFromAmt'), 0);
         const tAmt = parseFormAmount(fd.get('xferToAmt'), 0);
         if (!fromAcc || !toAcc) {
-          xferPreview.textContent = '請先選擇轉出及轉入戶口';
+          xferPreview.textContent = tr(lang, '請先選擇轉出及轉入戶口', 'Select source and destination accounts');
           return;
         }
         const isSameAcc = fromAcc.id === toAcc.id;
         if (isSameAcc && fromCcy === toCcy) {
-          xferPreview.textContent = '同戶口換匯請選擇不同的轉入幣種（例如 HKD → USD）';
+          xferPreview.textContent = tr(
+            lang,
+            '同戶口換匯請選擇不同的轉入幣種（例如 HKD → USD）',
+            'Pick a different target currency for in-account FX (e.g. HKD → USD)'
+          );
           return;
         }
         if (fromCcy !== toCcy) {
-          const prefix = isSameAcc ? `倉內換匯（${fromAcc.name}）` : `${fromAcc.name} → ${toAcc.name}`;
+          const prefix = isSameAcc
+            ? tr(lang, `倉內換匯（${fromAcc.name}）`, `In-Account FX (${fromAcc.name})`)
+            : `${fromAcc.name} → ${toAcc.name}`;
           if (fAmt > 0 && tAmt > 0) {
             const q = formatCrossFxQuote(fromCcy, fAmt, toCcy, tAmt);
-            xferPreview.textContent = `${prefix}：${fromCcy} ${fAmt.toFixed(2)} → ${toCcy} ${tAmt.toFixed(2)} · 隱含匯率：${q.text}`;
+            xferPreview.textContent = tr(
+              lang,
+              `${prefix}：${fromCcy} ${fAmt.toFixed(2)} → ${toCcy} ${tAmt.toFixed(2)} · 隱含匯率：${q.text}`,
+              `${prefix}: ${fromCcy} ${fAmt.toFixed(2)} → ${toCcy} ${tAmt.toFixed(2)} · Implied FX: ${q.text}`
+            );
           } else if (fAmt > 0) {
             const fromFx = getCurrencyRate(fromCcy, s.fxRates, s.fxManualOverrides) || 1;
             const toFx = getCurrencyRate(toCcy, s.fxRates, s.fxManualOverrides) || 1;
             const estTo = financeMoney((fAmt * fromFx) / toFx);
-            xferPreview.textContent = `${prefix}：${fromCcy} ${fAmt.toFixed(2)} → 約 ${toCcy} ${estTo.toFixed(2)}（可填實際到帳鎖定匯率）`;
+            xferPreview.textContent = tr(
+              lang,
+              `${prefix}：${fromCcy} ${fAmt.toFixed(2)} → 約 ${toCcy} ${estTo.toFixed(2)}（可填實際到帳鎖定匯率）`,
+              `${prefix}: ${fromCcy} ${fAmt.toFixed(2)} → est. ${toCcy} ${estTo.toFixed(2)} (fill received amount to lock rate)`
+            );
           } else {
-            xferPreview.textContent = `${prefix}（${fromCcy} → ${toCcy}）· 輸入金額以試算匯率`;
+            xferPreview.textContent = tr(
+              lang,
+              `${prefix}（${fromCcy} → ${toCcy}）· 輸入金額以試算匯率`,
+              `${prefix} (${fromCcy} → ${toCcy}) · Enter amount to estimate FX`
+            );
           }
         } else if (toAcc.type === 'loan' && fAmt > 0) {
           const interest = Math.max(0, parseFormAmount(fd.get('loanInterest'), 0));
-          xferPreview.textContent = `償還本金 $${Math.max(0, financeMoney(fAmt - interest)).toFixed(2)} · 利息支出 $${interest.toFixed(2)}`;
+          xferPreview.textContent = tr(
+            lang,
+            `償還本金 $${Math.max(0, financeMoney(fAmt - interest)).toFixed(2)} · 利息支出 $${interest.toFixed(2)}`,
+            `Principal $${Math.max(0, financeMoney(fAmt - interest)).toFixed(2)} · Interest $${interest.toFixed(2)}`
+          );
         } else {
-          xferPreview.textContent = '跨幣轉帳或倉內換匯可輸入實際到帳金額以檢視隱含匯率';
+          xferPreview.textContent = tr(
+            lang,
+            '跨幣轉帳或倉內換匯可輸入實際到帳金額以檢視隱含匯率',
+            'Enter actual received amount on FX transfers to see implied rate'
+          );
         }
       };
 
@@ -514,10 +593,15 @@ export function openAddTxSheet(
         const price = parseFormAmount(fd.get('price'), 0, { precision: 6 });
         const brokerId = String(fd.get('brokerId') || 'futu');
         if (!ticker || !(price > 0)) {
-          stockPreview.textContent = '輸入代號、股數與成交價以預覽費用（ETF 自動 0% 印花稅）';
+          stockPreview.textContent = tr(
+            lang,
+            '輸入代號、股數與成交價以預覽費用（ETF 自動 0% 印花稅）',
+            'Enter ticker, shares & price to preview fees (0% HK stamp duty on ETFs)'
+          );
           return;
         }
         const info = getTickerInfo(ticker);
+        const marketLabel = displayStockMarketLabel(info, lang);
         const fx = getCurrencyRate(info.currency, s.fxRates, s.fxManualOverrides) || 1;
         const pickedAcc = s.accounts.find((a) => a.id === fd.get('stockAcc'));
         let pocketHint = '';
@@ -525,12 +609,20 @@ export function openAddTxSheet(
           const explicitCcy = String(fd.get('stockCashCurrency') || '').trim().toUpperCase();
           const pockets = getAccountCurrencyBalances(pickedAcc);
           const resolvedCcy = explicitCcy || (info.currency in pockets ? info.currency : pickedAcc.currency);
-          pocketHint = ` · ${action === 'buy' ? '扣' : '入'} ${resolvedCcy} 子倉`;
+          pocketHint = tr(
+            lang,
+            ` · ${action === 'buy' ? '扣' : '入'} ${resolvedCcy} 子倉`,
+            ` · ${action === 'buy' ? 'Debit' : 'Credit'} ${resolvedCcy} pocket`
+          );
         }
         if (action === 'dividend') {
           const tax = Math.max(0, parseFormAmount(fd.get('taxOrig'), 0));
           const net = Math.max(0, price - tax);
-          stockPreview.textContent = `${info.label} (${info.currency}) 淨股息 ${net.toFixed(2)} ≈ $${financeMoney(net * fx).toFixed(2)} HKD${pocketHint}`;
+          stockPreview.textContent = tr(
+            lang,
+            `${marketLabel} (${info.currency}) 淨股息 ${net.toFixed(2)} ≈ $${financeMoney(net * fx).toFixed(2)} HKD${pocketHint}`,
+            `${marketLabel} (${info.currency}) Net Dividend ${net.toFixed(2)} ≈ $${financeMoney(net * fx).toFixed(2)} HKD${pocketHint}`
+          );
           return;
         }
         if (!(shares > 0)) return;
@@ -539,7 +631,11 @@ export function openAddTxSheet(
         const customFeeRaw = String(fd.get('customFeeOrig') || '').trim();
         const fee = customFeeRaw !== '' ? Math.max(0, parseFormAmount(customFeeRaw, 0)) : q.total;
         const totalOrig = action === 'buy' ? shares * price + fee : Math.max(0, shares * price - fee);
-        stockPreview.textContent = `${info.label} (${info.currency})${stampExempt ? ' · 免印花稅 ETF' : ''} · 費用 ${fee.toFixed(2)} · 總額 ${totalOrig.toFixed(2)} (≈ $${financeMoney(totalOrig * fx).toFixed(2)})${pocketHint}`;
+        stockPreview.textContent = tr(
+          lang,
+          `${marketLabel} (${info.currency})${stampExempt ? ' · 免印花稅 ETF' : ''} · 費用 ${fee.toFixed(2)} · 總額 ${totalOrig.toFixed(2)} (≈ $${financeMoney(totalOrig * fx).toFixed(2)})${pocketHint}`,
+          `${marketLabel} (${info.currency})${stampExempt ? ' · Stamp-Exempt ETF' : ''} · Fee ${fee.toFixed(2)} · Total ${totalOrig.toFixed(2)} (≈ $${financeMoney(totalOrig * fx).toFixed(2)})${pocketHint}`
+        );
       };
 
       const titleInput = form.querySelector<HTMLInputElement>('input[name="title"]')!;
@@ -585,8 +681,12 @@ export function openAddTxSheet(
         const diff = financeMoney(total - sum);
         splitSummaryEl.textContent =
           total > 0
-            ? `已分配 $${sum.toFixed(2)} ／ 交易總額 $${total.toFixed(2)}${Math.abs(diff) <= 0.05 ? '（完全脗合）' : diff > 0 ? `（尚餘 $${diff.toFixed(2)} 未分配）` : `（超出 $${Math.abs(diff).toFixed(2)}）`}`
-            : `已分配 $${sum.toFixed(2)}`;
+            ? tr(
+                lang,
+                `已分配 $${sum.toFixed(2)} ／ 交易總額 $${total.toFixed(2)}${Math.abs(diff) <= 0.05 ? '（完全脗合）' : diff > 0 ? `（尚餘 $${diff.toFixed(2)} 未分配）` : `（超出 $${Math.abs(diff).toFixed(2)}）`}`,
+                `Allocated $${sum.toFixed(2)} / Total $${total.toFixed(2)}${Math.abs(diff) <= 0.05 ? ' (Matched)' : diff > 0 ? ` ($${diff.toFixed(2)} left)` : ` ($${Math.abs(diff).toFixed(2)} over)`}`
+              )
+            : tr(lang, `已分配 $${sum.toFixed(2)}`, `Allocated $${sum.toFixed(2)}`);
       };
       const addSplitRow = (initCat?: string, initAmt?: number) => {
         if (!splitRowsHost) return;
@@ -596,10 +696,10 @@ export function openAddTxSheet(
         row.dataset.splitRow = '1';
         row.innerHTML = `
           <select class="select" data-split-cat style="flex:1">
-            ${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+            ${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(displayCategory(c, lang))}</option>`).join('')}
           </select>
-          <input class="input tabular-nums" data-split-amt type="text" inputmode="none" data-open-calc placeholder="金額 HKD" style="width:110px" value="${initAmt && initAmt > 0 ? initAmt.toFixed(2) : ''}" />
-          <button type="button" class="btn btn-sm btn-danger-soft" data-remove-split-row aria-label="移除">×</button>
+          <input class="input tabular-nums" data-split-amt type="text" inputmode="none" data-open-calc placeholder="${tr(lang, '金額 HKD', 'Amount HKD')}" style="width:110px" value="${initAmt && initAmt > 0 ? initAmt.toFixed(2) : ''}" />
+          <button type="button" class="btn btn-sm btn-danger-soft" data-remove-split-row aria-label="${tr(lang, '移除', 'Remove')}">×</button>
         `;
         row.querySelector('[data-remove-split-row]')?.addEventListener('click', () => {
           row.remove();
@@ -660,9 +760,9 @@ export function openAddTxSheet(
           }
           clearReceiptBtn?.classList.remove('hidden');
           const kb = Math.round((pendingReceiptDataUrl.length * 0.75) / 1024);
-          ctx.showToast(`已本機離線壓縮收據相片（約 ${kb} KB）`);
+          ctx.showToast(tr(lang, `已本機離線壓縮收據相片（約 ${kb} KB）`, `Receipt photo compressed locally (~${kb} KB)`));
         } catch {
-          ctx.showToast('讀取或壓縮收據圖片失敗', { isError: true });
+          ctx.showToast(tr(lang, '讀取或壓縮收據圖片失敗', 'Failed to read or compress receipt image'), { isError: true });
         }
       });
 
@@ -718,7 +818,10 @@ export function openAddTxSheet(
         merchantMemory = buildMerchantMemory(ctx.getState(), flow);
         merchantDatalist.innerHTML = merchantMemory
           .slice(0, 40)
-          .map((m) => `<option value="${escapeHtml(m.title)}">${escapeHtml(m.category)} · 曾記 ${m.count} 次</option>`)
+          .map(
+            (m) =>
+              `<option value="${escapeHtml(m.title)}">${escapeHtml(displayCategory(m.category, lang))} · ${tr(lang, `曾記 ${m.count} 次`, `Used ${m.count}x`)}</option>`
+          )
           .join('');
       };
       const updateAAPreview = () => {
@@ -811,10 +914,14 @@ export function openAddTxSheet(
         if (!repayCardSel || !repayDebtHint) return;
         const c = ctx.getState().creditCards.find((x) => x.id === repayCardSel.value);
         if (!c) {
-          repayDebtHint.textContent = '請先新增信用卡';
+          repayDebtHint.textContent = tr(lang, '請先新增信用卡', 'Please add a credit card first');
           return;
         }
-        repayDebtHint.textContent = `已出月結單結欠 $${c.billedAmount.toFixed(2)} · 未出帳單 $${c.unbilledAmount.toFixed(2)} · 合計 $${financeMoney(c.billedAmount + c.unbilledAmount).toFixed(2)}`;
+        repayDebtHint.textContent = tr(
+          lang,
+          `已出月結單結欠 $${c.billedAmount.toFixed(2)} · 未出帳單 $${c.unbilledAmount.toFixed(2)} · 合計 $${financeMoney(c.billedAmount + c.unbilledAmount).toFixed(2)}`,
+          `Billed $${c.billedAmount.toFixed(2)} · Unbilled $${c.unbilledAmount.toFixed(2)} · Total $${financeMoney(c.billedAmount + c.unbilledAmount).toFixed(2)}`
+        );
       };
       repayCardSel?.addEventListener('change', updateRepayDebtHint);
       panel.querySelectorAll<HTMLElement>('[data-fill-card-debt]').forEach((btn) => {
@@ -830,7 +937,10 @@ export function openAddTxSheet(
           if (amt > 0) {
             repayAmtInput.value = amt.toFixed(2);
           } else {
-            ctx.showToast(`「${c.name}」目前沒有未償還結欠`, { isError: true });
+            ctx.showToast(
+              tr(lang, `「${c.name}」目前沒有未償還結欠`, `"${displayCardName(c.name, lang)}" has no outstanding balance`),
+              { isError: true }
+            );
           }
         });
       });
@@ -865,7 +975,10 @@ export function openAddTxSheet(
           const pockets = getAccountCurrencyBalances(fromAcc);
           const ccys = getAccountCurrencies(fromAcc);
           fromCcySel.innerHTML = ccys
-            .map((c) => `<option value="${c}">${c}（餘額 ${Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 })}）</option>`)
+            .map((c) => {
+              const balStr = Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 });
+              return `<option value="${c}">${c}${tr(lang, `（餘額 ${balStr}）`, ` (Bal ${balStr})`)}</option>`;
+            })
             .join('');
           fromCcySel.value = ccys.includes(prevFromCcy) ? prevFromCcy : fromAcc.currency;
         } else {
@@ -878,13 +991,17 @@ export function openAddTxSheet(
           const activeList = getActiveCurrencies(s.enabledCurrencies, existingCcys);
           const allowNewPocket = toAcc.type === 'broker' || toAcc.type === 'bank';
           const optHtml = [
-            ...existingCcys.map(
-              (c) => `<option value="${c}">${c}（現有子倉 · 餘額 ${Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 })}）</option>`
-            ),
+            ...existingCcys.map((c) => {
+              const balStr = Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 });
+              return `<option value="${c}">${c}${tr(lang, `（現有子倉 · 餘額 ${balStr}）`, ` (Existing · Bal ${balStr})`)}</option>`;
+            }),
             ...(allowNewPocket
               ? activeList
                   .filter((c) => !existingCcys.includes(c.code))
-                  .map((c) => `<option value="${c.code}">${c.code} ${c.name}（自動開啟新子倉）</option>`)
+                  .map(
+                    (c) =>
+                      `<option value="${c.code}">${c.code} ${displayCurrencyName(c.code, c.name, lang)}${tr(lang, '（自動開啟新子倉）', ' (New Pocket)')}</option>`
+                  )
               : []),
           ].join('');
           toCcySel.innerHTML = optHtml;
@@ -934,7 +1051,7 @@ export function openAddTxSheet(
         const isMulti = Boolean(pickedAcc && isMultiCurrencyAccount(pickedAcc));
         stdAccCcyWrap.classList.toggle('hidden', !isMulti);
         if (!pickedAcc || !isMulti) {
-          stdAccCcySel.innerHTML = '<option value="">自動</option>';
+          stdAccCcySel.innerHTML = `<option value="">${tr(lang, '自動', 'Auto')}</option>`;
           stdAccCcySel.value = '';
           return;
         }
@@ -942,9 +1059,12 @@ export function openAddTxSheet(
         const pockets = getAccountCurrencyBalances(pickedAcc);
         const ccys = getAccountCurrencies(pickedAcc);
         stdAccCcySel.innerHTML =
-          `<option value="">自動配對（與交易幣種相同，否則 ${escapeHtml(pickedAcc.currency)}）</option>` +
+          `<option value="">${tr(lang, `自動配對（與交易幣種相同，否則 ${escapeHtml(pickedAcc.currency)}）`, `Auto-match (tx currency, else ${escapeHtml(pickedAcc.currency)})`)}</option>` +
           ccys
-            .map((c) => `<option value="${c}">${c} 子倉（餘額 ${Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 })}）</option>`)
+            .map((c) => {
+              const balStr = Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 });
+              return `<option value="${c}">${c} ${tr(lang, `子倉（餘額 ${balStr}）`, `Pocket (Bal ${balStr})`)}</option>`;
+            })
             .join('');
         stdAccCcySel.value = ccys.includes(prev) ? prev : '';
       };
@@ -999,7 +1119,11 @@ export function openAddTxSheet(
           refreshRefundSelector();
           syncStdAccountCurrencySelector();
         }
-        merchantHint.textContent = `已自動套用「${hit.title}」常用分類（${hit.category}）與付款來源`;
+        merchantHint.textContent = tr(
+          lang,
+          `已自動套用「${hit.title}」常用分類（${hit.category}）與付款來源`,
+          `Auto-applied "${hit.title}" (${displayCategory(hit.category, lang)}) & payment source`
+        );
         merchantHint.classList.remove('hidden');
         updateStandardPreview();
       });
@@ -1022,7 +1146,7 @@ export function openAddTxSheet(
         const isMulti = Boolean(pickedAcc && isMultiCurrencyAccount(pickedAcc));
         stockCashCcyWrap.classList.toggle('hidden', !isMulti);
         if (!pickedAcc || !isMulti) {
-          stockCashCcySel.innerHTML = '<option value="">自動</option>';
+          stockCashCcySel.innerHTML = `<option value="">${tr(lang, '自動', 'Auto')}</option>`;
           stockCashCcySel.value = '';
           return;
         }
@@ -1030,9 +1154,12 @@ export function openAddTxSheet(
         const pockets = getAccountCurrencyBalances(pickedAcc);
         const ccys = getAccountCurrencies(pickedAcc);
         stockCashCcySel.innerHTML =
-          `<option value="">自動配對（優先按股票計價幣種，否則 ${escapeHtml(pickedAcc.currency)}）</option>` +
+          `<option value="">${tr(lang, `自動配對（優先按股票計價幣種，否則 ${escapeHtml(pickedAcc.currency)}）`, `Auto-match (stock currency, else ${escapeHtml(pickedAcc.currency)})`)}</option>` +
           ccys
-            .map((c) => `<option value="${c}">${c} 子倉（餘額 ${Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 })}）</option>`)
+            .map((c) => {
+              const balStr = Number(pockets[c] ?? 0).toLocaleString('en-HK', { maximumFractionDigits: 2 });
+              return `<option value="${c}">${c} ${tr(lang, `子倉（餘額 ${balStr}）`, `Pocket (Bal ${balStr})`)}</option>`;
+            })
             .join('');
         stockCashCcySel.value = ccys.includes(prev) ? prev : '';
       };
@@ -1077,7 +1204,7 @@ export function openAddTxSheet(
         if (mode === 'expense' || mode === 'income') {
           const rawVal = evalSafeAmountExpression(fd.get('amount'));
           if (!Number.isFinite(rawVal) || rawVal <= 0) {
-            ctx.showToast('請輸入大於零的有效金額', { isError: true });
+            ctx.showToast(tr(lang, '請輸入大於零的有效金額', 'Please enter a valid amount greater than zero'), { isError: true });
             return;
           }
           const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
@@ -1100,7 +1227,7 @@ export function openAddTxSheet(
           if (accRef.startsWith('card:')) {
             const card = s.creditCards.find((c) => c.id === accRef.slice(5));
             if (!card) {
-              ctx.showToast('請先建立信用卡或選擇戶口', { isError: true });
+              ctx.showToast(tr(lang, '請先建立信用卡或選擇戶口', 'Please add a credit card or select an account'), { isError: true });
               return;
             }
             accountName = card.name;
@@ -1114,12 +1241,12 @@ export function openAddTxSheet(
           } else if (accRef.startsWith('acc:')) {
             const acc = s.accounts.find((a) => a.id === accRef.slice(4));
             if (!acc) {
-              ctx.showToast('請先建立戶口', { isError: true });
+              ctx.showToast(tr(lang, '請先建立戶口', 'Please add an account first'), { isError: true });
               return;
             }
             accountName = acc.name;
           } else {
-            ctx.showToast('請選擇付款／入帳來源', { isError: true });
+            ctx.showToast(tr(lang, '請選擇付款／入帳來源', 'Please select a payment or deposit source'), { isError: true });
             return;
           }
 
@@ -1131,7 +1258,14 @@ export function openAddTxSheet(
             if (rows.length > 0) {
               const splitSum = financeMoney(rows.reduce((a, b) => a + b.amountHKD, 0));
               if (Math.abs(splitSum - amountHKD) > 0.05) {
-                ctx.showToast(`拆單金額合計 $${splitSum.toFixed(2)} 與交易總額 $${amountHKD.toFixed(2)} 不符，請調整後儲存`, { isError: true });
+                ctx.showToast(
+                  tr(
+                    lang,
+                    `拆單金額合計 $${splitSum.toFixed(2)} 與交易總額 $${amountHKD.toFixed(2)} 不符，請調整後儲存`,
+                    `Split total $${splitSum.toFixed(2)} does not match transaction total $${amountHKD.toFixed(2)}`
+                  ),
+                  { isError: true }
+                );
                 return;
               }
               splits = rows;
@@ -1176,14 +1310,15 @@ export function openAddTxSheet(
           const stdAccCcy = accRef.startsWith('acc:')
             ? String(fd.get('stdAccountCurrency') || '').trim().toUpperCase() || undefined
             : undefined;
-          const title = String(fd.get('title') || '').trim() || String(fd.get('category') || '記帳');
+          const rawCategory = String(fd.get('category') || '');
+          const title = String(fd.get('title') || '').trim() || displayCategory(rawCategory, lang) || tr(lang, '記帳', 'Entry');
           const tx: Transaction = {
             id: createUniqueId('tx'),
             date,
             type: mode,
             title,
             merchant: title,
-            category: String(fd.get('category') || '其他'),
+            category: rawCategory || '其他',
             subcategory: String(fd.get('subcategory') || ''),
             amountHKD,
             grossAmountHKD: grossHKD,
@@ -1215,7 +1350,7 @@ export function openAddTxSheet(
           const res = commitTransaction(s, tx);
           if (!res.ok) {
             if (receiptAttachmentId) await ctx.storage.deleteAttachment(receiptAttachmentId);
-            ctx.showToast(res.error || '記帳失敗', { isError: true });
+            ctx.showToast(res.error || tr(lang, '記帳失敗', 'Failed to save entry'), { isError: true });
             return;
           }
 
@@ -1276,23 +1411,29 @@ export function openAddTxSheet(
           const loanInterest = financeMoney(parseFormAmount(fd.get('loanInterest'), 0));
           const isSameAcc = fromId === toId;
           if (!fromAcc || !toAcc || !(fromAmt > 0)) {
-            ctx.showToast('請選擇戶口並輸入大於零的轉出金額', { isError: true });
+            ctx.showToast(
+              tr(lang, '請選擇戶口並輸入大於零的轉出金額', 'Please select accounts and enter an amount greater than zero'),
+              { isError: true }
+            );
             return;
           }
           if (isSameAcc && fromCcy === toCcy) {
-            ctx.showToast('同戶口換匯必須選擇不同幣種（例如 HKD → USD）', { isError: true });
+            ctx.showToast(
+              tr(lang, '同戶口換匯必須選擇不同幣種（例如 HKD → USD）', 'In-account FX requires different source and target currencies (e.g. HKD → USD)'),
+              { isError: true }
+            );
             return;
           }
           const fromFx = getCurrencyRate(fromCcy, s.fxRates, s.fxManualOverrides) || 1;
           const amountHKD = financeMoney(fromAmt * fromFx);
           const quote = toAmtCustom > 0 && fromCcy !== toCcy ? formatCrossFxQuote(fromCcy, fromAmt, toCcy, toAmtCustom) : { rate: null, text: '' };
           const xferTitle = isSameAcc
-            ? `倉內換匯：${fromAcc.name} (${fromCcy} → ${toCcy})`
+            ? tr(lang, `倉內換匯：${fromAcc.name} (${fromCcy} → ${toCcy})`, `In-Account FX: ${fromAcc.name} (${fromCcy} → ${toCcy})`)
             : toAcc.type === 'loan'
-            ? `貸款還款：${fromAcc.name} → ${toAcc.name}`
+            ? tr(lang, `貸款還款：${fromAcc.name} → ${toAcc.name}`, `Loan Repayment: ${fromAcc.name} → ${toAcc.name}`)
             : fromCcy !== toCcy
-            ? `跨幣轉帳：${fromAcc.name} (${fromCcy}) → ${toAcc.name} (${toCcy})`
-            : `戶口轉帳：${fromAcc.name} → ${toAcc.name}`;
+            ? tr(lang, `跨幣轉帳：${fromAcc.name} (${fromCcy}) → ${toAcc.name} (${toCcy})`, `FX Transfer: ${fromAcc.name} (${fromCcy}) → ${toAcc.name} (${toCcy})`)
+            : tr(lang, `戶口轉帳：${fromAcc.name} → ${toAcc.name}`, `Transfer: ${fromAcc.name} → ${toAcc.name}`);
           const res = commitTransaction(s, {
             id: createUniqueId('tx'),
             date,
@@ -1311,10 +1452,10 @@ export function openAddTxSheet(
             impliedFxRate: quote.rate,
             loanInterestHKD: toAcc.type === 'loan' ? loanInterest : 0,
             loanPrincipalHKD: toAcc.type === 'loan' ? financeMoney(amountHKD - loanInterest) : undefined,
-            note: quote.text ? `實際匯率：${quote.text}` : '',
+            note: quote.text ? tr(lang, `實際匯率：${quote.text}`, `Actual FX: ${quote.text}`) : '',
           });
           if (!res.ok) {
-            ctx.showToast(res.error || '轉帳失敗', { isError: true });
+            ctx.showToast(res.error || tr(lang, '轉帳失敗', 'Transfer failed'), { isError: true });
             return;
           }
         } else if (mode === 'repay') {
@@ -1324,14 +1465,17 @@ export function openAddTxSheet(
           const card = s.creditCards.find((c) => c.id === cardId);
           const acc = s.accounts.find((a) => a.id === accId);
           if (!card || !acc || !(amt > 0)) {
-            ctx.showToast('請選擇扣款戶口、信用卡與正數金額', { isError: true });
+            ctx.showToast(
+              tr(lang, '請選擇扣款戶口、信用卡與正數金額', 'Please select a payment account, credit card, and positive amount'),
+              { isError: true }
+            );
             return;
           }
           const res = commitTransaction(s, {
             id: createUniqueId('tx'),
             date,
             type: 'repay',
-            title: `繳付 ${card.name} 卡數`,
+            title: tr(lang, `繳付 ${card.name} 卡數`, `Repay ${displayCardName(card.name, lang)}`),
             category: '卡數還款',
             amountHKD: amt,
             accountRef: `acc:${acc.id}`,
@@ -1341,7 +1485,7 @@ export function openAddTxSheet(
             targetName: card.name,
           });
           if (!res.ok) {
-            ctx.showToast(res.error || '還款失敗', { isError: true });
+            ctx.showToast(res.error || tr(lang, '還款失敗', 'Repayment failed'), { isError: true });
             return;
           }
         } else if (mode === 'cashout') {
@@ -1351,14 +1495,17 @@ export function openAddTxSheet(
           const fee = Math.max(0, financeMoney(parseFormAmount(fd.get('coFee'), 0)));
           const card = s.creditCards.find((c) => c.id === cardId);
           if (!card || !(gross > fee)) {
-            ctx.showToast('請選擇信用卡並確保套現總額大於手續費', { isError: true });
+            ctx.showToast(
+              tr(lang, '請選擇信用卡並確保套現總額大於手續費', 'Please select a credit card and ensure gross amount exceeds fee'),
+              { isError: true }
+            );
             return;
           }
           const res = commitTransaction(s, {
             id: createUniqueId('txco'),
             date,
             type: 'cashout',
-            title: `信用卡套現：${card.name}`,
+            title: tr(lang, `信用卡套現：${card.name}`, `Card Cashout: ${displayCardName(card.name, lang)}`),
             category: '信用卡套現',
             amountHKD: gross,
             feeHKD: fee,
@@ -1369,7 +1516,7 @@ export function openAddTxSheet(
             accountName: card.name,
           });
           if (!res.ok) {
-            ctx.showToast(res.error || '套現記錄失敗', { isError: true });
+            ctx.showToast(res.error || tr(lang, '套現記錄失敗', 'Failed to record cashout'), { isError: true });
             return;
           }
         } else if (mode === 'stock') {
@@ -1406,11 +1553,11 @@ export function openAddTxSheet(
               taxOrig,
               txFxRate: fx,
               amountHKD: netHKD,
-              title: `股息入帳：${resolvedStockName} (${ticker})`,
+              title: tr(lang, `股息入帳：${resolvedStockName} (${ticker})`, `Dividend: ${resolvedStockName} (${ticker})`),
               category: '投資',
             });
             if (!res.ok) {
-              ctx.showToast(res.error || '股息記錄失敗', { isError: true });
+              ctx.showToast(res.error || tr(lang, '股息記錄失敗', 'Failed to record dividend'), { isError: true });
               return;
             }
           } else {
@@ -1434,11 +1581,15 @@ export function openAddTxSheet(
               originalCurrency: info.currency,
               txFxRate: fx,
               amountHKD: financeMoney((shares * price + (action === 'buy' ? feeOrig : -feeOrig)) * fx),
-              title: `${action === 'buy' ? '買入' : '賣出'} ${resolvedStockName} (${shares}股)`,
+              title: tr(
+                lang,
+                `${action === 'buy' ? '買入' : '賣出'} ${resolvedStockName} (${shares}股)`,
+                `${action === 'buy' ? 'Buy' : 'Sell'} ${resolvedStockName} (${shares} sh)`
+              ),
               category: '投資',
             });
             if (!res.ok) {
-              ctx.showToast(res.error || '股票交易失敗', { isError: true });
+              ctx.showToast(res.error || tr(lang, '股票交易失敗', 'Stock trade failed'), { isError: true });
               return;
             }
           }
@@ -1460,10 +1611,10 @@ export function openAddTxSheet(
           splitWrap?.classList.add('hidden');
           if (splitRowsHost) splitRowsHost.innerHTML = '';
           updateStandardPreview();
-          ctx.showToast('已儲存！可繼續記下一筆');
+          ctx.showToast(tr(lang, '已儲存！可繼續記下一筆', 'Saved! Ready for the next entry'));
         } else {
           ctx.closeSheet();
-          ctx.showToast('已成功記錄並更新結餘');
+          ctx.showToast(tr(lang, '已成功記錄並更新結餘', 'Saved and balances updated'));
         }
       };
 
@@ -1505,6 +1656,7 @@ export function openAddTxSheet(
 
 export function openEditTxSheet(ctx: AppContext, txId: string): void {
   const state = ctx.getState();
+  const lang = resolveLanguage(state.generalSettings.language);
   const tx = state.transactions.find((x) => x.id === txId);
   if (!tx) return;
   const linkedRefunds = state.transactions.filter((x) => x.type === 'income' && x.refundOfTxId === tx.id);
@@ -1515,15 +1667,19 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
     !tx.rebateOffsetCardId &&
     !tx.refundOfTxId;
 
+  const cardTag = tr(lang, '信用卡', 'Card');
   const accSelectOpts = [
     ...state.accounts
       .filter((a) => a.type !== 'loan')
       .map((a) => {
         const ccyTag = isMultiCurrencyAccount(a) ? getAccountCurrencies(a).join('/') : a.currency;
-        return `<option value="acc:${escapeHtml(a.id)}" ${tx.accountRef === `acc:${a.id}` ? 'selected' : ''}>[${accountTypeTag(a.type)}] ${escapeHtml(a.name)} (${escapeHtml(ccyTag)})</option>`;
+        return `<option value="acc:${escapeHtml(a.id)}" ${tx.accountRef === `acc:${a.id}` ? 'selected' : ''}>[${accountTypeTag(a.type, lang)}] ${escapeHtml(a.name)} (${escapeHtml(ccyTag)})</option>`;
       }),
     ...(tx.type === 'expense'
-      ? state.creditCards.map((c) => `<option value="card:${escapeHtml(c.id)}" ${tx.accountRef === `card:${c.id}` ? 'selected' : ''}>[信用卡] ${escapeHtml(c.name)}</option>`)
+      ? state.creditCards.map(
+          (c) =>
+            `<option value="card:${escapeHtml(c.id)}" ${tx.accountRef === `card:${c.id}` ? 'selected' : ''}>[${cardTag}] ${escapeHtml(displayCardName(c.name, lang))}</option>`
+        )
       : []),
   ].join('');
 
@@ -1536,16 +1692,16 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
   const showReceiptEditor = isFeatureEnabled(state, 'receiptPhotos') || Boolean(tx.receiptAttachmentId);
 
   ctx.openSheet(
-    '編輯交易',
+    tr(lang, '編輯交易', 'Edit Transaction'),
     `
       <form id="sheet-edit-tx-form" class="stack-sm">
         <div class="form-grid-2">
           <label class="field">
-            <span class="field-label">商戶／標題</span>
+            <span class="field-label">${tr(lang, '商戶／標題', 'Merchant / Title')}</span>
             <input class="input" name="title" value="${escapeHtml(tx.title)}" required />
           </label>
           <label class="field">
-            <span class="field-label">日期</span>
+            <span class="field-label">${tr(lang, '日期', 'Date')}</span>
             <input class="input" name="date" type="date" value="${escapeHtml(tx.date)}" required />
           </label>
         </div>
@@ -1553,11 +1709,11 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           isForeignStd
             ? `<div class="form-grid-2">
                 <label class="field">
-                  <span class="field-label">原幣金額 (${escapeHtml(tx.originalCurrency || '')})</span>
+                  <span class="field-label">${tr(lang, '原幣金額', 'Original Amount')} (${escapeHtml(tx.originalCurrency || '')})</span>
                   <input class="input tabular-nums" name="originalAmount" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${Number(tx.originalAmount || 0) > 0 ? Number(tx.originalAmount) : ''}" required />
                 </label>
                 <label class="field">
-                  <span class="field-label">折算匯率 (1 ${escapeHtml(tx.originalCurrency || '')} → HKD)</span>
+                  <span class="field-label">${tr(lang, '折算匯率', 'FX Rate')} (1 ${escapeHtml(tx.originalCurrency || '')} → HKD)</span>
                   <input class="input tabular-nums" name="txFxRate" type="number" step="0.000001" min="0.000001" value="${Number(tx.txFxRate || 1)}" required />
                 </label>
               </div>`
@@ -1565,17 +1721,17 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         }
         <div class="form-grid-2">
           <label class="field">
-            <span class="field-label">金額 (HKD)</span>
+            <span class="field-label">${tr(lang, '金額 (HKD)', 'Amount (HKD)')}</span>
             <input class="input tabular-nums" name="amountHKD" type="text" inputmode="none" ${tx.type === 'holding_adjustment' || tx.type === 'stock' ? 'readonly' : 'data-open-calc'} placeholder="0.00" value="${Number(tx.amountHKD || 0) > 0 ? tx.amountHKD : ''}" />
           </label>
           ${
             tx.type === 'expense' || tx.type === 'income'
               ? `<label class="field">
-                  <span class="field-label">主分類</span>
+                  <span class="field-label">${tr(lang, '主分類', 'Category')}</span>
                   <select class="select" name="category"></select>
                 </label>`
               : `<label class="field">
-                  <span class="field-label">分類</span>
+                  <span class="field-label">${tr(lang, '分類', 'Category')}</span>
                   <input class="input" name="category" value="${escapeHtml(tx.category)}" />
                 </label>`
           }
@@ -1583,36 +1739,36 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         ${
           tx.type === 'expense' || tx.type === 'income'
             ? `<label class="field">
-                <span class="field-label">子分類</span>
+                <span class="field-label">${tr(lang, '子分類', 'Subcategory')}</span>
                 <select class="select" name="subcategory"></select>
               </label>`
             : ''
         }
         ${
           canSwitchAcc
-            ? `<label class="field"><span class="field-label">付款／入帳來源（可原子切換戶口↔信用卡）</span><select class="select" name="accountRef">${accSelectOpts}</select></label>`
+            ? `<label class="field"><span class="field-label">${tr(lang, '付款／入帳來源（可原子切換戶口↔信用卡）', 'Account / Card (Switchable)')}</span><select class="select" name="accountRef">${accSelectOpts}</select></label>`
             : ''
         }
         ${
           tx.rebateOffsetCardId
-            ? `<label class="field"><span class="field-label">回贈抵銷金額 (HKD)</span><input class="input tabular-nums" name="rebateOffset" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${Number(tx.rebateOffset || 0) > 0 ? Number(tx.rebateOffset) : ''}" /></label>`
+            ? `<label class="field"><span class="field-label">${tr(lang, '回贈抵銷金額 (HKD)', 'Rebate Offset (HKD)')}</span><input class="input tabular-nums" name="rebateOffset" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${Number(tx.rebateOffset || 0) > 0 ? Number(tx.rebateOffset) : ''}" /></label>`
             : ''
         }
         ${
           tx.type === 'transfer'
             ? `<div class="form-grid-2">
-                <label class="field"><span class="field-label">實際到帳金額（${escapeHtml(tx.toCurrency || '轉入幣種')}）</span><input class="input tabular-nums" name="toAmount" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.toAmount && tx.toAmount > 0 ? tx.toAmount : ''}" /></label>
-                <label class="field"><span class="field-label">其中貸款利息 (HKD)</span><input class="input tabular-nums" name="loanInterestHKD" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.loanInterestHKD && tx.loanInterestHKD > 0 ? tx.loanInterestHKD : ''}" /></label>
+                <label class="field"><span class="field-label">${tr(lang, `實際到帳金額（${escapeHtml(tx.toCurrency || '轉入幣種')}）`, `Actual Received (${escapeHtml(tx.toCurrency || 'Target CCY')})`)}</span><input class="input tabular-nums" name="toAmount" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.toAmount && tx.toAmount > 0 ? tx.toAmount : ''}" /></label>
+                <label class="field"><span class="field-label">${tr(lang, '其中貸款利息 (HKD)', 'Loan Interest (HKD)')}</span><input class="input tabular-nums" name="loanInterestHKD" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.loanInterestHKD && tx.loanInterestHKD > 0 ? tx.loanInterestHKD : ''}" /></label>
               </div>`
             : ''
         }
         ${
           tx.type === 'stock'
             ? `<div class="form-grid-2">
-                <label class="field"><span class="field-label">股數</span><input class="input tabular-nums" name="shares" type="text" inputmode="none" data-open-calc placeholder="100" value="${tx.shares && tx.shares > 0 ? tx.shares : ''}" /></label>
-                <label class="field"><span class="field-label">成交價（原幣）</span><input class="input tabular-nums" name="price" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.price && tx.price > 0 ? tx.price : ''}" /></label>
+                <label class="field"><span class="field-label">${tr(lang, '股數', 'Shares')}</span><input class="input tabular-nums" name="shares" type="text" inputmode="none" data-open-calc placeholder="100" value="${tx.shares && tx.shares > 0 ? tx.shares : ''}" /></label>
+                <label class="field"><span class="field-label">${tr(lang, '成交價（原幣）', 'Price (Orig. CCY)')}</span><input class="input tabular-nums" name="price" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.price && tx.price > 0 ? tx.price : ''}" /></label>
               </div>
-              <label class="field"><span class="field-label">手續費（原幣）</span><input class="input tabular-nums" name="feeOrig" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.feeOrig && tx.feeOrig > 0 ? tx.feeOrig : ''}" /></label>`
+              <label class="field"><span class="field-label">${tr(lang, '手續費（原幣）', 'Fee (Orig. CCY)')}</span><input class="input tabular-nums" name="feeOrig" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${tx.feeOrig && tx.feeOrig > 0 ? tx.feeOrig : ''}" /></label>`
             : ''
         }
         ${
@@ -1621,9 +1777,9 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
                 <div class="row-between" style="flex-wrap:wrap;gap:6px">
                   <label class="row-gap" style="font-size:12.5px;font-weight:700;cursor:pointer">
                     <input type="checkbox" name="editEnableSplit" ${tx.splits && tx.splits.length > 0 ? 'checked' : ''} />
-                    <span>拆單多分類</span>
+                    <span>${tr(lang, '拆單多分類', 'Split Categories')}</span>
                   </label>
-                  <button type="button" class="btn btn-sm btn-secondary ${tx.splits && tx.splits.length > 0 ? '' : 'hidden'}" data-edit-add-split>+ 新增分類</button>
+                  <button type="button" class="btn btn-sm btn-secondary ${tx.splits && tx.splits.length > 0 ? '' : 'hidden'}" data-edit-add-split>${tr(lang, '+ 新增分類', '+ Add Split')}</button>
                 </div>
                 <div data-edit-split-rows class="stack-sm ${tx.splits && tx.splits.length > 0 ? '' : 'hidden'}" style="gap:6px"></div>
                 <div class="muted tabular-nums ${tx.splits && tx.splits.length > 0 ? '' : 'hidden'}" data-edit-split-summary style="font-size:11.5px"></div>
@@ -1633,7 +1789,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         ${
           isFeatureEnabled(state, 'tags')
             ? `<div class="field">
-                <span class="field-label">標籤（逗號分隔或點選下方膠囊）</span>
+                <span class="field-label">${tr(lang, '標籤（逗號分隔或點選下方膠囊）', 'Tags (comma-separated or tap below)')}</span>
                 <input class="input" name="tags" value="${escapeHtml((tx.tags || []).join(', '))}" />
                 ${
                   state.tags.length > 0
@@ -1651,7 +1807,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         ${
           isFeatureEnabled(state, 'notes')
             ? `<label class="field">
-                <span class="field-label">備註</span>
+                <span class="field-label">${tr(lang, '備註', 'Note')}</span>
                 <input class="input" name="note" value="${escapeHtml(tx.note || '')}" />
               </label>`
             : `<input type="hidden" name="note" value="${escapeHtml(tx.note || '')}" />`
@@ -1660,44 +1816,48 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           showReceiptEditor
             ? `<div class="stack-sm" style="padding:10px;border-radius:12px;background:var(--bg-surface-muted)">
                 <div class="row-between" style="flex-wrap:wrap;gap:6px">
-                  <span class="field-label" style="margin:0">收據相片附件</span>
+                  <span class="field-label" style="margin:0">${tr(lang, '收據相片附件', 'Receipt Photo')}</span>
                   <div class="row-gap" style="gap:6px">
-                    <button type="button" class="btn btn-sm btn-secondary" data-edit-pick-receipt>${svgIcon('camera', 'xs')}<span>${tx.receiptAttachmentId ? '更換收據' : '附加收據'}</span></button>
-                    <button type="button" class="btn btn-sm btn-danger-soft ${tx.receiptAttachmentId ? '' : 'hidden'}" data-edit-clear-receipt>移除</button>
+                    <button type="button" class="btn btn-sm btn-secondary" data-edit-pick-receipt>${svgIcon('camera', 'xs')}<span>${tx.receiptAttachmentId ? tr(lang, '更換收據', 'Replace Receipt') : tr(lang, '附加收據', 'Attach Receipt')}</span></button>
+                    <button type="button" class="btn btn-sm btn-danger-soft ${tx.receiptAttachmentId ? '' : 'hidden'}" data-edit-clear-receipt>${tr(lang, '移除', 'Remove')}</button>
                   </div>
                 </div>
                 <input type="file" accept="image/*" capture="environment" class="hidden" data-edit-receipt-file />
-                <img class="receipt-thumb hidden" data-edit-receipt-preview alt="收據預覽" />
+                <img class="receipt-thumb hidden" data-edit-receipt-preview alt="${tr(lang, '收據預覽', 'Receipt preview')}" />
               </div>`
             : ''
         }
         <div class="row-gap">
-          <label class="row-gap" style="font-size:13px"><input type="checkbox" name="reconciled" ${tx.reconciled ? 'checked' : ''} /> 已對帳核對</label>
-          ${tx.type === 'expense' ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursable" ${tx.reimbursable ? 'checked' : ''} /> 待報銷</label>` : ''}
-          ${tx.reimbursable ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursed" ${tx.reimbursed ? 'checked' : ''} /> 已收回報銷</label>` : ''}
+          <label class="row-gap" style="font-size:13px"><input type="checkbox" name="reconciled" ${tx.reconciled ? 'checked' : ''} /> ${tr(lang, '已對帳核對', 'Reconciled')}</label>
+          ${tx.type === 'expense' ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursable" ${tx.reimbursable ? 'checked' : ''} /> ${tr(lang, '待報銷', 'Reimbursable')}</label>` : ''}
+          ${tx.reimbursable ? `<label class="row-gap" style="font-size:13px"><input type="checkbox" name="reimbursed" ${tx.reimbursed ? 'checked' : ''} /> ${tr(lang, '已收回報銷', 'Reimbursed')}</label>` : ''}
         </div>
         ${
           Number(tx.splitPeerShareHKD || 0) > 0 && !tx.splitSettled
             ? `<div class="card stack-sm" style="background:var(--bg-surface-muted);padding:11px">
                 <div class="row-between">
-                  <strong style="font-size:12.5px">AA 夾錢待收款（個人份額 $${Math.max(0, financeMoney(tx.amountHKD - Number(tx.splitPeerShareHKD))).toFixed(2)}）</strong>
-                  <span class="badge info tabular-nums">待收 $${Number(tx.splitPeerShareHKD).toFixed(2)}</span>
+                  <strong style="font-size:12.5px">${tr(
+                    lang,
+                    `AA 夾錢待收款（個人份額 $${Math.max(0, financeMoney(tx.amountHKD - Number(tx.splitPeerShareHKD))).toFixed(2)}）`,
+                    `AA Split Pending (My Share $${Math.max(0, financeMoney(tx.amountHKD - Number(tx.splitPeerShareHKD))).toFixed(2)})`
+                  )}</strong>
+                  <span class="badge info tabular-nums">${tr(lang, '待收', 'Owed')} $${Number(tx.splitPeerShareHKD).toFixed(2)}</span>
                 </div>
                 <div class="row-gap">
                   <select class="select" data-aa-settle-acc style="flex:1">
                     ${state.accounts
                       .filter((a) => a.type !== 'loan')
-                      .map((a) => `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type)}] ${escapeHtml(a.name)}</option>`)
+                      .map((a) => `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type, lang)}] ${escapeHtml(a.name)}</option>`)
                       .join('')}
                   </select>
-                  <button type="button" class="btn btn-sm btn-primary" data-settle-aa-now>PayMe/FPS 已收款</button>
+                  <button type="button" class="btn btn-sm btn-primary" data-settle-aa-now>${tr(lang, 'PayMe/FPS 已收款', 'Mark Paid (PayMe/FPS)')}</button>
                 </div>
               </div>`
             : ''
         }
-        <button type="submit" class="btn btn-primary btn-block">儲存修改</button>
-        ${canDuplicate ? `<button type="button" class="btn btn-secondary btn-block" data-duplicate-this-tx>${svgIcon('copy', 'xs')}<span>複製為今日新交易</span></button>` : ''}
-        <button type="button" class="btn btn-danger-soft btn-block" data-delete-this-tx>刪除此交易（移至 30 日回收筒）</button>
+        <button type="submit" class="btn btn-primary btn-block">${tr(lang, '儲存修改', 'Save Changes')}</button>
+        ${canDuplicate ? `<button type="button" class="btn btn-secondary btn-block" data-duplicate-this-tx>${svgIcon('copy', 'xs')}<span>${tr(lang, '複製為今日新交易', 'Duplicate for Today')}</span></button>` : ''}
+        <button type="button" class="btn btn-danger-soft btn-block" data-delete-this-tx>${tr(lang, '刪除此交易（移至 30 日回收筒）', 'Delete (Move to 30-Day Trash)')}</button>
       </form>
     `,
     (panel) => {
@@ -1709,15 +1869,15 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         const mainList = Object.keys(catMap);
         if (tx.category && !mainList.includes(tx.category)) mainList.unshift(tx.category);
         editCatSel.innerHTML = mainList
-          .map((c) => `<option value="${escapeHtml(c)}" ${c === tx.category ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+          .map((c) => `<option value="${escapeHtml(c)}" ${c === tx.category ? 'selected' : ''}>${escapeHtml(displayCategory(c, lang))}</option>`)
           .join('');
         const fillEditSubs = (selectedCat: string, initSub?: string) => {
           const subs = [...(catMap[selectedCat] || [])];
           if (initSub && !subs.includes(initSub)) subs.unshift(initSub);
           editSubSel.innerHTML =
-            `<option value="">（不選子分類）</option>` +
+            `<option value="">${tr(lang, '（不選子分類）', '(None)')}</option>` +
             subs
-              .map((sub) => `<option value="${escapeHtml(sub)}" ${sub === initSub ? 'selected' : ''}>${escapeHtml(sub)}</option>`)
+              .map((sub) => `<option value="${escapeHtml(sub)}" ${sub === initSub ? 'selected' : ''}>${escapeHtml(displaySubcategory(sub, lang))}</option>`)
               .join('');
         };
         fillEditSubs(editCatSel.value || tx.category, tx.subcategory);
@@ -1763,7 +1923,11 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         const total = financeMoney(parseFormAmount(editHkdInput?.value, tx.amountHKD));
         const sum = financeMoney(readEditSplits().reduce((a, b) => a + b.amountHKD, 0));
         const diff = financeMoney(total - sum);
-        editSplitSummaryEl.textContent = `已分配 $${sum.toFixed(2)} ／ 交易總額 $${total.toFixed(2)}${Math.abs(diff) <= 0.05 ? '（完全脗合）' : diff > 0 ? `（尚餘 $${diff.toFixed(2)}）` : `（超出 $${Math.abs(diff).toFixed(2)}）`}`;
+        editSplitSummaryEl.textContent = tr(
+          lang,
+          `已分配 $${sum.toFixed(2)} ／ 交易總額 $${total.toFixed(2)}${Math.abs(diff) <= 0.05 ? '（完全脗合）' : diff > 0 ? `（尚餘 $${diff.toFixed(2)}）` : `（超出 $${Math.abs(diff).toFixed(2)}）`}`,
+          `Allocated $${sum.toFixed(2)} / Total $${total.toFixed(2)}${Math.abs(diff) <= 0.05 ? ' (Matched)' : diff > 0 ? ` ($${diff.toFixed(2)} left)` : ` ($${Math.abs(diff).toFixed(2)} over)`}`
+        );
       };
       const appendEditSplitRow = (initCat?: string, initAmt?: number) => {
         if (!editSplitRowsHost) return;
@@ -1774,10 +1938,10 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         row.dataset.editSplitRow = '1';
         row.innerHTML = `
           <select class="select" style="flex:1">
-            ${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+            ${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(displayCategory(c, lang))}</option>`).join('')}
           </select>
           <input class="input tabular-nums" type="text" inputmode="none" data-open-calc placeholder="0.00" style="width:110px" value="${initAmt && initAmt > 0 ? initAmt.toFixed(2) : ''}" />
-          <button type="button" class="btn btn-sm btn-danger-soft" aria-label="移除">×</button>
+          <button type="button" class="btn btn-sm btn-danger-soft" aria-label="${tr(lang, '移除', 'Remove')}">×</button>
         `;
         row.querySelector('button')?.addEventListener('click', () => {
           row.remove();
@@ -1823,7 +1987,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
       const editClearReceiptBtn = panel.querySelector<HTMLElement>('[data-edit-clear-receipt]');
       if (editReceiptPreview) {
         editReceiptPreview.style.cursor = 'zoom-in';
-        editReceiptPreview.title = '點擊全屏放大檢視';
+        editReceiptPreview.title = tr(lang, '點擊全屏放大檢視', 'Tap to zoom fullscreen');
         editReceiptPreview.addEventListener('click', () => {
           if (editReceiptPreview.src) openReceiptLightbox(editReceiptPreview.src);
         });
@@ -1859,9 +2023,9 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           }
           editClearReceiptBtn?.classList.remove('hidden');
           const kb = Math.round((editNewReceiptDataUrl.length * 0.75) / 1024);
-          ctx.showToast(`已本機離線壓縮新收據（約 ${kb} KB）`);
+          ctx.showToast(tr(lang, `已本機離線壓縮新收據（約 ${kb} KB）`, `New receipt compressed locally (~${kb} KB)`));
         } catch {
-          ctx.showToast('讀取或壓縮收據圖片失敗', { isError: true });
+          ctx.showToast(tr(lang, '讀取或壓縮收據圖片失敗', 'Failed to read or compress receipt image'), { isError: true });
         }
       });
 
@@ -1902,7 +2066,14 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
             if (rows.length > 0) {
               const splitSum = financeMoney(rows.reduce((a, b) => a + b.amountHKD, 0));
               if (Math.abs(splitSum - targetAmtHKD) > 0.05) {
-                ctx.showToast(`拆單金額合計 $${splitSum.toFixed(2)} 與交易總額 $${targetAmtHKD.toFixed(2)} 不符`, { isError: true });
+                ctx.showToast(
+                  tr(
+                    lang,
+                    `拆單金額合計 $${splitSum.toFixed(2)} 與交易總額 $${targetAmtHKD.toFixed(2)} 不符`,
+                    `Split total $${splitSum.toFixed(2)} does not match transaction total $${targetAmtHKD.toFixed(2)}`
+                  ),
+                  { isError: true }
+                );
                 return;
               }
               nextSplits = rows;
@@ -1951,13 +2122,17 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           reimbursed: fd.get('reimbursed') === 'on',
         });
         if (!res.ok) {
-          ctx.showToast(res.error || '修改失敗', { isError: true });
+          ctx.showToast(res.error || tr(lang, '修改失敗', 'Failed to update transaction'), { isError: true });
           return;
         }
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
-        ctx.showToast(res.isLegacy ? '已更新舊版歷史紀錄（戶口結餘不變）' : '已更新交易並重算結餘與同月回贈');
+        ctx.showToast(
+          res.isLegacy
+            ? tr(lang, '已更新舊版歷史紀錄（戶口結餘不變）', 'Legacy record updated (balances unchanged)')
+            : tr(lang, '已更新交易並重算結餘與同月回贈', 'Transaction updated; balances & monthly rewards recalculated')
+        );
       });
 
       panel.querySelector('[data-settle-aa-now]')?.addEventListener('click', async () => {
@@ -1965,53 +2140,82 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         const destId = destSel?.value || '';
         const res = settleSplitBillPeerShare(ctx.getState(), tx.id, destId, getLocalDateStr());
         if (!res.ok) {
-          ctx.showToast(res.error || 'AA 收款核銷失敗', { isError: true });
+          ctx.showToast(res.error || tr(lang, 'AA 收款核銷失敗', 'Failed to settle AA split'), { isError: true });
           return;
         }
         triggerHapticLight();
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
-        ctx.showToast(`已入帳朋友 AA 還款 $${Number(res.settledAmountHKD || 0).toFixed(2)}（不重複計入個人收入）`);
+        ctx.showToast(
+          tr(
+            lang,
+            `已入帳朋友 AA 還款 $${Number(res.settledAmountHKD || 0).toFixed(2)}（不重複計入個人收入）`,
+            `Recorded friend AA repayment $${Number(res.settledAmountHKD || 0).toFixed(2)} (excluded from personal income)`
+          )
+        );
       });
 
       panel.querySelector('[data-duplicate-this-tx]')?.addEventListener('click', async () => {
         const res = duplicateTransaction(ctx.getState(), tx.id, getLocalDateStr());
         if (!res.ok) {
-          ctx.showToast(res.error || '複製交易失敗', { isError: true });
+          ctx.showToast(res.error || tr(lang, '複製交易失敗', 'Failed to duplicate transaction'), { isError: true });
           return;
         }
         triggerHapticLight();
         await ctx.persist();
         ctx.closeSheet();
         ctx.render();
-        ctx.showToast(`已複製「${tx.title}」為今日新交易並更新結餘`);
+        ctx.showToast(
+          tr(
+            lang,
+            `已複製「${tx.title}」為今日新交易並更新結餘`,
+            `Duplicated "${tx.title}" for today and updated balances`
+          )
+        );
       });
 
       panel.querySelector('[data-delete-this-tx]')?.addEventListener('click', () => {
         const warnMsg =
           linkedRefunds.length > 0
-            ? `注意：此原消費已連結 ${linkedRefunds.length} 筆退款，直接刪除會令退款變成信用卡預付餘額！確定刪除嗎？`
+            ? tr(
+                lang,
+                `注意：此原消費已連結 ${linkedRefunds.length} 筆退款，直接刪除會令退款變成信用卡預付餘額！確定刪除嗎？`,
+                `Warning: This expense has ${linkedRefunds.length} linked refund(s). Deleting it will convert them into card prepaid credit. Delete anyway?`
+              )
             : tx._financeEngineVersion !== 1
-            ? '此為舊版遷移前紀錄，刪除只移除流水顯示、不會變動現有結餘。'
-            : '交易將移至 30 日回收筒，你可隨時按「撤銷」或到設定頁還原。';
+            ? tr(
+                lang,
+                '此為舊版遷移前紀錄，刪除只移除流水顯示、不會變動現有結餘。',
+                'This is a legacy pre-migration record. Deleting it removes the log entry without changing current balances.'
+              )
+            : tr(
+                lang,
+                '交易將移至 30 日回收筒，你可隨時按「撤銷」或到設定頁還原。',
+                'This transaction will move to the 30-day Recycle Bin. You can Undo anytime or restore it in Settings.'
+              );
 
         ctx.openConfirmSheet({
-          title: '確認刪除此交易？',
+          title: tr(lang, '確認刪除此交易？', 'Delete This Transaction?'),
           message: warnMsg,
-          confirmLabel: '移至回收筒',
+          confirmLabel: tr(lang, '移至回收筒', 'Move to Trash'),
           danger: true,
           onConfirm: async () => {
             const res = softDeleteTransaction(ctx.getState(), tx.id);
             if (!res.ok) {
-              ctx.showToast(res.error || '刪除失敗', { isError: true });
+              ctx.showToast(res.error || tr(lang, '刪除失敗', 'Failed to delete transaction'), { isError: true });
               return;
             }
             await ctx.persist();
             ctx.render();
-            ctx.showToast(res.isLegacy ? '已刪除舊版紀錄（結餘不變）' : '已移至回收筒並重算結餘', {
-              undoTxId: res.deleted?.id,
-            });
+            ctx.showToast(
+              res.isLegacy
+                ? tr(lang, '已刪除舊版紀錄（結餘不變）', 'Legacy record deleted (balances unchanged)')
+                : tr(lang, '已移至回收筒並重算結餘', 'Moved to Recycle Bin and recalculated balances'),
+              {
+                undoTxId: res.deleted?.id,
+              }
+            );
           },
         });
       });
