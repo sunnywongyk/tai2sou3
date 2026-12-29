@@ -356,7 +356,7 @@ export function renderSettingsView(
         </div>
       </div>
 
-      <input id="vault-file-input" type="file" accept=".enc,.json" class="hidden" />
+      <input id="vault-file-input" type="file" class="hidden" />
       <input id="csv-file-input" type="file" accept=".csv,text/csv" class="hidden" />
 
       <div class="settings-footer tabular-nums">

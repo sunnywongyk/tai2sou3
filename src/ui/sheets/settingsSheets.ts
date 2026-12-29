@@ -774,24 +774,15 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
   const s = ctx.getState();
   const boundName = getBoundVaultFilename();
   const useExistingBound = hasBoundVaultHandle() && !rebind;
-  const defaultFilename = `LookUp_${getLocalDateStr()}.enc`;
   const receiptCount = s.transactions.filter((t) => Boolean(t.receiptAttachmentId)).length;
   ctx.openSheet(
     '個人雲端端對端加密備份',
     `
       <form id="sheet-vault-exp" class="stack-md">
         <p class="muted" style="margin:0">
-          資料將在本機以 AES-GCM-256 加密並存成 <code>.enc</code> 備份檔（向下兼容舊版 <code>.t2s.enc</code> 與 JSON）。你可自訂檔案名稱，存於 iCloud Drive 或 Google Drive。
+          資料將在本機以 AES-GCM-256 加密並存成 <code>.lookupbackup</code> 備份檔（向下兼容舊版 <code>.t2s.enc</code> 與 JSON），可安全存於 iCloud Drive 或 Google Drive。
         </p>
         ${useExistingBound ? `<div class="badge positive">已綁定雲端檔案：${escapeHtml(boundName || '')}</div>` : ''}
-        ${
-          !useExistingBound
-            ? `<label class="field">
-                <span class="field-label">備份檔案名稱（可自由修改，將自動補上 .enc）</span>
-                <input class="input mono" name="filename" type="text" value="${escapeHtml(defaultFilename)}" placeholder="${escapeHtml(defaultFilename)}" required />
-              </label>`
-            : ''
-        }
         <label class="field">
           <span class="field-label">加密密碼（至少 4 字元；上鎖或關閉頁籤立即清除記憶體）</span>
           <input class="input" name="pass" type="password" minlength="4" value="${escapeHtml(sessionVaultPassphrase)}" required />
@@ -800,7 +791,7 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
           <span>連同本機收據相片一併加密打包（目前 ${receiptCount} 張）</span>
           <input type="checkbox" class="toggle-switch" name="includeAttachments" checked />
         </label>
-        <button type="submit" class="btn btn-primary btn-block">${svgIcon('keyLock', 'xs')}<span>${useExistingBound ? '一鍵加密覆寫同步' : '加密並儲存備份檔'}</span></button>
+        <button type="submit" class="btn btn-primary btn-block">${svgIcon('keyLock', 'xs')}<span>${useExistingBound ? '一鍵加密覆寫同步' : '加密並儲存 .lookupbackup'}</span></button>
       </form>
     `,
     (panel) => {
@@ -808,14 +799,13 @@ export function openExportEncryptedVaultSheet(ctx: AppContext, rebind = false): 
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);
         const pass = String(fd.get('pass') || '');
-        const customFilename = String(fd.get('filename') || '').trim();
         const includeAttachments = fd.get('includeAttachments') === 'on';
         try {
           if (includeAttachments) {
             await ctx.storage.pruneOrphanAttachments(collectReferencedAttachmentIds(s));
           }
           const attachments = includeAttachments ? await ctx.storage.exportAllAttachments() : undefined;
-          const out = await buildEncryptedCloudVault(s, pass, attachments, customFilename || undefined);
+          const out = await buildEncryptedCloudVault(s, pass, attachments);
           const saved = await saveVaultToPersonalCloud(out.filename, out.jsonString, rebind);
           sessionVaultPassphrase = pass;
           s.lastBackupAt = new Date().toISOString();
@@ -912,7 +902,7 @@ export async function handleVaultFileImport(ctx: AppContext, rawText: string): P
   } catch (err) {
     if ((err as Error).message === 'NEEDS_PASSPHRASE') {
       ctx.openSheet(
-        '解密 .t2s.enc 加密 Vault',
+        '解密 .lookupbackup 加密備份',
         `
           <form id="sheet-vault-dec" class="stack-md">
             <label class="field"><span class="field-label">請輸入此 Vault 的解密密碼</span><input class="input" name="pass" type="password" required /></label>
@@ -1059,7 +1049,7 @@ export function openPrivacyAndLegalSheet(ctx: AppContext): void {
           <ul style="margin:8px 0 0;padding-left:18px">
             <li><strong>本機優先儲存</strong>：你的所有戶口、信用卡、股票與交易流水只儲存在本機 IndexedDB，不會上傳至任何開發者伺服器。</li>
             <li><strong>零廣告、零行為追蹤</strong>：不包含第三方分析 SDK、廣告追蹤器或用戶帳號系統。</li>
-            <li><strong>個人雲端端對端加密</strong>：匯出之 <code>.t2s.enc</code> 檔案於本機以 AES-GCM-256 加密，密鑰由你自行掌控。</li>
+            <li><strong>個人雲端端對端加密</strong>：匯出之 <code>.lookupbackup</code> 檔案於本機以 AES-GCM-256 加密，密鑰由你自行掌控。</li>
             <li><strong>非金融中介聲明</strong>：睇數純屬個人記帳與資產整理工具，不涉及證券交易執行、投資建議或資金託管。</li>
           </ul>
         </div>
@@ -1728,7 +1718,7 @@ export function openCloudBackupHubSheet(
             ${unsynced > 0 ? `<span class="badge warning">未同步 ${unsynced} 筆</span>` : `<span class="badge positive">已同步</span>`}
           </div>
           <p class="muted" style="margin:0;font-size:12px">
-            將帳本以個人密碼加密存成 <code>.enc</code> 檔案並放於 iCloud Drive 或 Google Drive，可自訂檔名，跨裝置隨時匯入合併並兼容舊版備份。
+            將帳本以個人密碼加密存成 <code>.lookupbackup</code> 檔案並放於 iCloud Drive 或 Google Drive，跨裝置隨時匯入合併並向下兼容舊版備份。
           </p>
           <div class="muted tabular-nums" style="font-size:11.5px">
             上次備份：${s.lastBackupAt ? escapeHtml(s.lastBackupAt.slice(0, 10)) : '未有紀錄'} · 本機容量 ${kb} KB
@@ -1737,9 +1727,9 @@ export function openCloudBackupHubSheet(
         </div>
 
         <div class="stack-sm">
-          <button type="button" class="btn btn-primary btn-block" data-hub-export-vault>${svgIcon('keyLock', 'xs')}<span>${hasBoundVaultHandle() ? '一鍵加密同步至已綁定檔案' : '匯出加密備份 (.enc)'}</span></button>
+          <button type="button" class="btn btn-primary btn-block" data-hub-export-vault>${svgIcon('keyLock', 'xs')}<span>${hasBoundVaultHandle() ? '一鍵加密同步至已綁定檔案' : '匯出加密備份 (.lookupbackup)'}</span></button>
           ${hasBoundVaultHandle() ? `<button type="button" class="btn btn-secondary btn-block" data-hub-rebind-vault>更改已綁定同步檔案</button>` : ''}
-          <button type="button" class="btn btn-secondary btn-block" data-hub-import-vault>${svgIcon('upload', 'xs')}<span>匯入／合併加密 Vault 或舊版備份</span></button>
+          <button type="button" class="btn btn-secondary btn-block" data-hub-import-vault>${svgIcon('upload', 'xs')}<span>匯入／合併 .lookupbackup 或舊版備份</span></button>
           <button type="button" class="btn btn-ghost btn-block" data-hub-export-json>匯出未加密明文 JSON（緊急用途）</button>
         </div>
       </div>

@@ -23,27 +23,13 @@ export interface VaultImportPreview {
 }
 
 /**
- * Sanitize and normalize a user-specified encrypted backup filename,
- * defaulting to `LookUp_YYYY-MM-DD.enc` and ensuring a `.enc` extension.
- */
-export function normalizeVaultFilename(customName?: string, dateTag = new Date().toISOString().slice(0, 10)): string {
-  const cleaned = String(customName || '')
-    .trim()
-    .replace(/[\\/:*?"<>|]/g, '_')
-    .replace(/\.+$/, '');
-  if (!cleaned) return `LookUp_${dateTag}.enc`;
-  return cleaned.toLowerCase().endsWith('.enc') ? cleaned : `${cleaned}.enc`;
-}
-
-/**
- * Create an E2E AES-GCM-256 encrypted vault file (.enc) designed to live directly in the user's
+ * Create an E2E AES-GCM-256 encrypted backup file (.lookupbackup) designed to live directly in the user's
  * iCloud Drive, Google Drive, or local encrypted folder — zero backend servers, zero data leakage.
  */
 export async function buildEncryptedCloudVault(
   state: LedgerState,
   passphrase: string,
-  attachments?: Record<string, string>,
-  customFilename?: string
+  attachments?: Record<string, string>
 ): Promise<CloudVaultExportResult> {
   const cleanAttachments =
     attachments && Object.keys(attachments).length > 0 ? attachments : undefined;
@@ -58,7 +44,7 @@ export async function buildEncryptedCloudVault(
   const envelope = await encryptVaultPayload(plainJson, passphrase);
   const dateTag = new Date().toISOString().slice(0, 10);
   return {
-    filename: normalizeVaultFilename(customFilename, dateTag),
+    filename: `LookUp_${dateTag}.lookupbackup`,
     envelope,
     jsonString: JSON.stringify(envelope, null, 2),
   };

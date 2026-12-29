@@ -260,8 +260,8 @@ export async function saveVaultToPersonalCloud(
           suggestedName: suggestedFilename,
           types: [
             {
-              description: '睇數 AES-256 加密個人雲端 Vault',
-              accept: { 'application/json': ['.enc', '.t2s.enc', '.json'] },
+              description: 'LookUp$ 睇數加密備份 (.lookupbackup)',
+              accept: { 'application/json': ['.lookupbackup', '.enc', '.json'] },
             },
           ],
         });
@@ -287,8 +287,8 @@ export async function openVaultFromPersonalCloud(): Promise<{ text: string; file
       multiple: false,
       types: [
         {
-          description: '睇數備份或加密 Vault',
-          accept: { 'application/json': ['.enc', '.json'] },
+          description: 'LookUp$ 睇數加密備份或舊版備份',
+          accept: { 'application/json': ['.lookupbackup', '.enc', '.json'] },
         },
       ],
     });

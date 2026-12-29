@@ -1723,7 +1723,7 @@ export class Tai2Sou3App {
         this.sheets.openConfirm({
           title: '匯出未加密明文 JSON？',
           message:
-            '明文 JSON 包含完整財務明細且未經加密，請勿直接上載至公開雲端或通訊軟件。若用於 iCloud Drive／Google Drive 同步，強烈建議改用「匯出加密 Vault (.t2s.enc)」。',
+            '明文 JSON 包含完整財務明細且未經加密，請勿直接上載至公開雲端或通訊軟件。若用於 iCloud Drive／Google Drive 同步，強烈建議改用「匯出加密備份 (.lookupbackup)」。',
           confirmLabel: '明白，仍要匯出明文 JSON',
           onConfirm: async () => {
             const payload = JSON.stringify(
@@ -1945,7 +1945,7 @@ export class Tai2Sou3App {
             <strong>安全恢復模式：偵測到本機帳本資料異常，已自動鎖定寫入以防覆蓋原資料</strong>
           </div>
           <p class="muted" style="font-size:12.5px">
-            請先選擇下方的本機滾動快照或匯入你曾保存的加密 Vault (.t2s.enc) 進行還原；如確定不再需要舊資料，才按「解鎖並重新開始」。
+            請先選擇下方的本機滾動快照或匯入你曾保存的加密備份 (.lookupbackup) 進行還原；如確定不再需要舊資料，才按「解鎖並重新開始」。
           </p>
           ${
             this.snapshots.length > 0
@@ -1968,10 +1968,10 @@ export class Tai2Sou3App {
               : ''
           }
           <div class="row-gap" style="flex-wrap:wrap;gap:8px">
-            <button type="button" class="btn btn-sm btn-primary" data-action="trigger-import-vault">${svgIcon('upload', 'xs')}<span>匯入加密 Vault 還原</span></button>
+            <button type="button" class="btn btn-sm btn-primary" data-action="trigger-import-vault">${svgIcon('upload', 'xs')}<span>匯入加密備份還原</span></button>
             <button type="button" class="btn btn-sm btn-danger-soft" data-action="unlock-corrupt-reset">解鎖並重新開始</button>
           </div>
-          <input id="vault-file-input" type="file" accept=".enc,.json" style="display:none" />
+          <input id="vault-file-input" type="file" style="display:none" />
         </section>`
       : '';
 
