@@ -51,7 +51,6 @@ export function renderSettingsView(
   const dupCount = findDuplicateAccounts(state).length;
   const unsyncedCount = Number(state.cloudSync?.unsyncedChangesCount || 0);
   const lockedFxCount = Object.values(state.fxManualOverrides || {}).filter((v) => Number(v || 0) > 0).length;
-  const usdRate = Number(state.fxManualOverrides?.USD || state.fxRates?.USD || 7.8).toFixed(2);
   const monthStart = Number(state.generalSettings.monthStartDay || 1);
   const costMethodShort =
     state.generalSettings.stockCostMethod === 'average'
@@ -244,7 +243,7 @@ export function renderSettingsView(
                 valueHtml:
                   lockedFxCount > 0
                     ? `<span class="badge warning tabular-nums">${tr(lang, `已鎖 ${lockedFxCount}`, `${lockedFxCount} locked`)}</span>`
-                    : `<span class="tabular-nums">USD ${usdRate}</span>`,
+                    : '',
                 action: 'open-fx-sheet',
               })}
               ${

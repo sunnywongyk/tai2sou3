@@ -115,7 +115,7 @@ export function mountLockScreen(
           showForgotConfirm
             ? `<div class="card stack-sm" style="width:100%;text-align:left;background:var(--bg-surface-muted)">
                 <div style="font-size:13px;font-weight:800;color:var(--danger)">${trLock('忘記密碼？Local-First 安全說明', 'Forgot PIN? Local-First Security')}</div>
-                <p class="muted" style="margin:0;line-height:1.5">${trLock('「LookUp$ 睇數」絕不設有雲端伺服器，因此無法代為重設密碼。如確定忘記密碼，你可清除此裝置的本機資料，之後再重新匯入你的個人雲端加密 <code>.t2s.enc</code> Vault 備份。', 'LookUp$ has no cloud servers and cannot reset your PIN remotely. You may clear local data on this device and restore from your encrypted <code>.t2s.enc</code> Vault backup.')}</p>
+                <p class="muted" style="margin:0;line-height:1.5">${trLock('「LookUp$ 睇數」絕不設有雲端伺服器，因此無法代為重設密碼。如確定忘記密碼，你可清除此裝置的本機資料，之後再重新匯入你的個人雲端加密 <code>.enc</code> 備份。', 'LookUp$ has no cloud servers and cannot reset your PIN remotely. You may clear local data on this device and restore from your encrypted <code>.enc</code> backup.')}</p>
                 <div class="row-gap">
                   <button type="button" class="btn btn-sm btn-secondary" data-forgot-cancel style="flex:1">${trLock('返回輸入密碼', 'Back to PIN')}</button>
                   <button type="button" class="btn btn-sm btn-danger-soft" data-forgot-confirm style="flex:1">${trLock('確認清除本機並重設', 'Clear Local & Reset')}</button>

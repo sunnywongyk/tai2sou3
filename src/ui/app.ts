@@ -570,11 +570,34 @@ export class Tai2Sou3App {
     window.addEventListener('pointerdown', bumpActivity, { passive: true });
     window.addEventListener('keydown', bumpActivity, { passive: true });
 
-    // Background privacy blur + autoLockMinutes check on resume and periodic idle check
-    document.addEventListener('visibilitychange', () => {
-      if (this.state.security.blurOnBackground) {
-        document.body.classList.toggle('privacy-blur', document.hidden);
+    // Background privacy blur + full-screen frosted shield + autoLockMinutes check on resume
+    let shield = document.getElementById('privacy-shield');
+    if (!shield) {
+      shield = document.createElement('div');
+      shield.id = 'privacy-shield';
+      shield.className = 'privacy-shield';
+      shield.setAttribute('aria-hidden', 'true');
+      shield.innerHTML = `
+        <div style="width:52px;height:52px;border-radius:16px;background:rgba(16,185,129,0.18);color:#34d399;display:flex;align-items:center;justify-content:center">${svgIcon('lock', 'lg')}</div>
+        <div style="font-size:17px;font-weight:800;letter-spacing:-0.01em">LookUp$ 睇數</div>
+        <div style="font-size:12.5px;opacity:0.72">私隱保護中 · 返回畫面自動解除</div>
+      `;
+      shield.addEventListener('pointerdown', () => {
+        document.body.classList.remove('privacy-blur');
+      });
+      document.body.appendChild(shield);
+    }
+
+    const setPrivacyBlur = (blurred: boolean) => {
+      if (!this.state.security.blurOnBackground) {
+        document.body.classList.remove('privacy-blur');
+        return;
       }
+      document.body.classList.toggle('privacy-blur', blurred);
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      setPrivacyBlur(document.hidden);
       if (document.hidden) {
         this.hiddenSinceMs = Date.now();
       } else {
@@ -584,6 +607,18 @@ export class Tai2Sou3App {
         }
         this.hiddenSinceMs = null;
       }
+    });
+    window.addEventListener('blur', () => {
+      setPrivacyBlur(true);
+    });
+    window.addEventListener('pagehide', () => {
+      setPrivacyBlur(true);
+    });
+    window.addEventListener('focus', () => {
+      if (!document.hidden) setPrivacyBlur(false);
+    });
+    window.addEventListener('pageshow', () => {
+      if (!document.hidden) setPrivacyBlur(false);
     });
 
     window.setInterval(() => {

@@ -414,6 +414,7 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
       expect(settingsHtml).toContain('data-action="open-snapshots-sheet"');
       expect(settingsHtml).not.toContain('PBKDF2');
       expect(settingsHtml).not.toContain('IndexedDB v3');
+      expect(settingsHtml).not.toContain('USD 7.');
       expect(settingsHtml).not.toContain('NaN');
     }
   });
