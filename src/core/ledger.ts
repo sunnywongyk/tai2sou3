@@ -19,7 +19,7 @@ import {
 import { DEFAULT_BROKERS, evaluateHoldingPnL, getTickerInfo, normalizeTicker } from './stocks.ts';
 import { computeCardRebate } from './cards.ts';
 
-export const DEFAULT_EXPENSE_CATEGORIES: Record<string, string[]> = {
+const LEGACY_V57_EXPENSE_CATEGORIES: Record<string, string[]> = {
   飲食: ['早餐', '午餐', '晚餐', '咖啡茶飲', '外賣', '買餸'],
   交通: ['港鐵', '巴士小巴', '的士/Uber', '泊車隧道'],
   日常: ['超市', '日用品', '個人護理', '家居'],
@@ -28,6 +28,21 @@ export const DEFAULT_EXPENSE_CATEGORIES: Record<string, string[]> = {
   娛樂: ['電影', '旅遊', '遊戲訂閱', '運動'],
   醫療: ['診金', '藥房', '保險'],
   教育: ['書籍', '課程'],
+  利息手續費: ['貸款利息', '銀行手續費', '外幣手續費'],
+  其他: ['雜項', '禮物利是'],
+};
+
+export const DEFAULT_EXPENSE_CATEGORIES: Record<string, string[]> = {
+  飲食: ['早餐', '午餐', '下午茶', '晚餐', '宵夜', '咖啡茶飲', '外賣', '零食', '買餸'],
+  交通: ['港鐵', '巴士／小巴', '的士/Uber', '燃油', '泊車隧道'],
+  日常: ['超市', '日用品', '個人護理', '家居雜貨'],
+  服飾: ['衣服', '鞋襪', '袋', '配飾', '網購'],
+  家居: ['租金', '樓宇按揭', '差餉及地租', '管理費', '水費', '電費', '煤氣費', '家居保險', '固網電話費', '寬頻上網費'],
+  訂閱: ['流動數據', '收費電視', '串流影音', '雲端／軟件'],
+  娛樂: ['旅行', '電影', '遊戲', '演唱會及表演', '運動健身'],
+  醫療: ['西醫', '中醫', '牙科', '身體檢查', '藥物', '保健品', '醫療保險'],
+  教育: ['書籍', '課程'],
+  增值電子錢包: ['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK'],
   利息手續費: ['貸款利息', '銀行手續費', '外幣手續費'],
   其他: ['雜項', '禮物利是'],
 };
@@ -536,6 +551,8 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
     }
   }
   if (!merged.customCategories || !Object.keys(merged.customCategories).length) {
+    merged.customCategories = deepClone(DEFAULT_EXPENSE_CATEGORIES);
+  } else if (isCategoryMapEqual(merged.customCategories, LEGACY_V57_EXPENSE_CATEGORIES)) {
     merged.customCategories = deepClone(DEFAULT_EXPENSE_CATEGORIES);
   }
   if (!merged.customIncomeCategories || !Object.keys(merged.customIncomeCategories).length) {
@@ -2205,3 +2222,42 @@ export function ensureCustomCategory(
   }
   return { category: cleanCat, subcategory: cleanSub, addedCategory, addedSubcategory };
 }
+
+function isCategoryMapEqual(a: Record<string, string[]>, b: Record<string, string[]>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!Array.isArray(b[k]) || !Array.isArray(a[k])) return false;
+    if (a[k].length !== b[k].length) return false;
+    for (let i = 0; i < a[k].length; i++) {
+      if (a[k][i] !== b[k][i]) return false;
+    }
+  }
+  return true;
+}
+
+export function mergeDefaultCategories(state: LedgerState): { addedCategories: number; addedSubcategories: number } {
+  let addedCategories = 0;
+  let addedSubcategories = 0;
+  const mergeInto = (target: Record<string, string[]>, defaults: Record<string, string[]>) => {
+    for (const [cat, subs] of Object.entries(defaults)) {
+      if (!Array.isArray(target[cat])) {
+        target[cat] = [...subs];
+        addedCategories += 1;
+        addedSubcategories += subs.length;
+      } else {
+        for (const sub of subs) {
+          if (!target[cat].includes(sub)) {
+            target[cat].push(sub);
+            addedSubcategories += 1;
+          }
+        }
+      }
+    }
+  };
+  mergeInto(state.customCategories, DEFAULT_EXPENSE_CATEGORIES);
+  mergeInto(state.customIncomeCategories, DEFAULT_INCOME_CATEGORIES);
+  return { addedCategories, addedSubcategories };
+}
+

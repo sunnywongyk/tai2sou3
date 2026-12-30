@@ -23,6 +23,7 @@ import {
   buildDeidentifiedDiagnostics,
   findDuplicateAccounts,
   isFeatureEnabled,
+  mergeDefaultCategories,
   renameMainCategory,
   restoreDeletedTransaction,
   type FeaturePresetId,
@@ -306,7 +307,7 @@ export function openRecurringSheet(ctx: AppContext, editItem?: RecurringTransact
           originalCurrency: editItem?.originalCurrency || 'HKD',
           frequency: String(fd.get('frequency') || '每月') as RecurringFrequency,
           nextDate: String(fd.get('nextDate') || getLocalDateStr()),
-          category: editItem?.category || '居住',
+          category: editItem?.category || '家居',
           flowType: editItem?.flowType || 'expense',
           type: editItem?.type || 'expense',
           accountRef: ref,
@@ -388,7 +389,10 @@ export function openCategoriesManagerSheet(ctx: AppContext): void {
             <input class="input" name="mainCat" required placeholder="${tr(lang, '主分類名稱（如：寵物）', 'Category name (e.g. Pets)')}" />
           </div>
           <input class="input" name="subCats" placeholder="${tr(lang, '子分類（以逗號分隔，如：糧食, 醫療）', 'Subcategories (comma-separated, e.g. Food, Vet)')}" />
-          <button type="submit" class="btn btn-primary btn-block">${tr(lang, '+ 新增／追加分類', '+ Add / Append Category')}</button>
+          <div class="row-gap">
+            <button type="submit" class="btn btn-primary" style="flex:1">${tr(lang, '+ 新增／追加分類', '+ Add / Append Category')}</button>
+            <button type="button" class="btn btn-secondary" data-merge-default-cats>${tr(lang, '補齊最新預設', 'Sync Defaults')}</button>
+          </div>
         </form>
         <div class="stack-sm">
           ${renderSection('expense', s.customCategories)}
@@ -397,6 +401,23 @@ export function openCategoriesManagerSheet(ctx: AppContext): void {
       </div>
     `,
     (panel) => {
+      panel.querySelector('[data-merge-default-cats]')?.addEventListener('click', async () => {
+        const res = mergeDefaultCategories(s);
+        await ctx.persist();
+        openCategoriesManagerSheet(ctx);
+        if (res.addedCategories === 0 && res.addedSubcategories === 0) {
+          ctx.showToast(tr(lang, '已包含全部最新預設分類與子分類', 'All latest default categories are already present'));
+        } else {
+          ctx.showToast(
+            tr(
+              lang,
+              `已補齊 ${res.addedCategories} 個主分類及 ${res.addedSubcategories} 個子分類（現有自訂分類完全保留）`,
+              `Added ${res.addedCategories} categories and ${res.addedSubcategories} subcategories (custom ones preserved)`
+            )
+          );
+        }
+      });
+
       panel.querySelector<HTMLFormElement>('#sheet-add-cat')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target as HTMLFormElement);

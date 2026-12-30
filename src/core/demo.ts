@@ -216,7 +216,7 @@ export function buildHongKongDemoState(): LedgerState {
     originalCurrency: 'HKD',
     frequency: '每月',
     nextDate: daysAgo(-5),
-    category: '居住',
+    category: '家居',
     flowType: 'expense',
     type: 'expense',
     accountRef: 'acc:acc_hsbc_hkd',

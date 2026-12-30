@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LedgerStorage } from '../src/core/storage.ts';
-import { commitTransaction, createEmptyState, ensureCustomCategory, settleInstallmentPlanEarly } from '../src/core/ledger.ts';
+import {
+  DEFAULT_EXPENSE_CATEGORIES,
+  DEFAULT_INCOME_CATEGORIES,
+  commitTransaction,
+  createEmptyState,
+  ensureCustomCategory,
+  hydrateAndMigrateState,
+  mergeDefaultCategories,
+  settleInstallmentPlanEarly,
+} from '../src/core/ledger.ts';
 import { importStatementCsv, previewStatementCsv } from '../src/core/reconcile.ts';
 import { mergeVaultStates } from '../src/core/cloudSync.ts';
 import {
@@ -9,7 +18,7 @@ import {
   computeMonthlyWrapUp,
   exportAnnualTaxSummaryCsv,
 } from '../src/core/insights.ts';
-import { localizeToastForEnglish } from '../src/core/i18n.ts';
+import { displayCategory, displaySubcategory, localizeToastForEnglish } from '../src/core/i18n.ts';
 import { registerCapacitorLifecycleHandlers } from '../src/platform/bridge.ts';
 import { buildHongKongDemoState } from '../src/core/demo.ts';
 import { filterDashboardTransactions, renderDashboardView } from '../src/ui/views/dashboardView.ts';
@@ -438,4 +447,55 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
     expect(state.customIncomeCategories['租金收入']).toEqual(['車位']);
     expect(state.customCategories['租金收入']).toBeUndefined();
   });
+
+  it('ships merged v3.0+v5.7 categories with E-Wallet Top-Up, pure English labels, and safe migration', () => {
+    expect(DEFAULT_EXPENSE_CATEGORIES['訂閱']).toContain('流動數據');
+    expect(DEFAULT_EXPENSE_CATEGORIES['家居']).toContain('樓宇按揭');
+    expect(DEFAULT_EXPENSE_CATEGORIES['家居']).toContain('差餉及地租');
+    expect(DEFAULT_EXPENSE_CATEGORIES['飲食']).toContain('下午茶');
+    expect(DEFAULT_EXPENSE_CATEGORIES['飲食']).toContain('宵夜');
+    expect(DEFAULT_EXPENSE_CATEGORIES['醫療']).toContain('中醫');
+    expect(DEFAULT_EXPENSE_CATEGORIES['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
+
+    // Every default category & subcategory translates cleanly to English with zero CJK
+    for (const [cat, subs] of [...Object.entries(DEFAULT_EXPENSE_CATEGORIES), ...Object.entries(DEFAULT_INCOME_CATEGORIES)]) {
+      expect(displayCategory(cat, 'en')).not.toMatch(/[\u4e00-\u9fff]/);
+      for (const sub of subs) {
+        expect(displaySubcategory(sub, 'en')).not.toMatch(/[\u4e00-\u9fff]/);
+      }
+    }
+
+    // Untouched legacy v5.7 defaults auto-upgrade on hydrate
+    const legacyUntouched = hydrateAndMigrateState(
+      JSON.stringify({
+        customCategories: {
+          飲食: ['早餐', '午餐', '晚餐', '咖啡茶飲', '外賣', '買餸'],
+          交通: ['港鐵', '巴士小巴', '的士/Uber', '泊車隧道'],
+          日常: ['超市', '日用品', '個人護理', '家居'],
+          服飾: ['衫褲鞋襪', '飾物', '網購'],
+          居住: ['租金', '管理費', '水電煤', '寬頻電話'],
+          娛樂: ['電影', '旅遊', '遊戲訂閱', '運動'],
+          醫療: ['診金', '藥房', '保險'],
+          教育: ['書籍', '課程'],
+          利息手續費: ['貸款利息', '銀行手續費', '外幣手續費'],
+          其他: ['雜項', '禮物利是'],
+        },
+      })
+    );
+    expect(legacyUntouched.customCategories['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
+    expect(legacyUntouched.customCategories['訂閱']).toContain('流動數據');
+
+    // Customized user categories are preserved and can be non-destructively merged
+    const customized = hydrateAndMigrateState(
+      JSON.stringify({
+        customCategories: { 飲食: ['早餐'], 寵物: ['貓糧'] },
+      })
+    );
+    expect(customized.customCategories['增值電子錢包']).toBeUndefined();
+    const mergedRes = mergeDefaultCategories(customized);
+    expect(mergedRes.addedCategories).toBeGreaterThan(0);
+    expect(customized.customCategories['寵物']).toEqual(['貓糧']);
+    expect(customized.customCategories['增值電子錢包']).toContain('八達通');
+  });
 });
+
