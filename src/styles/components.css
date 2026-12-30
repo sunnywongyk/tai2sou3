@@ -1573,18 +1573,24 @@ input[type="date"].input {
 }
 
 .nav-dot-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
   border-radius: 999px;
   background: #f59e0b;
-  color: #020617;
-  font-size: 9.5px;
-  font-weight: 800;
-  line-height: 1;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.nav-item .nav-dot-badge {
+  position: absolute;
+  left: 50%;
+  bottom: -1px;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  margin-left: 0;
 }
 
 /* Wave 2: Offline PDF Financial Report Print Styles */
