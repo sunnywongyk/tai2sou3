@@ -38,7 +38,7 @@ import { buildMerchantMemory, findMerchantMemory } from '../../core/merchantMemo
 import { compressReceiptImageToWebP } from '../../core/storage.ts';
 import { triggerHapticLight } from '../../platform/bridge.ts';
 import { svgIcon } from '../icons.ts';
-import { openCardAdvisorSheet } from './entitySheets.ts';
+import { openCardAdvisorSheet } from './cardEntitySheets.ts';
 import { buildTxFormOptionGroups, openReceiptLightbox } from './txFormHelpers.ts';
 export { openEditTxSheet } from './editTxSheet.ts';
 

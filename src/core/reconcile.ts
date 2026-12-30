@@ -1,7 +1,7 @@
 import type { LedgerState, Transaction } from '../types/ledger.ts';
 import { createUniqueId, financeMoney, getCurrencyRate, getLocalDateStr, safeDateISO } from './money.ts';
-import { accountCurrency, commitTransaction, getAccountCurrencyBalances } from './ledger.ts';
-
+import { accountCurrency, commitTransaction, getAccountCurrencyBalances, resolveAccountTargetCurrency } from './ledger.ts';
+import { computeCardRebate } from './cards.ts';
 import { displayCategory, displaySubcategory, type AppLanguage } from './i18n.ts';
 
 export interface ReconcileSummary {
@@ -216,28 +216,85 @@ export interface CsvImportResult {
   skipped: number;
 }
 
-function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
+/**
+ * RFC-4180 compliant CSV record splitter supporting quoted commas, escaped quotes (""),
+ * and embedded newlines inside quoted fields.
+ */
+function parseCsvRecords(csvText: string): string[][] {
+  const input = String(csvText || '').replace(/^\uFEFF/, '');
+  const records: string[][] = [];
+  let row: string[] = [];
   let cur = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
+      if (inQuotes && input[i + 1] === '"') {
         cur += '"';
         i++;
       } else {
         inQuotes = !inQuotes;
       }
     } else if (ch === ',' && !inQuotes) {
-      out.push(cur.trim());
+      row.push(cur.trim());
       cur = '';
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && input[i + 1] === '\n') i++;
+      row.push(cur.trim());
+      cur = '';
+      if (row.some((cell) => cell.length > 0)) {
+        records.push(row);
+      }
+      row = [];
     } else {
       cur += ch;
     }
   }
-  out.push(cur.trim());
-  return out;
+  if (cur.length > 0 || row.length > 0) {
+    row.push(cur.trim());
+    if (row.some((cell) => cell.length > 0)) {
+      records.push(row);
+    }
+  }
+  return records;
+}
+
+const CSV_CURRENCY_PREFIX_MAP: Array<{ code: string; regex: RegExp }> = [
+  { code: 'HKD', regex: /(?:HKD|HK\$)/i },
+  { code: 'USD', regex: /(?:USD|US\$)/i },
+  { code: 'CNY', regex: /(?:CNY|RMB|CN¥)/i },
+  { code: 'JPY', regex: /(?:JPY|JP¥|¥)/i },
+  { code: 'EUR', regex: /(?:EUR|€)/i },
+  { code: 'GBP', regex: /(?:GBP|£)/i },
+  { code: 'AUD', regex: /(?:AUD|A\$)/i },
+  { code: 'CAD', regex: /(?:CAD|C\$)/i },
+  { code: 'SGD', regex: /(?:SGD|S\$)/i },
+  { code: 'TWD', regex: /(?:TWD|NT\$)/i },
+  { code: 'CHF', regex: /\bCHF\b/i },
+  { code: 'KRW', regex: /(?:KRW|₩)/i },
+  { code: 'THB', regex: /(?:THB|฿)/i },
+  { code: 'MYR', regex: /(?:MYR|\bRM\b)/i },
+  { code: 'NZD', regex: /\bNZD\b/i },
+  { code: 'MOP', regex: /\bMOP\b/i },
+];
+
+function detectCurrencyInText(raw: string): string | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  for (const { code, regex } of CSV_CURRENCY_PREFIX_MAP) {
+    if (regex.test(s)) return code;
+  }
+  return null;
+}
+
+function parseNumericAmountCell(rawCell: string): number {
+  const cleaned = String(rawCell || '')
+    .replace(/(?:HKD|USD|CNY|RMB|JPY|EUR|GBP|AUD|CAD|SGD|TWD|CHF|KRW|THB|MYR|NZD|MOP|HK\$|US\$|NT\$|A\$|S\$|C\$|JP¥|CN¥|RM)/gi, '')
+    .replace(/\b(?:CR|DR)\b/gi, '')
+    .replace(/[$,€£¥₩฿()\s]/g, '');
+  if (!cleaned || cleaned === '-' || cleaned === '+') return NaN;
+  return Number(cleaned);
 }
 
 function daysBetween(isoA: string, isoB: string): number {
@@ -276,6 +333,9 @@ export interface CsvParsedRow {
   title: string;
   type: 'expense' | 'income';
   amountHKD: number;
+  originalCurrency: string;
+  originalAmount: number;
+  fxRate: number;
   category: string;
   isDuplicate: boolean;
 }
@@ -294,6 +354,7 @@ export interface CsvPreviewResult {
 export interface CsvImportOptions {
   accountRef?: string;
   accountName?: string;
+  currency?: string;
   preset?: CsvBankPreset;
   adjustBalance?: boolean;
   invertSign?: boolean;
@@ -301,33 +362,40 @@ export interface CsvImportOptions {
 
 /**
  * Parses a Hong Kong bank/card CSV statement into normalized rows with duplicate detection,
- * honoring HK bank preset sign conventions (e.g., credit-card statements where positive numbers represent spending).
+ * multi-currency support (detecting Currency column, currency symbols, or target account currency),
+ * and HK bank preset sign conventions.
  */
 export function parseStatementCsvRows(
   state: LedgerState,
   csvText: string,
   options: CsvImportOptions = {}
 ): { rows: CsvParsedRow[]; skipped: number; recommendedInvertSign: boolean } {
-  const lines = String(csvText || '')
-    .replace(/^\uFEFF/, '')
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (lines.length < 2) return { rows: [], skipped: lines.length, recommendedInvertSign: false };
+  const records = parseCsvRecords(csvText);
+  if (records.length < 2) return { rows: [], skipped: records.length, recommendedInvertSign: false };
 
-  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+  const headers = records[0].map((h) => h.toLowerCase());
   const colIdx = (candidates: string[]) => headers.findIndex((h) => candidates.some((c) => h.includes(c)));
   const iDate = colIdx(['transaction date', 'posting date', 'value date', 'date', '交易日期', '入帳日期', '日期']);
   const iTitle = colIdx(['description', 'transaction details', 'particulars', 'narrative', 'title', '商戶', '摘要', '詳情', '備註', 'merchant', 'name']);
   const iAmt = colIdx(['billing amount', 'transaction amount', 'amount', '金額', '交易金額', 'hkd']);
   const iDebit = colIdx(['debit', '支出', '提款', 'withdrawal', 'paid out', 'out']);
   const iCredit = colIdx(['credit', '收入', '存款', 'deposit', 'paid in', 'in']);
+  const iCcy = colIdx(['currency', 'ccy', '貨幣', '幣種']);
   const iCat = colIdx(['category', '分類', '類別']);
+
+  const isCardTarget = Boolean(options.accountRef?.startsWith('card:'));
+  const targetAcc =
+    !isCardTarget && options.accountRef?.startsWith('acc:')
+      ? state.accounts.find((a) => a.id === options.accountRef!.slice(4))
+      : undefined;
+  const defaultCurrency = String(
+    options.currency || (targetAcc ? accountCurrency(targetAcc) : 'HKD')
+  )
+    .trim()
+    .toUpperCase() || 'HKD';
 
   // Hong Kong credit-card CSVs (HSBC / Hang Seng / Citi / SCB / Mox Card) frequently export charges as positive numbers
   // in a single Amount/Billing Amount column (without DR/CR suffix), and payments/refunds as negative or CR.
-  const isCardTarget = Boolean(options.accountRef?.startsWith('card:'));
   const cardChargePositivePreset =
     isCardTarget &&
     (options.preset === 'hsbc' ||
@@ -343,18 +411,22 @@ export function parseStatementCsvRows(
   let unsignedSingleColPositives = 0;
   let unsignedSingleColTotal = 0;
 
-  for (let r = 1; r < lines.length; r++) {
-    const cols = parseCsvLine(lines[r]);
+  for (let r = 1; r < records.length; r++) {
+    const cols = records[r];
     const rawDate = iDate >= 0 ? cols[iDate] : cols[0];
     const isoDate = parseBankDateToISO(rawDate);
-    const title = (iTitle >= 0 ? cols[iTitle] : cols[1]) || '銀行帳單交易';
+    const title = ((iTitle >= 0 ? cols[iTitle] : cols[1]) || '銀行帳單交易').replace(/\s+/g, ' ').trim();
     let signedAmt = 0;
     let hadExplicitSignMarker = false;
     const rawAmtCell = iAmt >= 0 ? cols[iAmt] || '' : '';
+    const explicitColCcy = iCcy >= 0 ? detectCurrencyInText(cols[iCcy] || '') || String(cols[iCcy] || '').trim().toUpperCase() : '';
+    let rowCcy = explicitColCcy && /^[A-Z]{3}$/.test(explicitColCcy) ? explicitColCcy : '';
+
     if (rawAmtCell) {
+      if (!rowCcy) rowCcy = detectCurrencyInText(rawAmtCell) || '';
       const isCR = /\bCR\b/i.test(rawAmtCell);
       const isDR = /\bDR\b/i.test(rawAmtCell);
-      const numVal = Number(rawAmtCell.replace(/[$,\sHKDCRDR()]/gi, ''));
+      const numVal = parseNumericAmountCell(rawAmtCell);
       const isParenNeg = /^\(.*\)$/.test(rawAmtCell.trim());
       if (isDR || isParenNeg) {
         signedAmt = -Math.abs(numVal);
@@ -371,8 +443,13 @@ export function parseStatementCsvRows(
         signedAmt = -signedAmt;
       }
     } else {
-      const deb = iDebit >= 0 ? Math.abs(Number((cols[iDebit] || '').replace(/[$,\sHKD]/gi, ''))) : 0;
-      const cre = iCredit >= 0 ? Math.abs(Number((cols[iCredit] || '').replace(/[$,\sHKD]/gi, ''))) : 0;
+      const debRaw = iDebit >= 0 ? cols[iDebit] || '' : '';
+      const creRaw = iCredit >= 0 ? cols[iCredit] || '' : '';
+      if (!rowCcy) rowCcy = detectCurrencyInText(debRaw) || detectCurrencyInText(creRaw) || '';
+      const debParsed = debRaw ? parseNumericAmountCell(debRaw) : 0;
+      const creParsed = creRaw ? parseNumericAmountCell(creRaw) : 0;
+      const deb = Number.isFinite(debParsed) ? Math.abs(debParsed) : 0;
+      const cre = Number.isFinite(creParsed) ? Math.abs(creParsed) : 0;
       signedAmt = cre > 0 ? cre : -deb;
       hadExplicitSignMarker = true;
     }
@@ -381,8 +458,11 @@ export function parseStatementCsvRows(
       signedAmt = -signedAmt;
     }
 
-    const absAmt = financeMoney(Math.abs(signedAmt));
-    if (!isoDate || !Number.isFinite(signedAmt) || absAmt <= 0) {
+    const origCcy = rowCcy || defaultCurrency;
+    const fx = origCcy === 'HKD' ? 1 : getCurrencyRate(origCcy, state.fxRates, state.fxManualOverrides) || 1;
+    const absOrig = financeMoney(Math.abs(signedAmt));
+    const absHKD = origCcy === 'HKD' ? absOrig : financeMoney(absOrig * fx);
+    if (!isoDate || !Number.isFinite(signedAmt) || absOrig <= 0) {
       skipped++;
       continue;
     }
@@ -393,7 +473,10 @@ export function parseStatementCsvRows(
       (ex) =>
         !matchedExistingIds.has(ex.id) &&
         ex.type === txType &&
-        Math.abs(ex.amountHKD - absAmt) < 0.005 &&
+        (Math.abs(ex.amountHKD - absHKD) < 0.005 ||
+          (origCcy !== 'HKD' &&
+            String(ex.originalCurrency || '').toUpperCase() === origCcy &&
+            Math.abs(Number(ex.originalAmount || 0) - absOrig) < 0.005)) &&
         daysBetween(ex.date, isoDate) <= 2 &&
         (!options.accountRef || !ex.accountRef || ex.accountRef === options.accountRef)
     );
@@ -407,7 +490,10 @@ export function parseStatementCsvRows(
       date: isoDate,
       title,
       type: txType,
-      amountHKD: absAmt,
+      amountHKD: absHKD,
+      originalCurrency: origCcy,
+      originalAmount: absOrig,
+      fxRate: fx,
       category,
       isDuplicate,
     });
@@ -457,7 +543,8 @@ export function previewStatementCsv(
 
 /**
  * Smart statement CSV importer supporting HK banks (HSBC/BOCHK/Hang Seng/SCB/Citi/ZA/Mox/Generic)
- * with fuzzy deduplication (±2 days + exact amount) and credit-card sign handling.
+ * with fuzzy deduplication (±2 days + exact amount), multi-currency account pocket support,
+ * credit-card sign handling, and automatic card reward computation.
  */
 export function importStatementCsv(
   state: LedgerState,
@@ -468,6 +555,12 @@ export function importStatementCsv(
   let imported = 0;
   let duplicates = 0;
   let skipped = parsed.skipped;
+  const isCard = Boolean(options.accountRef?.startsWith('card:'));
+  const targetCard = isCard ? state.creditCards.find((c) => c.id === options.accountRef!.slice(5)) : undefined;
+  const targetAcc =
+    !isCard && options.accountRef?.startsWith('acc:')
+      ? state.accounts.find((a) => a.id === options.accountRef!.slice(4))
+      : undefined;
 
   for (const row of parsed.rows) {
     if (row.isDuplicate) {
@@ -475,26 +568,46 @@ export function importStatementCsv(
       continue;
     }
 
+    const accCcy = targetAcc ? resolveAccountTargetCurrency(targetAcc, options.currency, row.originalCurrency) : undefined;
     const tx: Transaction = {
       id: createUniqueId('txcsv'),
       date: row.date,
       type: row.type,
       title: row.title,
+      merchant: row.title,
       category: row.category,
       amountHKD: row.amountHKD,
       grossAmountHKD: row.amountHKD,
-      originalCurrency: 'HKD',
-      originalAmount: row.amountHKD,
-      txFxRate: 1,
+      originalCurrency: row.originalCurrency,
+      originalAmount: row.originalAmount,
+      txFxRate: row.fxRate,
       accountRef: options.accountRef,
-      accountName: options.accountName || 'CSV 匯入',
-      isCard: !!options.accountRef?.startsWith('card:'),
+      accountName: options.accountName || targetCard?.name || targetAcc?.name || 'CSV 匯入',
+      accountCurrency: accCcy,
+      accountAmount: accCcy && accCcy === row.originalCurrency ? row.originalAmount : null,
+      isCard,
       reconciled: true,
       importSource: 'CSV',
       _nonFinancial: !options.adjustBalance,
       importNotice: options.adjustBalance ? 'CSV 匯入並計入結餘' : 'CSV 歷史匯入：不調整結餘',
       updatedAt: new Date().toISOString(),
     };
+
+    if (isCard && targetCard && row.type === 'expense' && options.adjustBalance) {
+      const rw = computeCardRebate(
+        targetCard,
+        tx.amountHKD,
+        tx.category,
+        tx.merchant || tx.title,
+        tx.date,
+        state.transactions
+      );
+      tx.rebateEarned = rw.rebate;
+      tx.rebateUnit = rw.unit;
+      tx.rebateRuleId = rw.ruleId;
+      tx.rebateRuleName = rw.ruleName;
+      tx.isPromo = rw.isPromo;
+    }
 
     if (options.adjustBalance && options.accountRef) {
       const res = commitTransaction(state, tx);
@@ -504,6 +617,11 @@ export function importStatementCsv(
       state.transactions.unshift(tx);
       imported++;
     }
+  }
+
+  if (imported > 0 && !(options.adjustBalance && options.accountRef)) {
+    state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
+    state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + imported;
   }
 
   return { imported, duplicates, skipped };

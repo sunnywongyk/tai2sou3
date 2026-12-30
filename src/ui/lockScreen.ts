@@ -77,12 +77,28 @@ export function mountLockScreen(
     }
   };
 
+  const appEl = typeof document !== 'undefined' ? document.getElementById('app') : null;
+  const prevAriaHidden = appEl?.getAttribute('aria-hidden') ?? null;
+  const prevInert = appEl ? Boolean((appEl as HTMLElement & { inert?: boolean }).inert) : false;
+  if (appEl) {
+    appEl.setAttribute('aria-hidden', 'true');
+    (appEl as HTMLElement & { inert?: boolean }).inert = true;
+  }
+
+  const restoreBackground = () => {
+    if (!appEl) return;
+    if (prevAriaHidden === null) appEl.removeAttribute('aria-hidden');
+    else appEl.setAttribute('aria-hidden', prevAriaHidden);
+    (appEl as HTMLElement & { inert?: boolean }).inert = prevInert;
+  };
+
   const cleanupAndUnlock = () => {
     stopTimer();
     guard = { failedAttempts: 0, lockoutUntil: 0 };
     savePinGuard(guard);
     window.removeEventListener('keydown', keyListener);
     overlay.remove();
+    restoreBackground();
     onUnlock();
   };
 
@@ -112,7 +128,7 @@ export function mountLockScreen(
       : trLock('輸入 6 位數字密碼解鎖帳本', 'Enter 6-digit PIN to unlock ledger');
 
     overlay.innerHTML = `
-      <div class="lock-card">
+      <div class="lock-card" tabindex="-1">
         <div class="brand-mark" style="width:56px;height:56px;border-radius:14px"><img class="brand-mark-img" src="./icons/icon-192.png" alt="${trLock('LookUp$ 睇數', 'LookUp$')}" /></div>
         <div>
           <h1 style="margin:0;font-size:20px;font-weight:800">${trLock('LookUp$ 睇數', 'LookUp$')}</h1>
@@ -224,11 +240,33 @@ export function mountLockScreen(
       stopTimer();
       window.removeEventListener('keydown', keyListener);
       overlay.remove();
+      restoreBackground();
       void onForgotReset();
     }
   });
 
   const keyListener = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') {
+      const focusables = Array.from(
+        overlay.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      ).filter((el) => el.offsetParent !== null);
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !overlay.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !overlay.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
+      } else {
+        e.preventDefault();
+      }
+      return;
+    }
     if (showForgotConfirm || getRemainingSec() > 0) return;
     if (/^\d$/.test(e.key)) void handleDigit(e.key);
     else if (e.key === 'Backspace') void handleDigit('⌫');
@@ -239,5 +277,6 @@ export function mountLockScreen(
   if (getRemainingSec() > 0) startCooldownTicker();
   renderInner();
   document.body.appendChild(overlay);
+  overlay.querySelector<HTMLElement>('.lock-card')?.focus({ preventScroll: true });
   return overlay;
 }

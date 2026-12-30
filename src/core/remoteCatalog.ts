@@ -62,6 +62,14 @@ export async function syncPublicCatalogRules(
       if (incoming.usFeeProfile && typeof incoming.usFeeProfile === 'object') {
         existing.usFeeProfile = { ...(existing.usFeeProfile || {}), ...incoming.usFeeProfile };
       }
+      if (incoming.marketFeeProfiles && typeof incoming.marketFeeProfiles === 'object') {
+        existing.marketFeeProfiles = { ...(existing.marketFeeProfiles || {}) };
+        for (const [mkt, profile] of Object.entries(incoming.marketFeeProfiles)) {
+          if (profile && typeof profile === 'object') {
+            existing.marketFeeProfiles[mkt] = { ...(existing.marketFeeProfiles[mkt] || {}), ...profile };
+          }
+        }
+      }
       updatedBrokers++;
     }
 
@@ -97,6 +105,10 @@ export async function syncPublicCatalogRules(
     }
 
     state.brokersVersion = data.version;
+    if (updatedBrokers > 0 || updatedCards > 0) {
+      state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
+      state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + 1;
+    }
     return { ok: true, version: data.version, updatedBrokers, updatedCards };
   } catch {
     return { ok: false, updatedBrokers: 0, updatedCards: 0, error: '連線逾時或網絡中斷，暫未能更新公開範本' };

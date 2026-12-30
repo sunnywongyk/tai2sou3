@@ -54,7 +54,18 @@ function openPrimaryDb(): Promise<IDBDatabase> {
         db.createObjectStore(IDB_STORE_ATTACHMENTS);
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onblocked = () => reject(new Error('IndexedDB upgrade blocked by another open tab'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {
+          // Ignore close errors
+        }
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
   });
 }
@@ -171,6 +182,34 @@ export class LedgerStorage {
     return { raw: null, source: 'fresh' };
   }
 
+  /**
+   * Trims oldest rolling snapshots to reclaim IndexedDB quota (keeping newest `keepCount` snapshots).
+   */
+  async pruneSnapshotsForQuota(keepCount = 1): Promise<number> {
+    try {
+      const db = await openPrimaryDb();
+      const pruned = await new Promise<number>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_SNAPSHOTS, 'readwrite');
+        const store = tx.objectStore(IDB_STORE_SNAPSHOTS);
+        const allReq = store.getAll();
+        let removed = 0;
+        allReq.onsuccess = () => {
+          const all = (allReq.result as LocalSnapshotRecord[]).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+          for (const extra of all.slice(Math.max(0, keepCount))) {
+            store.delete(extra.id);
+            removed++;
+          }
+        };
+        tx.oncomplete = () => resolve(removed);
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return pruned;
+    } catch {
+      return 0;
+    }
+  }
+
   async save(state: LedgerState, options: { allowEmptyOverwrite?: boolean; snapshotReason?: string } = {}): Promise<boolean> {
     if (this.writeLocked) {
       return false;
@@ -187,9 +226,9 @@ export class LedgerStorage {
     const serialized = JSON.stringify(state);
     this.lastPersistedBytes = serialized.length;
 
-    const runWrite = async (): Promise<boolean> => {
+    const writePrimaryOnce = async (): Promise<void> => {
+      const db = await openPrimaryDb();
       try {
-        const db = await openPrimaryDb();
         await new Promise<void>((resolve, reject) => {
           const tx = db.transaction(IDB_STORE_LEDGER, 'readwrite');
           tx.objectStore(IDB_STORE_LEDGER).put(
@@ -199,7 +238,25 @@ export class LedgerStorage {
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
         });
+      } finally {
         db.close();
+      }
+    };
+
+    const runWrite = async (): Promise<boolean> => {
+      try {
+        try {
+          await writePrimaryOnce();
+        } catch (primaryErr) {
+          // On QuotaExceededError (or low disk), reclaim space by pruning old rolling snapshots and retry once
+          const errName = (primaryErr as { name?: string })?.name || '';
+          const pruned = await this.pruneSnapshotsForQuota(1);
+          if (pruned > 0 || errName === 'QuotaExceededError') {
+            await writePrimaryOnce();
+          } else {
+            throw primaryErr;
+          }
+        }
 
         if (options.snapshotReason) {
           await this.createRollingSnapshot(state, options.snapshotReason, serialized);

@@ -19,7 +19,7 @@ export interface ParsedPaymentNotification {
 const CURRENCY_PATTERNS: Array<{ code: string; regex: RegExp }> = [
   { code: 'HKD', regex: /(?:HKD|HK\$|港幣|港元)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i },
   { code: 'USD', regex: /(?:USD|US\$|美元|美金)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i },
-  { code: 'JPY', regex: /(?:JPY|JP¥|日圓|日元|¥)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i },
+  { code: 'JPY', regex: /(?:JPY|JP¥|日圓|日元)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i },
   { code: 'CNY', regex: /(?:CNY|RMB|CN¥|人民幣)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i },
   { code: 'GBP', regex: /(?:GBP|£|英鎊)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i },
   { code: 'EUR', regex: /(?:EUR|€|歐元|歐羅)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i },
@@ -32,6 +32,9 @@ const CURRENCY_PATTERNS: Array<{ code: string; regex: RegExp }> = [
   { code: 'THB', regex: /(?:THB|฿|泰銖)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i },
   { code: 'MYR', regex: /(?:MYR|RM|馬幣)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i },
 ];
+
+const CNY_YEN_CONTEXT_REGEX =
+  /微信|wechat|支付寶|alipay(?!hk)|人民幣|rmb|cny|內地|深圳|廣州|上海|北京|珠海|美團|大眾點評|滴滴|淘寶|京東|拼多多|山姆|盒馬/i;
 
 const SUFFIX_CURRENCY_REGEX =
   /([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(HKD|USD|JPY|CNY|RMB|GBP|EUR|TWD|AUD|SGD|CAD|CHF|KRW|THB|MYR|港幣|港元|美元|日圓|日元|人民幣|英鎊|歐元)/i;
@@ -62,24 +65,9 @@ const UNIT_TO_CODE: Record<string, string> = {
   myr: 'MYR',
 };
 
-const INCOME_KEYWORDS = [
-  '收到',
-  '已收',
-  '存入',
-  '轉入',
-  '入帳',
-  '入賬',
-  '退款',
-  '退回',
-  'received',
-  'paid you',
-  'sent you',
-  'credited',
-  'refund',
-  'top up',
-  '增值成功',
-  '自動增值',
-];
+const ZH_INCOME_KEYWORDS = ['收到', '已收', '存入', '轉入', '入帳', '入賬', '退款', '退回'];
+const EN_INCOME_REGEX = /\b(?:received|paid you|sent you|credited|refund|refunded)\b/i;
+const EXPENSE_OVERRIDE_REGEX = /(?:自動增值|增值成功|top[\s-]?up|已支付|已付款|已簽帳|已簽賬|已扣除|扣款|消費)/i;
 
 const SOURCE_APP_HINTS: Array<{ app: string; keywords: string[]; targetType: 'wallet' | 'card' | 'any' }> = [
   { app: '八達通', keywords: ['八達通', 'octopus'], targetType: 'wallet' },
@@ -211,6 +199,16 @@ function extractAmountAndCurrency(text: string): { amount: number; currency: str
     if (m?.[1]) {
       const val = Number(m[1].replace(/,/g, ''));
       if (Number.isFinite(val) && val > 0) return { amount: financeMoney(val), currency: code };
+    }
+  }
+
+  // Context-aware bare ¥ disambiguation: Mainland/WeChat/Alipay -> CNY, otherwise JPY
+  const bareYenMatch = text.match(/[¥￥]\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/);
+  if (bareYenMatch?.[1]) {
+    const val = Number(bareYenMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(val) && val > 0) {
+      const yenCode = CNY_YEN_CONTEXT_REGEX.test(text) ? 'CNY' : 'JPY';
+      return { amount: financeMoney(val), currency: yenCode };
     }
   }
 
@@ -422,7 +420,10 @@ export function parsePaymentNotificationText(
   const cleanRaw = String(rawText || '').trim();
   const { amount, currency } = extractAmountAndCurrency(cleanRaw);
   const lowRaw = cleanRaw.toLowerCase();
-  const isIncome = INCOME_KEYWORDS.some((kw) => lowRaw.includes(kw));
+  const isExpenseOverride = EXPENSE_OVERRIDE_REGEX.test(cleanRaw);
+  const isIncome =
+    !isExpenseOverride &&
+    (ZH_INCOME_KEYWORDS.some((kw) => lowRaw.includes(kw)) || EN_INCOME_REGEX.test(cleanRaw));
   const txType: 'expense' | 'income' = isIncome ? 'income' : 'expense';
   const sourceApp = detectSourceApp(cleanRaw, opts.appHint);
   const last4 = extractLast4(cleanRaw);
