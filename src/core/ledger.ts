@@ -2181,4 +2181,27 @@ export function settleMaturedDeposit(
   return { ok: true, principalMovedOrig: principalOrig, interestHKD };
 }
 
-
+export function ensureCustomCategory(
+  state: LedgerState,
+  flow: 'expense' | 'income',
+  category: string,
+  subcategory?: string
+): { category: string; subcategory: string; addedCategory: boolean; addedSubcategory: boolean } {
+  const cleanCat = String(category || '').trim();
+  const cleanSub = String(subcategory || '').trim();
+  if (!cleanCat) {
+    return { category: '', subcategory: '', addedCategory: false, addedSubcategory: false };
+  }
+  const map = flow === 'income' ? state.customIncomeCategories : state.customCategories;
+  let addedCategory = false;
+  let addedSubcategory = false;
+  if (!Array.isArray(map[cleanCat])) {
+    map[cleanCat] = [];
+    addedCategory = true;
+  }
+  if (cleanSub && !map[cleanCat].includes(cleanSub)) {
+    map[cleanCat].push(cleanSub);
+    addedSubcategory = true;
+  }
+  return { category: cleanCat, subcategory: cleanSub, addedCategory, addedSubcategory };
+}

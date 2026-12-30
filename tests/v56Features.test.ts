@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LedgerStorage } from '../src/core/storage.ts';
-import { commitTransaction, createEmptyState, settleInstallmentPlanEarly } from '../src/core/ledger.ts';
+import { commitTransaction, createEmptyState, ensureCustomCategory, settleInstallmentPlanEarly } from '../src/core/ledger.ts';
 import { importStatementCsv, previewStatementCsv } from '../src/core/reconcile.ts';
 import { mergeVaultStates } from '../src/core/cloudSync.ts';
 import {
@@ -417,5 +417,25 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
       expect(settingsHtml).not.toContain('USD 7.');
       expect(settingsHtml).not.toContain('NaN');
     }
+  });
+
+  it('persists inline-created expense and income categories/subcategories without duplicates', () => {
+    const state = createEmptyState();
+    const res1 = ensureCustomCategory(state, 'expense', '寵物', '貓糧');
+    expect(res1).toEqual({ category: '寵物', subcategory: '貓糧', addedCategory: true, addedSubcategory: true });
+    expect(state.customCategories['寵物']).toEqual(['貓糧']);
+
+    const res2 = ensureCustomCategory(state, 'expense', '寵物', '獸醫');
+    expect(res2).toEqual({ category: '寵物', subcategory: '獸醫', addedCategory: false, addedSubcategory: true });
+    expect(state.customCategories['寵物']).toEqual(['貓糧', '獸醫']);
+
+    const resDup = ensureCustomCategory(state, 'expense', ' 寵物 ', ' 貓糧 ');
+    expect(resDup).toEqual({ category: '寵物', subcategory: '貓糧', addedCategory: false, addedSubcategory: false });
+    expect(state.customCategories['寵物']).toEqual(['貓糧', '獸醫']);
+
+    const resInc = ensureCustomCategory(state, 'income', '租金收入', '車位');
+    expect(resInc).toEqual({ category: '租金收入', subcategory: '車位', addedCategory: true, addedSubcategory: true });
+    expect(state.customIncomeCategories['租金收入']).toEqual(['車位']);
+    expect(state.customCategories['租金收入']).toBeUndefined();
   });
 });

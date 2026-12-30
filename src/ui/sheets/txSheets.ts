@@ -26,6 +26,7 @@ import {
   commitTransaction,
   duplicateTransaction,
   editTransaction,
+  ensureCustomCategory,
   getAccountCurrencies,
   getAccountCurrencyBalances,
   isFeatureEnabled,
@@ -158,6 +159,17 @@ export function openAddTxSheet(
             <label class="field">
               <span class="field-label">${tr(lang, '子分類', 'Subcategory')}</span>
               <select class="select" name="subcategory"></select>
+            </label>
+          </div>
+
+          <div class="tx-drawer stack-sm hidden" data-inline-custom-cat-wrap>
+            <label class="field hidden" data-custom-cat-wrap>
+              <span class="field-label">${tr(lang, '新主分類名稱', 'New Category Name')}</span>
+              <input class="input" name="customCategory" placeholder="${tr(lang, '輸入新分類名稱（儲存時自動加入）', 'Enter new category (auto-saved)')}" />
+            </label>
+            <label class="field hidden" data-custom-sub-wrap>
+              <span class="field-label" data-custom-sub-label>${tr(lang, '新子分類名稱（選填）', 'New Subcategory Name (Optional)')}</span>
+              <input class="input" name="customSubcategory" placeholder="${tr(lang, '輸入新子分類名稱（儲存時自動加入）', 'Enter new subcategory (auto-saved)')}" />
             </label>
           </div>
 
@@ -496,6 +508,12 @@ export function openAddTxSheet(
       const modeInput = form.querySelector<HTMLInputElement>('input[name="mode"]')!;
       const catSel = form.querySelector<HTMLSelectElement>('select[name="category"]')!;
       const subSel = form.querySelector<HTMLSelectElement>('select[name="subcategory"]')!;
+      const inlineCustomCatWrap = panel.querySelector<HTMLElement>('[data-inline-custom-cat-wrap]');
+      const customCatWrap = panel.querySelector<HTMLElement>('[data-custom-cat-wrap]');
+      const customSubWrap = panel.querySelector<HTMLElement>('[data-custom-sub-wrap]');
+      const customSubLabel = panel.querySelector<HTMLElement>('[data-custom-sub-label]');
+      const customCatInput = form.querySelector<HTMLInputElement>('input[name="customCategory"]');
+      const customSubInput = form.querySelector<HTMLInputElement>('input[name="customSubcategory"]');
       const accSel = form.querySelector<HTMLSelectElement>('select[name="accountRef"]')!;
       const ccySel = form.querySelector<HTMLSelectElement>('select[name="currency"]')!;
       const amtInput = form.querySelector<HTMLInputElement>('input[name="amount"]')!;
@@ -537,30 +555,70 @@ export function openAddTxSheet(
         updateStandardPreview();
       });
 
-      const populateCats = (flow: 'expense' | 'income') => {
+      const syncCustomCatDrawer = () => {
+        const isCustomCat = catSel.value === '__custom__';
+        const isCustomSub = isCustomCat || subSel.value === '__custom__';
+        inlineCustomCatWrap?.classList.toggle('hidden', !isCustomCat && !isCustomSub);
+        customCatWrap?.classList.toggle('hidden', !isCustomCat);
+        customSubWrap?.classList.toggle('hidden', !isCustomSub);
+        if (customSubLabel) {
+          customSubLabel.textContent = isCustomCat
+            ? tr(lang, '新子分類名稱（選填）', 'New Subcategory Name (Optional)')
+            : tr(lang, '新子分類名稱', 'New Subcategory Name');
+        }
+        if (!isCustomCat && customCatInput) customCatInput.value = '';
+        if (!isCustomSub && customSubInput) customSubInput.value = '';
+      };
+
+      const getResolvedCategoryInput = () => {
+        const rawCat = catSel.value;
+        const rawSub = subSel.value;
+        const isCustomCat = rawCat === '__custom__';
+        const isCustomSub = isCustomCat || rawSub === '__custom__';
+        const category = isCustomCat ? String(customCatInput?.value || '').trim() : rawCat;
+        const subcategory = isCustomSub ? String(customSubInput?.value || '').trim() : rawSub;
+        return { category, subcategory, isCustomCat, isCustomSub, rawSub };
+      };
+
+      const populateCats = (flow: 'expense' | 'income', preferredCat?: string, preferredSub?: string) => {
         const s = ctx.getState();
         const map = flow === 'income' ? s.customIncomeCategories : s.customCategories;
         const cats = Object.keys(map);
-        catSel.innerHTML = cats
-          .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(displayCategory(c, lang))}</option>`)
-          .join('');
-        const targetCat = initialOpts?.category || preset?.category;
+        catSel.innerHTML =
+          cats
+            .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(displayCategory(c, lang))}</option>`)
+            .join('') +
+          `<option value="__custom__">${tr(lang, '+ 新增自訂分類…', '+ Add Category…')}</option>`;
+        const targetCat = preferredCat ?? initialOpts?.category ?? preset?.category;
         if (targetCat && cats.includes(targetCat)) catSel.value = targetCat;
-        const fillSub = () => {
+        const fillSub = (initSub?: string) => {
+          if (catSel.value === '__custom__') {
+            subSel.innerHTML = `<option value="__custom__">${tr(lang, '自訂子分類（選填）', 'Custom subcategory (optional)')}</option>`;
+            subSel.value = '__custom__';
+            syncCustomCatDrawer();
+            return;
+          }
           const subs = map[catSel.value] || [];
           subSel.innerHTML =
             `<option value="">${tr(lang, '（不指定）', '(None)')}</option>` +
             subs
               .map((sub) => `<option value="${escapeHtml(sub)}">${escapeHtml(displaySubcategory(sub, lang))}</option>`)
-              .join('');
-          if (preset?.subcategory && subs.includes(preset.subcategory)) subSel.value = preset.subcategory;
+              .join('') +
+            `<option value="__custom__">${tr(lang, '+ 新增自訂子分類…', '+ Add Subcategory…')}</option>`;
+          const targetSub = initSub ?? preset?.subcategory;
+          if (targetSub && subs.includes(targetSub)) subSel.value = targetSub;
+          syncCustomCatDrawer();
         };
-        fillSub();
+        fillSub(preferredSub);
         catSel.onchange = () => {
-          fillSub();
+          fillSub('');
           updateStandardPreview();
         };
+        subSel.onchange = () => {
+          syncCustomCatDrawer();
+        };
       };
+      customCatInput?.addEventListener('input', () => updateStandardPreview());
 
       const refreshRefundSelector = () => {
         const isCardRefund = modeInput.value === 'income' && accSel.value.startsWith('card:');
@@ -613,10 +671,11 @@ export function openAddTxSheet(
               }
             }
             const netHKD = Math.max(0, financeMoney(grossHKD - offsetAmt));
+            const resolvedCat = getResolvedCategoryInput().category;
             const rw = computeCardRebate(
               card,
               netHKD,
-              String(fd.get('category') || ''),
+              resolvedCat,
               String(fd.get('title') || ''),
               String(fd.get('date') || getLocalDateStr()),
               s.transactions,
@@ -963,9 +1022,10 @@ export function openAddTxSheet(
               const total = getCurrentEstimatedHKD();
               const half = total > 0 ? financeMoney(total / 2) : undefined;
               const cats = Object.keys(ctx.getState().customCategories);
-              addSplitRow(catSel.value || cats[0], half);
+              const baseCat = catSel.value && catSel.value !== '__custom__' ? catSel.value : cats[0];
+              addSplitRow(baseCat, half);
               addSplitRow(
-                cats.find((c) => c !== catSel.value) || cats[0],
+                cats.find((c) => c !== baseCat) || cats[0],
                 total > 0 && half ? financeMoney(total - half) : undefined
               );
             }
@@ -1531,6 +1591,8 @@ export function openAddTxSheet(
         const fd = new FormData(form);
         const mode = String(fd.get('mode') || 'expense');
         const date = String(fd.get('date') || getLocalDateStr());
+        let savedStdCategory = '';
+        let savedStdSubcategory = '';
 
         if (mode === 'expense' || mode === 'income') {
           const rawVal = evalSafeAmountExpression(fd.get('amount'));
@@ -1538,6 +1600,20 @@ export function openAddTxSheet(
             ctx.showToast(tr(lang, '請輸入大於零的有效金額', 'Please enter a valid amount greater than zero'), { isError: true });
             return;
           }
+          const resolvedCatInput = getResolvedCategoryInput();
+          if (resolvedCatInput.isCustomCat && !resolvedCatInput.category) {
+            ctx.showToast(tr(lang, '請輸入新主分類名稱', 'Please enter a new category name'), { isError: true });
+            return;
+          }
+          if (!resolvedCatInput.isCustomCat && resolvedCatInput.rawSub === '__custom__' && !resolvedCatInput.subcategory) {
+            ctx.showToast(
+              tr(lang, '請輸入新子分類名稱，或改選「不指定」', 'Please enter a subcategory name or choose (None)'),
+              { isError: true }
+            );
+            return;
+          }
+          const finalCategory = resolvedCatInput.category || '其他';
+          const finalSubcategory = resolvedCatInput.subcategory;
           const ccy = String(fd.get('currency') || 'HKD').toUpperCase();
           const fx = getCurrencyRate(ccy, s.fxRates, s.fxManualOverrides) || 1;
           const actualHKD = parseFormAmount(fd.get('actualHKD'), 0);
@@ -1608,7 +1684,7 @@ export function openAddTxSheet(
             const rw = computeCardRebate(
               card,
               amountHKD,
-              String(fd.get('category') || ''),
+              finalCategory,
               String(fd.get('title') || ''),
               date,
               s.transactions,
@@ -1641,16 +1717,15 @@ export function openAddTxSheet(
           const stdAccCcy = accRef.startsWith('acc:')
             ? String(fd.get('stdAccountCurrency') || '').trim().toUpperCase() || undefined
             : undefined;
-          const rawCategory = String(fd.get('category') || '');
-          const title = String(fd.get('title') || '').trim() || displayCategory(rawCategory, lang) || tr(lang, '記帳', 'Entry');
+          const title = String(fd.get('title') || '').trim() || displayCategory(finalCategory, lang) || tr(lang, '記帳', 'Entry');
           const tx: Transaction = {
             id: createUniqueId('tx'),
             date,
             type: mode,
             title,
             merchant: title,
-            category: rawCategory || '其他',
-            subcategory: String(fd.get('subcategory') || ''),
+            category: finalCategory,
+            subcategory: finalSubcategory,
             amountHKD,
             grossAmountHKD: grossHKD,
             originalCurrency: ccy,
@@ -1684,6 +1759,11 @@ export function openAddTxSheet(
             ctx.showToast(res.error || tr(lang, '記帳失敗', 'Failed to save entry'), { isError: true });
             return;
           }
+          if (resolvedCatInput.isCustomCat || resolvedCatInput.isCustomSub) {
+            ensureCustomCategory(s, mode, finalCategory, finalSubcategory);
+          }
+          savedStdCategory = finalCategory;
+          savedStdSubcategory = finalSubcategory;
 
           if (makeRecCb.checked) {
             const freq = String(fd.get('recFreq') || '每月') as RecurringFrequency;
@@ -1930,6 +2010,9 @@ export function openAddTxSheet(
         await ctx.persist();
         ctx.render();
         if (keepOpen) {
+          if ((mode === 'expense' || mode === 'income') && savedStdCategory) {
+            populateCats(mode, savedStdCategory, savedStdSubcategory);
+          }
           amtInput.value = '';
           const clearField = (name: string) => {
             const el = form.querySelector<HTMLInputElement>(`input[name="${name}"]`);
@@ -1976,7 +2059,7 @@ export function openAddTxSheet(
         const fd = new FormData(form);
         const curAmt = evalSafeAmountExpression(fd.get('amount'));
         const curCcy = String(fd.get('currency') || 'HKD').toUpperCase();
-        const curCat = String(fd.get('category') || '');
+        const curCat = getResolvedCategoryInput().category;
         const curTitle = String(fd.get('title') || '').trim();
         openCardAdvisorSheet(
           ctx,
@@ -2090,7 +2173,17 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
             ? `<label class="field">
                 <span class="field-label">${tr(lang, '子分類', 'Subcategory')}</span>
                 <select class="select" name="subcategory"></select>
-              </label>`
+              </label>
+              <div class="tx-drawer stack-sm hidden" data-edit-inline-custom-cat-wrap>
+                <label class="field hidden" data-edit-custom-cat-wrap>
+                  <span class="field-label">${tr(lang, '新主分類名稱', 'New Category Name')}</span>
+                  <input class="input" name="customCategory" placeholder="${tr(lang, '輸入新分類名稱（儲存時自動加入）', 'Enter new category (auto-saved)')}" />
+                </label>
+                <label class="field hidden" data-edit-custom-sub-wrap>
+                  <span class="field-label" data-edit-custom-sub-label>${tr(lang, '新子分類名稱（選填）', 'New Subcategory Name (Optional)')}</span>
+                  <input class="input" name="customSubcategory" placeholder="${tr(lang, '輸入新子分類名稱（儲存時自動加入）', 'Enter new subcategory (auto-saved)')}" />
+                </label>
+              </div>`
             : ''
         }
         ${
@@ -2213,24 +2306,55 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
       const form = panel.querySelector<HTMLFormElement>('#sheet-edit-tx-form')!;
       const editCatSel = form.querySelector<HTMLSelectElement>('select[name="category"]');
       const editSubSel = form.querySelector<HTMLSelectElement>('select[name="subcategory"]');
+      const editInlineCustomWrap = panel.querySelector<HTMLElement>('[data-edit-inline-custom-cat-wrap]');
+      const editCustomCatWrap = panel.querySelector<HTMLElement>('[data-edit-custom-cat-wrap]');
+      const editCustomSubWrap = panel.querySelector<HTMLElement>('[data-edit-custom-sub-wrap]');
+      const editCustomSubLabel = panel.querySelector<HTMLElement>('[data-edit-custom-sub-label]');
+      const editCustomCatInput = form.querySelector<HTMLInputElement>('input[name="customCategory"]');
+      const editCustomSubInput = form.querySelector<HTMLInputElement>('input[name="customSubcategory"]');
       if (editCatSel && editSubSel && (tx.type === 'expense' || tx.type === 'income')) {
         const catMap = tx.type === 'income' ? state.customIncomeCategories : state.customCategories;
         const mainList = Object.keys(catMap);
         if (tx.category && !mainList.includes(tx.category)) mainList.unshift(tx.category);
-        editCatSel.innerHTML = mainList
-          .map((c) => `<option value="${escapeHtml(c)}" ${c === tx.category ? 'selected' : ''}>${escapeHtml(displayCategory(c, lang))}</option>`)
-          .join('');
+        editCatSel.innerHTML =
+          mainList
+            .map((c) => `<option value="${escapeHtml(c)}" ${c === tx.category ? 'selected' : ''}>${escapeHtml(displayCategory(c, lang))}</option>`)
+            .join('') +
+          `<option value="__custom__">${tr(lang, '+ 新增自訂分類…', '+ Add Category…')}</option>`;
+        const syncEditCustomDrawer = () => {
+          const isCustomCat = editCatSel.value === '__custom__';
+          const isCustomSub = isCustomCat || editSubSel.value === '__custom__';
+          editInlineCustomWrap?.classList.toggle('hidden', !isCustomCat && !isCustomSub);
+          editCustomCatWrap?.classList.toggle('hidden', !isCustomCat);
+          editCustomSubWrap?.classList.toggle('hidden', !isCustomSub);
+          if (editCustomSubLabel) {
+            editCustomSubLabel.textContent = isCustomCat
+              ? tr(lang, '新子分類名稱（選填）', 'New Subcategory Name (Optional)')
+              : tr(lang, '新子分類名稱', 'New Subcategory Name');
+          }
+          if (!isCustomCat && editCustomCatInput) editCustomCatInput.value = '';
+          if (!isCustomSub && editCustomSubInput) editCustomSubInput.value = '';
+        };
         const fillEditSubs = (selectedCat: string, initSub?: string) => {
+          if (selectedCat === '__custom__') {
+            editSubSel.innerHTML = `<option value="__custom__">${tr(lang, '自訂子分類（選填）', 'Custom subcategory (optional)')}</option>`;
+            editSubSel.value = '__custom__';
+            syncEditCustomDrawer();
+            return;
+          }
           const subs = [...(catMap[selectedCat] || [])];
           if (initSub && !subs.includes(initSub)) subs.unshift(initSub);
           editSubSel.innerHTML =
             `<option value="">${tr(lang, '（不選子分類）', '(None)')}</option>` +
             subs
               .map((sub) => `<option value="${escapeHtml(sub)}" ${sub === initSub ? 'selected' : ''}>${escapeHtml(displaySubcategory(sub, lang))}</option>`)
-              .join('');
+              .join('') +
+            `<option value="__custom__">${tr(lang, '+ 新增自訂子分類…', '+ Add Subcategory…')}</option>`;
+          syncEditCustomDrawer();
         };
         fillEditSubs(editCatSel.value || tx.category, tx.subcategory);
         editCatSel.addEventListener('change', () => fillEditSubs(editCatSel.value, ''));
+        editSubSel.addEventListener('change', syncEditCustomDrawer);
       }
 
       const editTagsInput = form.querySelector<HTMLInputElement>('input[name="tags"]');
@@ -2447,11 +2571,40 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
           nextReceiptId = null;
         }
 
+        let resolvedEditCategory = String(fd.get('category') || '');
+        let resolvedEditSubcategory = fd.has('subcategory') ? String(fd.get('subcategory') || '') : undefined;
+        let shouldPersistCustomCat = false;
+        if (tx.type === 'expense' || tx.type === 'income') {
+          const isCustomCat = resolvedEditCategory === '__custom__';
+          const isCustomSub = isCustomCat || resolvedEditSubcategory === '__custom__';
+          if (isCustomCat) {
+            const typedCat = String(fd.get('customCategory') || '').trim();
+            if (!typedCat) {
+              ctx.showToast(tr(lang, '請輸入新主分類名稱', 'Please enter a new category name'), { isError: true });
+              return;
+            }
+            resolvedEditCategory = typedCat;
+            resolvedEditSubcategory = String(fd.get('customSubcategory') || '').trim();
+            shouldPersistCustomCat = true;
+          } else if (isCustomSub) {
+            const typedSub = String(fd.get('customSubcategory') || '').trim();
+            if (!typedSub) {
+              ctx.showToast(
+                tr(lang, '請輸入新子分類名稱，或改選「不選子分類」', 'Please enter a subcategory name or choose (None)'),
+                { isError: true }
+              );
+              return;
+            }
+            resolvedEditSubcategory = typedSub;
+            shouldPersistCustomCat = true;
+          }
+        }
+
         const res = editTransaction(ctx.getState(), tx.id, {
           title: String(fd.get('title') || ''),
           date: String(fd.get('date') || ''),
-          category: String(fd.get('category') || ''),
-          subcategory: fd.has('subcategory') ? String(fd.get('subcategory') || '') : undefined,
+          category: resolvedEditCategory,
+          subcategory: resolvedEditSubcategory,
           amountHKD: targetAmtHKD,
           originalAmount: fd.has('originalAmount') ? parseFormAmount(fd.get('originalAmount'), Number(tx.originalAmount || 0)) : undefined,
           txFxRate: fd.has('txFxRate') ? parseFormAmount(fd.get('txFxRate'), Number(tx.txFxRate || 1), { precision: 6 }) : undefined,
@@ -2473,6 +2626,9 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
         if (!res.ok) {
           ctx.showToast(res.error || tr(lang, '修改失敗', 'Failed to update transaction'), { isError: true });
           return;
+        }
+        if (shouldPersistCustomCat && (tx.type === 'expense' || tx.type === 'income')) {
+          ensureCustomCategory(ctx.getState(), tx.type, resolvedEditCategory, resolvedEditSubcategory);
         }
         await ctx.persist();
         ctx.closeSheet();
