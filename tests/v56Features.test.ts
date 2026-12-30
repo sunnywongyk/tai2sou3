@@ -456,6 +456,7 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
     expect(DEFAULT_EXPENSE_CATEGORIES['飲食']).toContain('宵夜');
     expect(DEFAULT_EXPENSE_CATEGORIES['醫療']).toContain('中醫');
     expect(DEFAULT_EXPENSE_CATEGORIES['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
+    expect(DEFAULT_INCOME_CATEGORIES['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
 
     // Every default category & subcategory translates cleanly to English with zero CJK
     for (const [cat, subs] of [...Object.entries(DEFAULT_EXPENSE_CATEGORIES), ...Object.entries(DEFAULT_INCOME_CATEGORIES)]) {
@@ -480,22 +481,33 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
           利息手續費: ['貸款利息', '銀行手續費', '外幣手續費'],
           其他: ['雜項', '禮物利是'],
         },
+        customIncomeCategories: {
+          薪金: ['月薪', '花紅', '雙糧', '津貼'],
+          投資: ['股息', '定期利息', '賣股獲利'],
+          退款: ['網購退款', '信用卡退款', '報銷收回'],
+          兼職: ['自由業', '二手出售'],
+          其他: ['利是', '雜項收入'],
+        },
       })
     );
     expect(legacyUntouched.customCategories['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
     expect(legacyUntouched.customCategories['訂閱']).toContain('流動數據');
+    expect(legacyUntouched.customIncomeCategories['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
 
     // Customized user categories are preserved and can be non-destructively merged
     const customized = hydrateAndMigrateState(
       JSON.stringify({
         customCategories: { 飲食: ['早餐'], 寵物: ['貓糧'] },
+        customIncomeCategories: { 薪金: ['月薪'] },
       })
     );
     expect(customized.customCategories['增值電子錢包']).toBeUndefined();
+    expect(customized.customIncomeCategories['增值電子錢包']).toBeUndefined();
     const mergedRes = mergeDefaultCategories(customized);
     expect(mergedRes.addedCategories).toBeGreaterThan(0);
     expect(customized.customCategories['寵物']).toEqual(['貓糧']);
     expect(customized.customCategories['增值電子錢包']).toContain('八達通');
+    expect(customized.customIncomeCategories['增值電子錢包']).toContain('八達通');
   });
 });
 

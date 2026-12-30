@@ -47,11 +47,20 @@ export const DEFAULT_EXPENSE_CATEGORIES: Record<string, string[]> = {
   其他: ['雜項', '禮物利是'],
 };
 
+const LEGACY_V57_INCOME_CATEGORIES: Record<string, string[]> = {
+  薪金: ['月薪', '花紅', '雙糧', '津貼'],
+  投資: ['股息', '定期利息', '賣股獲利'],
+  退款: ['網購退款', '信用卡退款', '報銷收回'],
+  兼職: ['自由業', '二手出售'],
+  其他: ['利是', '雜項收入'],
+};
+
 export const DEFAULT_INCOME_CATEGORIES: Record<string, string[]> = {
   薪金: ['月薪', '花紅', '雙糧', '津貼'],
   投資: ['股息', '定期利息', '賣股獲利'],
   退款: ['網購退款', '信用卡退款', '報銷收回'],
   兼職: ['自由業', '二手出售'],
+  增值電子錢包: ['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK'],
   其他: ['利是', '雜項收入'],
 };
 
@@ -556,6 +565,8 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
     merged.customCategories = deepClone(DEFAULT_EXPENSE_CATEGORIES);
   }
   if (!merged.customIncomeCategories || !Object.keys(merged.customIncomeCategories).length) {
+    merged.customIncomeCategories = deepClone(DEFAULT_INCOME_CATEGORIES);
+  } else if (isCategoryMapEqual(merged.customIncomeCategories, LEGACY_V57_INCOME_CATEGORIES)) {
     merged.customIncomeCategories = deepClone(DEFAULT_INCOME_CATEGORIES);
   }
 
