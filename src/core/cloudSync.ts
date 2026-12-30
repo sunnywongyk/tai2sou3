@@ -357,6 +357,7 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
     return Array.from(m.values());
   };
   merged.accountGroups = unionById(merged.accountGroups || [], incomingState.accountGroups || []);
+  merged.brokers = unionById(merged.brokers || [], incomingState.brokers || []);
   merged.tags = [...new Set([...(merged.tags || []), ...(incomingState.tags || [])])];
   merged.customStockNames = { ...(incomingState.customStockNames || {}), ...(merged.customStockNames || {}) };
   for (const [cat, subs] of Object.entries(incomingState.customCategories || {})) {
@@ -365,6 +366,24 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
   for (const [cat, subs] of Object.entries(incomingState.customIncomeCategories || {})) {
     merged.customIncomeCategories[cat] = [...new Set([...(merged.customIncomeCategories[cat] || []), ...(subs || [])])];
   }
+
+  // Merge manual FX overrides (preserve overrides from both devices; prefer incoming when its FX metadata is newer)
+  const incFxNewer = Boolean(incomingState.fxUpdatedAt && (!merged.fxUpdatedAt || incomingState.fxUpdatedAt > merged.fxUpdatedAt));
+  merged.fxManualOverrides = incFxNewer
+    ? { ...(merged.fxManualOverrides || {}), ...(incomingState.fxManualOverrides || {}) }
+    : { ...(incomingState.fxManualOverrides || {}), ...(merged.fxManualOverrides || {}) };
+
+  // Merge net worth history snapshots by date so neither device loses historical curve points
+  const nwMap = new Map<string, LedgerState['netWorthHistory'][number]>();
+  for (const pt of incomingState.netWorthHistory || []) {
+    if (pt?.date) nwMap.set(pt.date, JSON.parse(JSON.stringify(pt)));
+  }
+  for (const pt of merged.netWorthHistory || []) {
+    if (pt?.date) nwMap.set(pt.date, JSON.parse(JSON.stringify(pt)));
+  }
+  merged.netWorthHistory = Array.from(nwMap.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-365);
 
   // Merge base holdings from incoming device for broker accounts added on incoming device
   for (const incBh of incomingState.financeEngine.base.holdings || []) {
@@ -402,7 +421,7 @@ export function mergeVaultStates(localState: LedgerState, incomingState: LedgerS
   if (incQuoteFallback && (!locQuoteFallback || incQuoteFallback > locQuoteFallback)) {
     merged.stockQuotesUpdatedAt = incQuoteFallback;
   }
-  if (incomingState.fxUpdatedAt && (!merged.fxUpdatedAt || incomingState.fxUpdatedAt > merged.fxUpdatedAt)) {
+  if (incFxNewer && incomingState.fxUpdatedAt) {
     merged.fxUpdatedAt = incomingState.fxUpdatedAt;
     merged.fxRates = { ...merged.fxRates, ...incomingState.fxRates };
   }

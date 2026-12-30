@@ -8,6 +8,8 @@ export interface EncryptedVaultEnvelope {
   ivB64: string;
   ciphertextB64: string;
   sha256: string;
+  /** 'ciphertext' hashes salt+iv+ciphertext (no plaintext leak); omitted on legacy v1 files. */
+  hashScope?: 'ciphertext' | 'plaintext';
 }
 
 const PBKDF2_ITERATIONS = 150_000;
@@ -98,7 +100,12 @@ export async function encryptVaultPayload(plaintextJson: string, passphrase: str
   const encoded = new TextEncoder().encode(plaintextJson);
   const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
   const cipherBytes = new Uint8Array(cipherBuf);
-  const checksum = await sha256Hex(plaintextJson);
+  const saltB64 = bytesToBase64(salt);
+  const ivB64 = bytesToBase64(iv);
+  const ciphertextB64 = bytesToBase64(cipherBytes);
+  // Hash only ciphertext envelope fields (never plaintext) so identical plaintexts remain indistinguishable;
+  // AES-GCM 128-bit auth tag already guarantees plaintext authenticity & integrity.
+  const checksum = await sha256Hex(`${saltB64}:${ivB64}:${ciphertextB64}`);
 
   return {
     format: 'tai2sou3-e2e-vault-v1',
@@ -106,10 +113,11 @@ export async function encryptVaultPayload(plaintextJson: string, passphrase: str
     kdf: 'PBKDF2-SHA256',
     iterations: PBKDF2_ITERATIONS,
     createdAt: new Date().toISOString(),
-    saltB64: bytesToBase64(salt),
-    ivB64: bytesToBase64(iv),
-    ciphertextB64: bytesToBase64(cipherBytes),
+    saltB64,
+    ivB64,
+    ciphertextB64,
     sha256: checksum,
+    hashScope: 'ciphertext',
   };
 }
 
@@ -118,6 +126,12 @@ export async function decryptVaultPayload(envelope: EncryptedVaultEnvelope, pass
     throw new Error('無效的睇數加密備份格式');
   }
   if (!passphrase) throw new Error('請輸入解密密碼');
+  if (envelope.hashScope === 'ciphertext' && envelope.sha256) {
+    const actualCipherHash = await sha256Hex(`${envelope.saltB64}:${envelope.ivB64}:${envelope.ciphertextB64}`);
+    if (!constantTimeEquals(actualCipherHash, envelope.sha256)) {
+      throw new Error('備份完整性校驗失敗（SHA-256 不符）');
+    }
+  }
   const salt = base64ToBytes(envelope.saltB64);
   const iv = base64ToBytes(envelope.ivB64);
   const ciphertext = base64ToBytes(envelope.ciphertextB64);
@@ -137,9 +151,9 @@ export async function decryptVaultPayload(envelope: EncryptedVaultEnvelope, pass
     throw new Error('密碼錯誤或加密檔案已損毀');
   }
   const plaintext = new TextDecoder().decode(plainBuf);
-  if (envelope.sha256) {
+  if (envelope.hashScope !== 'ciphertext' && envelope.sha256) {
     const actual = await sha256Hex(plaintext);
-    if (actual !== envelope.sha256) {
+    if (!constantTimeEquals(actual, envelope.sha256)) {
       throw new Error('備份完整性校驗失敗（SHA-256 不符）');
     }
   }

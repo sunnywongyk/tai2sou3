@@ -2,6 +2,8 @@ import type { LedgerState, Transaction } from '../types/ledger.ts';
 import { createUniqueId, financeMoney, getCurrencyRate, getLocalDateStr, safeDateISO } from './money.ts';
 import { accountCurrency, commitTransaction, getAccountCurrencyBalances } from './ledger.ts';
 
+import { displayCategory, displaySubcategory, type AppLanguage } from './i18n.ts';
+
 export interface ReconcileSummary {
   ref: string;
   currency: string;
@@ -10,6 +12,19 @@ export interface ReconcileSummary {
   unreconciledCount: number;
   unreconciledDeltaHKD: number;
   statementDiffHKD: number | null;
+}
+
+function resolveNativeAmount(
+  explicitNative: number | null | undefined,
+  amountHKD: number,
+  currency: string,
+  state: LedgerState
+): number {
+  if (explicitNative != null && Number.isFinite(Number(explicitNative))) {
+    return financeMoney(Math.abs(Number(explicitNative)));
+  }
+  const fx = getCurrencyRate(currency, state.fxRates, state.fxManualOverrides) || 1;
+  return financeMoney(Math.abs(Number(amountHKD || 0)) / fx);
 }
 
 export function computeReconcileSummary(
@@ -22,15 +37,19 @@ export function computeReconcileSummary(
   const id = accountRef.slice(isCard ? 5 : 4);
   let bookBalanceHKD = 0;
   let currency = 'HKD';
+  let accPrimaryCcy = 'HKD';
+  let isLoan = false;
   if (isCard) {
     const c = state.creditCards.find((x) => x.id === id);
     if (c) bookBalanceHKD = financeMoney(c.billedAmount + c.unbilledAmount - c.prepaidBalance);
   } else {
     const a = state.accounts.find((x) => x.id === id);
     if (a) {
+      accPrimaryCcy = accountCurrency(a);
+      isLoan = a.type === 'loan';
       const requestedCcy = String(targetCurrency || '').trim().toUpperCase();
       const pockets = getAccountCurrencyBalances(a);
-      currency = requestedCcy && requestedCcy in pockets ? requestedCcy : accountCurrency(a);
+      currency = requestedCcy && requestedCcy in pockets ? requestedCcy : accPrimaryCcy;
       bookBalanceHKD = financeMoney(pockets[currency] ?? a.balance);
     }
   }
@@ -38,18 +57,84 @@ export function computeReconcileSummary(
   let reconciledCount = 0;
   let unreconciledCount = 0;
   let unreconciledDeltaHKD = 0;
+
   for (const tx of state.transactions) {
-    const match =
-      tx.accountRef === accountRef ||
-      (isCard && tx.cardId === id) ||
-      (!isCard && (tx.fromAccountId === id || tx.toAccountId === id || tx.destinationAccountId === id));
-    if (!match) continue;
+    let matched = false;
+    let delta = 0;
+
+    if (isCard) {
+      const cardMatch = tx.accountRef === accountRef || tx.cardId === id || tx.rebateOffsetCardId === id;
+      if (cardMatch) {
+        matched = true;
+        if (tx.type === 'expense') delta -= financeMoney(tx.amountHKD || 0);
+        else if (tx.type === 'income') delta += financeMoney(tx.amountHKD || 0);
+        else if (tx.type === 'repay') delta += financeMoney(tx.amountHKD || 0);
+        else if (tx.type === 'cashout') delta -= financeMoney(tx.amountHKD || 0);
+      }
+    } else {
+      if (tx.type === 'expense' || tx.type === 'income' || tx.type === 'stock_dividend') {
+        if (tx.accountRef === accountRef) {
+          const txCcy = String(tx.accountCurrency || accPrimaryCcy).toUpperCase();
+          if (txCcy === currency) {
+            matched = true;
+            const nativeAmt = resolveNativeAmount(tx.accountAmount, tx.amountHKD, currency, state);
+            if (tx.type === 'expense') delta += isLoan ? nativeAmt : -nativeAmt;
+            else delta += isLoan ? -nativeAmt : nativeAmt;
+          }
+        }
+      } else if (tx.type === 'transfer') {
+        const fromId = tx.fromAccountId || (tx.accountRef?.startsWith('acc:') ? tx.accountRef.slice(4) : '');
+        const toId = tx.toAccountId || '';
+        const fromCcy = String(tx.fromCurrency || accPrimaryCcy).toUpperCase();
+        const toCcy = String(tx.toCurrency || accPrimaryCcy).toUpperCase();
+        if (fromId === id && fromCcy === currency) {
+          matched = true;
+          delta -= resolveNativeAmount(tx.fromAmount, tx.amountHKD, currency, state);
+        }
+        if (toId === id && toCcy === currency) {
+          matched = true;
+          const inflow = isLoan
+            ? resolveNativeAmount(tx.loanPrincipalHKD ?? tx.toAmount, tx.loanPrincipalHKD ?? tx.amountHKD, currency, state)
+            : resolveNativeAmount(tx.toAmount, tx.amountHKD, currency, state);
+          delta += isLoan ? -inflow : inflow;
+        }
+      } else if (tx.type === 'repay') {
+        const fromId = tx.fromAccountId || (tx.accountRef?.startsWith('acc:') ? tx.accountRef.slice(4) : '');
+        if (fromId === id) {
+          const txCcy = String(tx.fromCurrency || tx.accountCurrency || accPrimaryCcy).toUpperCase();
+          if (txCcy === currency) {
+            matched = true;
+            delta -= resolveNativeAmount(tx.fromAmount ?? tx.accountAmount, tx.amountHKD, currency, state);
+          }
+        }
+      } else if (tx.type === 'cashout') {
+        const destId = tx.destinationAccountId || tx.bankId || tx.walletId || '';
+        if (destId === id) {
+          const txCcy = String(tx.accountCurrency || accPrimaryCcy).toUpperCase();
+          if (txCcy === currency) {
+            matched = true;
+            delta += resolveNativeAmount(tx.destinationAmount, tx.netCashAmt ?? tx.amountHKD, currency, state);
+          }
+        }
+      } else if (tx.type === 'stock') {
+        const accId = tx.accountId || (tx.accountRef?.startsWith('acc:') ? tx.accountRef.slice(4) : '');
+        if (accId === id) {
+          const txCcy = String(tx.accountCurrency || tx.originalCurrency || accPrimaryCcy).toUpperCase();
+          if (txCcy === currency) {
+            matched = true;
+            const nativeAmt = resolveNativeAmount(tx.accountAmount, tx.amountHKD, currency, state);
+            delta += tx.stockAction === 'sell' ? nativeAmt : -nativeAmt;
+          }
+        }
+      }
+    }
+
+    if (!matched) continue;
     if (tx.reconciled) {
       reconciledCount++;
     } else {
       unreconciledCount++;
-      if (tx.type === 'expense') unreconciledDeltaHKD -= tx.amountHKD;
-      else if (tx.type === 'income') unreconciledDeltaHKD += tx.amountHKD;
+      unreconciledDeltaHKD += delta;
     }
   }
 
@@ -437,41 +522,62 @@ function csvCell(val: unknown): string {
 /**
  * Generates an Excel/Numbers-friendly UTF-8 BOM CSV file from a list of transactions.
  */
-export function exportTransactionsCsv(transactions: Transaction[]): string {
-  const header = [
-    '日期',
-    '類型',
-    '標題／商戶',
-    '主分類',
-    '子分類',
-    '港幣金額 (HKD)',
-    '原始貨幣',
-    '原始金額',
-    '匯率',
-    '戶口／信用卡',
-    '回贈／里數',
-    '已對帳',
-    '待報銷',
-    '標籤',
-    '備註',
-  ];
+export function exportTransactionsCsv(transactions: Transaction[], lang: AppLanguage = 'zh-HK'): string {
+  const isEn = lang === 'en';
+  const header = isEn
+    ? [
+        'Date',
+        'Type',
+        'Title / Merchant',
+        'Category',
+        'Subcategory',
+        'Amount (HKD)',
+        'Original Currency',
+        'Original Amount',
+        'FX Rate',
+        'Account / Card',
+        'Rebate / Miles',
+        'Reconciled',
+        'Reimbursement',
+        'Tags',
+        'Note',
+      ]
+    : [
+        '日期',
+        '類型',
+        '標題／商戶',
+        '主分類',
+        '子分類',
+        '港幣金額 (HKD)',
+        '原始貨幣',
+        '原始金額',
+        '匯率',
+        '戶口／信用卡',
+        '回贈／里數',
+        '已對帳',
+        '待報銷',
+        '標籤',
+        '備註',
+      ];
   const rows = transactions.map((tx) => {
     const signedHKD =
       tx.type === 'expense' ? -Math.abs(tx.amountHKD) : tx.type === 'income' || tx.type === 'stock_dividend' ? Math.abs(tx.amountHKD) : tx.amountHKD;
+    const catLabel = isEn ? displayCategory(tx.category, 'en') : tx.category;
+    const subLabel = isEn && tx.subcategory ? displaySubcategory(tx.subcategory, 'en') : tx.subcategory || '';
     return [
       tx.date,
       tx.type,
       tx.title,
-      tx.category,
-      tx.subcategory || '',
+      catLabel,
+      subLabel,
       signedHKD.toFixed(2),
       tx.originalCurrency || 'HKD',
       tx.originalAmount != null ? Number(tx.originalAmount).toFixed(2) : Math.abs(tx.amountHKD).toFixed(2),
       tx.txFxRate != null ? Number(tx.txFxRate).toFixed(4) : '1.0000',
       tx.accountName || '',
       tx.rebateEarned ? `${tx.rebateEarned} ${tx.rebateUnit || ''}`.trim() : '',
-      tx.reconciled ? '是' : '否',
-      tx.reimbursable ? (tx.reimbursed ? '已報銷' : '待報銷') : '',
+      tx.reconciled ? (isEn ? 'Yes' : '是') : isEn ? 'No' : '否',
+      tx.reimbursable ? (tx.reimbursed ? (isEn ? 'Claimed' : '已報銷') : isEn ? 'Pending' : '待報銷') : '',
       (tx.tags || []).join(';'),
       tx.note || '',
     ]

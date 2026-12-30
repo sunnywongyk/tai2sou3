@@ -1,6 +1,6 @@
 import type { LedgerState, RecurringFrequency, RecurringTransaction, Transaction } from '../types/ledger.ts';
 import { createUniqueId, deepClone, financeMoney, getCurrencyRate, getLocalDateStr, safeDateISO } from './money.ts';
-import { accountCurrency, checkPeriodLockViolation, rebuildFinanceState } from './ledger.ts';
+import { checkPeriodLockViolation, rebuildFinanceState, resolveAccountTargetCurrency } from './ledger.ts';
 import { computeCardRebate } from './cards.ts';
 
 export function addRecurringDate(
@@ -82,6 +82,8 @@ export function processDueSchedules(state: LedgerState, todayISO = getLocalDateS
   let posted = 0;
   let earliestDate = todayISO;
   const warnings: string[] = [];
+  const existingTxIds = new Set(state.transactions.map((t) => t.id));
+  const tombstones = state.tombstoneTxIds || {};
 
   for (const r of state.recurringTransactions || []) {
     if (!r.enabled || r.paused) continue;
@@ -98,6 +100,28 @@ export function processDueSchedules(state: LedgerState, todayISO = getLocalDateS
         r.nextDate = '';
         break;
       }
+
+      // Deterministic idempotency ID so two offline devices posting the same due occurrence deduplicate on Smart Merge
+      const deterministicId = `txrec_${r.id}_${r.nextDate}`;
+      if (existingTxIds.has(deterministicId) || Boolean(tombstones[deterministicId])) {
+        r.postedCount = Number(r.postedCount || 0) + 1;
+        r.updatedAt = new Date().toISOString();
+        if (r.endMode === 'count' && r.totalCount > 0 && r.postedCount >= r.totalCount) {
+          r.enabled = false;
+          r.nextDate = '';
+          break;
+        }
+        const nextSkip = addRecurringDate(r.nextDate, r.frequency, r.dayOfMonth);
+        if (!nextSkip || nextSkip <= r.nextDate) break;
+        if (r.endMode === 'date' && r.endDate && nextSkip > r.endDate) {
+          r.enabled = false;
+          r.nextDate = '';
+          break;
+        }
+        r.nextDate = nextSkip;
+        continue;
+      }
+
       const ccy = String(r.originalCurrency || 'HKD').toUpperCase();
       const fx = getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides);
       if (!(fx > 0)) {
@@ -109,7 +133,7 @@ export function processDueSchedules(state: LedgerState, todayISO = getLocalDateS
       let fxFeeHKD = 0;
 
       const tx: Transaction = {
-        id: createUniqueId('txrec'),
+        id: deterministicId,
         date: r.nextDate,
         type: r.flowType === 'income' ? 'income' : 'expense',
         title: r.title,
@@ -137,7 +161,7 @@ export function processDueSchedules(state: LedgerState, todayISO = getLocalDateS
           warnings.push(`「${r.title}」戶口無效`);
           break;
         }
-        const accCcy = accountCurrency(a);
+        const accCcy = resolveAccountTargetCurrency(a, undefined, ccy);
         const aFx = getCurrencyRate(accCcy, state.fxRates, state.fxManualOverrides);
         if (!(aFx > 0)) {
           warnings.push(`「${r.title}」缺少戶口貨幣 ${accCcy} 匯率`);
@@ -174,6 +198,7 @@ export function processDueSchedules(state: LedgerState, todayISO = getLocalDateS
 
       if (tx.date < earliestDate) earliestDate = tx.date;
       state.transactions.unshift(tx);
+      existingTxIds.add(tx.id);
       posted++;
       r.postedCount = Number(r.postedCount || 0) + 1;
       r.updatedAt = new Date().toISOString();
@@ -202,6 +227,19 @@ export function processDueSchedules(state: LedgerState, todayISO = getLocalDateS
       guard++;
       const card = state.creditCards.find((c) => c.id === plan.cardId);
       if (!card) break;
+      const sliceNumber = plan.postedMonths + 1;
+      const deterministicInstId = `txinst_${plan.id}_${sliceNumber}`;
+      if (existingTxIds.has(deterministicInstId) || Boolean(tombstones[deterministicInstId])) {
+        plan.postedMonths += 1;
+        plan.updatedAt = new Date().toISOString();
+        if (plan.postedMonths >= plan.totalMonths) {
+          plan.enabled = false;
+          plan.nextDate = '';
+        } else {
+          plan.nextDate = addRecurringDate(plan.nextDate, '每月', Number(plan.startDate.slice(8, 10)));
+        }
+        continue;
+      }
       const lockErr = checkPeriodLockViolation(state, {
         date: plan.nextDate,
         accountRef: `card:${card.id}`,
@@ -211,16 +249,16 @@ export function processDueSchedules(state: LedgerState, todayISO = getLocalDateS
         warnings.push(`「${plan.title}」${lockErr}`);
         break;
       }
-      const isLast = plan.postedMonths + 1 >= plan.totalMonths;
+      const isLast = sliceNumber >= plan.totalMonths;
       const alreadyPosted = financeMoney(plan.monthlyAmountHKD * plan.postedMonths);
       const sliceAmt = isLast
         ? Math.max(0.01, financeMoney(plan.totalAmountHKD - alreadyPosted))
         : financeMoney(plan.monthlyAmountHKD);
       const tx: Transaction = {
-        id: createUniqueId('txinst'),
+        id: deterministicInstId,
         date: plan.nextDate,
         type: 'expense',
-        title: `${plan.title}（分期 ${plan.postedMonths + 1}/${plan.totalMonths}）`,
+        title: `${plan.title}（分期 ${sliceNumber}/${plan.totalMonths}）`,
         category: plan.category || '分期',
         amountHKD: sliceAmt,
         grossAmountHKD: sliceAmt,
@@ -239,6 +277,7 @@ export function processDueSchedules(state: LedgerState, todayISO = getLocalDateS
       };
       if (tx.date < earliestDate) earliestDate = tx.date;
       state.transactions.unshift(tx);
+      existingTxIds.add(tx.id);
       posted++;
       plan.postedMonths += 1;
       plan.updatedAt = new Date().toISOString();

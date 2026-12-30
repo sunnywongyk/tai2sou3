@@ -9,7 +9,7 @@ export interface LiveStockQuote {
   name?: string;
   currency: string;
   quoteTime?: string;
-  source: 'qt.gtimg.cn';
+  source: 'qt.gtimg.cn' | 'yahoo-chart-v8';
 }
 
 export interface LiveStockSyncResult {
@@ -61,6 +61,50 @@ export function toTencentQuoteKey(rawTicker: string): string | null {
   }
 
   return null;
+}
+
+/**
+ * Maps a normalized ticker to Yahoo Finance v8 chart symbol format (supports HK, US, CN, EU, UK, JP, SG, AU, CA).
+ */
+export function toYahooQuoteSymbol(rawTicker: string): string | null {
+  const norm = normalizeTicker(rawTicker);
+  if (!norm) return null;
+  if (norm.endsWith('.HK')) {
+    const digits = norm.slice(0, -3).replace(/^0+/, '') || '0';
+    if (!/^\d{1,5}$/.test(digits)) return null;
+    return `${digits.padStart(4, '0')}.HK`;
+  }
+  if (/\.(SS|SZ|SW|DE|L|T|SI|AX|TO|PA|AS|MI|MC|KS|TW)$/.test(norm)) {
+    return norm;
+  }
+  if (/^[A-Z0-9]+([.-][A-Z0-9]+)?$/.test(norm)) {
+    return norm.replace(/\./g, '-');
+  }
+  return null;
+}
+
+export function parseYahooChartPayload(ticker: string, payload: unknown): LiveStockQuote | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const chart = (payload as { chart?: { result?: Array<{ meta?: Record<string, unknown> }> } }).chart;
+  const meta = chart?.result?.[0]?.meta;
+  if (!meta) return null;
+  const rawPrice = Number(meta.regularMarketPrice ?? meta.previousClose ?? meta.chartPreviousClose);
+  if (!Number.isFinite(rawPrice) || !(rawPrice > 0)) return null;
+  const rawPrev = Number(meta.chartPreviousClose ?? meta.previousClose);
+  const info = getTickerInfo(ticker);
+  const rawName = normalizeStockNameToTraditionalHK(String(meta.shortName || meta.longName || '').trim());
+  const rawCcy = String(meta.currency || info.currency || 'USD').toUpperCase();
+  const tsNum = Number(meta.regularMarketTime);
+  const quoteTime = Number.isFinite(tsNum) && tsNum > 0 ? new Date(tsNum * 1000).toISOString() : undefined;
+  return {
+    ticker,
+    price: Number(rawPrice.toFixed(4)),
+    prevClose: Number.isFinite(rawPrev) && rawPrev > 0 ? Number(rawPrev.toFixed(4)) : undefined,
+    name: rawName && rawName.toUpperCase() !== ticker ? rawName : undefined,
+    currency: rawCcy,
+    quoteTime,
+    source: 'yahoo-chart-v8',
+  };
 }
 
 function decodeQuoteResponse(buffer: ArrayBuffer): string {
@@ -154,12 +198,13 @@ export function parseTencentQuotePayload(
 }
 
 /**
- * Batch fetches live / latest delayed stock quotes via CORS-enabled Tencent Finance endpoint.
+ * Batch fetches live / latest delayed stock quotes via Tencent Finance primary endpoint,
+ * with automatic fallback to Yahoo Finance Chart v8 for failed or global (.SW/.DE/.L/.T/.SI) tickers.
  */
 export async function fetchLiveStockQuotes(
   rawTickers: string[],
   fetchImpl: typeof fetch = globalThis.fetch,
-  opts?: { bypassCache?: boolean; timeoutMs?: number }
+  opts?: { bypassCache?: boolean; timeoutMs?: number; disableFallback?: boolean }
 ): Promise<{
   quotes: Map<string, LiveStockQuote>;
   unsupported: string[];
@@ -175,6 +220,7 @@ export async function fetchLiveStockQuotes(
 
   const uniqueNorms = [...new Set(rawTickers.map((t) => normalizeTicker(t)).filter(Boolean))];
   const toFetch: Array<{ ticker: string; key: string }> = [];
+  const tencentUnsupported: string[] = [];
 
   for (const ticker of uniqueNorms) {
     if (!bypassCache) {
@@ -186,20 +232,20 @@ export async function fetchLiveStockQuotes(
     }
     const key = toTencentQuoteKey(ticker);
     if (!key) {
-      unsupported.push(ticker);
+      tencentUnsupported.push(ticker);
       continue;
     }
     toFetch.push({ ticker, key });
   }
 
-  if (toFetch.length === 0) {
+  if (toFetch.length === 0 && tencentUnsupported.length === 0) {
     return { quotes, unsupported, failed };
   }
 
   if (typeof fetchImpl !== 'function') {
     return {
       quotes,
-      unsupported,
+      unsupported: tencentUnsupported,
       failed: toFetch.map((x) => x.ticker),
       networkError: '目前環境不支援網絡請求',
     };
@@ -207,6 +253,7 @@ export async function fetchLiveStockQuotes(
 
   const chunkSize = 35;
   let hadNetworkFailure = false;
+  const primaryFailed: string[] = [];
 
   for (let i = 0; i < toFetch.length; i += chunkSize) {
     const chunk = toFetch.slice(i, i + chunkSize);
@@ -219,7 +266,7 @@ export async function fetchLiveStockQuotes(
       const res = await fetchImpl(url, controller ? { signal: controller.signal } : undefined);
       if (!res.ok) {
         hadNetworkFailure = true;
-        chunk.forEach((item) => failed.push(item.ticker));
+        chunk.forEach((item) => primaryFailed.push(item.ticker));
         continue;
       }
       const buf = await res.arrayBuffer();
@@ -231,15 +278,68 @@ export async function fetchLiveStockQuotes(
           quotes.set(item.ticker, hit);
           quoteCache.set(item.ticker, { quote: hit, expiresAt: Date.now() + QUOTE_CACHE_TTL_MS });
         } else {
-          failed.push(item.ticker);
+          primaryFailed.push(item.ticker);
         }
       }
     } catch {
       hadNetworkFailure = true;
-      chunk.forEach((item) => failed.push(item.ticker));
+      chunk.forEach((item) => primaryFailed.push(item.ticker));
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  // Secondary fallback via Yahoo Finance Chart v8 for primary failures & global markets (.SW/.DE/.L/.T/.SI)
+  const fallbackPool = [
+    ...primaryFailed.map((ticker) => ({ ticker, wasUnsupported: false })),
+    ...tencentUnsupported.map((ticker) => ({ ticker, wasUnsupported: true })),
+  ];
+
+  if (!opts?.disableFallback && fallbackPool.length > 0) {
+    const fallbackTimeout = Math.min(timeoutMs, 5000);
+    const concurrency = 4;
+    for (let i = 0; i < fallbackPool.length; i += concurrency) {
+      const batch = fallbackPool.slice(i, i + concurrency);
+      await Promise.all(
+        batch.map(async ({ ticker, wasUnsupported }) => {
+          const ySym = toYahooQuoteSymbol(ticker);
+          if (!ySym) {
+            if (wasUnsupported) unsupported.push(ticker);
+            else failed.push(ticker);
+            return;
+          }
+          const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ySym)}?interval=1d&range=2d`;
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timer = controller ? setTimeout(() => controller.abort(), fallbackTimeout) : null;
+          try {
+            const res = await fetchImpl(url, controller ? { signal: controller.signal } : undefined);
+            if (!res.ok) {
+              if (wasUnsupported) unsupported.push(ticker);
+              else failed.push(ticker);
+              return;
+            }
+            const json = await res.json();
+            const hit = parseYahooChartPayload(ticker, json);
+            if (hit) {
+              quotes.set(ticker, hit);
+              quoteCache.set(ticker, { quote: hit, expiresAt: Date.now() + QUOTE_CACHE_TTL_MS });
+            } else if (wasUnsupported) {
+              unsupported.push(ticker);
+            } else {
+              failed.push(ticker);
+            }
+          } catch {
+            if (wasUnsupported) unsupported.push(ticker);
+            else failed.push(ticker);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        })
+      );
+    }
+  } else {
+    failed.push(...primaryFailed);
+    unsupported.push(...tencentUnsupported);
   }
 
   return {

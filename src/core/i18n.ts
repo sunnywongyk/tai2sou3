@@ -822,6 +822,12 @@ const EN_TOAST_REPLACEMENTS: Array<[RegExp, string]> = [
   [/^主備匯率服務暫時無法連線，已維持現有離線匯率$/, 'Live FX providers unavailable; keeping offline rates'],
   [/^目前環境不支援網絡請求$/, 'Network requests are not supported in this environment'],
   [/^此交易位於已鎖定對帳期間（(.+) 或之前），如需修改請先於設定解除鎖定。$/, 'This entry is within the locked reconciliation period ($1 or earlier). Unlock in Settings first.'],
+  [/^信用卡「(.+)」於 (.+) 或以前的月結單已鎖定對帳；請改用新日期或先解鎖該期月結單。$/, 'Statement for card "$1" on or before $2 is locked; choose a newer date or unlock the statement first.'],
+  [/^貸款利息不可大於還款總額$/, 'Loan interest cannot exceed total repayment amount'],
+  [/^已批次更新 (\d+) 筆交易（略過 (\d+) 筆已鎖定月結單交易）$/, 'Batch updated $1 transaction(s) ($2 locked statement item(s) skipped)'],
+  [/^所選交易均位於已鎖定月結單內，未能批次更改分類$/, 'All selected transactions are inside a locked statement and cannot change category'],
+  [/^已將 (\d+) 筆交易標記為已報銷（另有 (\d+) 筆 AA 夾錢請點「收齊夾錢」以入帳收款戶口）$/, 'Marked $1 item(s) as claimed ($2 AA split(s) skipped — use "Settle AA" to deposit funds)'],
+  [/^AA 夾錢分帳請於單筆交易按「收齊夾錢」，以選擇收款銀行或電子錢包入帳$/, 'For AA split bills, open the transaction and tap "Settle AA" to deposit funds into an account'],
   [/^賣出股數不可超過目前持股量.*$/, 'Sell quantity cannot exceed current shares held'],
   [/^回贈餘額不足.*$/, 'Insufficient reward balance'],
 ];

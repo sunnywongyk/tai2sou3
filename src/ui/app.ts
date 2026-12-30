@@ -45,20 +45,15 @@ import {
   syncNativeWidgetSnapshot,
   triggerHapticLight,
 } from '../platform/bridge.ts';
-import { syncAllHoldingPrices } from '../core/liveQuotes.ts';
-import { syncPublicCatalogRules } from '../core/remoteCatalog.ts';
 import {
-  batchUpdateTransactions,
+  batchUpdateTransactionsDetailed,
   computeAnnualTaxAndClaimsSummary,
   exportAnnualTaxSummaryCsv,
   type TaxYearBasis,
 } from '../core/insights.ts';
 import { buildAppNotifications } from '../core/notifications.ts';
-import { parsePaymentNotificationText } from '../core/notificationParser.ts';
 import { PopupCalculator } from './calculator.ts';
 import { svgIcon } from './icons.ts';
-import { mountLockScreen } from './lockScreen.ts';
-import { applyOnboardingForm, renderOnboardingView } from './onboarding.ts';
 import {
   filterDashboardTransactions,
   renderDashboardTxFeed,
@@ -66,10 +61,7 @@ import {
   type DashboardExtraFilters,
   type SmartTxFilter,
 } from './views/dashboardView.ts';
-import { renderAnalyticsView } from './views/analyticsView.ts';
 import { computeCardRebate, computeNextDueDateISO } from '../core/cards.ts';
-import { renderAssetsView } from './views/assetsView.ts';
-import { renderSettingsView } from './views/settingsView.ts';
 import { APP_SEMVER, APP_VERSION } from '../core/version.ts';
 import { SheetManager, type AppContext } from './sheets/sheetManager.ts';
 import {
@@ -96,6 +88,18 @@ export class Tai2Sou3App {
   private txSheetsMod: Promise<typeof import('./sheets/txSheets.ts')> | null = null;
   private entitySheetsMod: Promise<typeof import('./sheets/entitySheets.ts')> | null = null;
   private settingsSheetsMod: Promise<typeof import('./sheets/settingsSheets.ts')> | null = null;
+  private analyticsViewMod: Promise<typeof import('./views/analyticsView.ts')> | null = null;
+  private analyticsViewLoaded: typeof import('./views/analyticsView.ts') | null = null;
+  private assetsViewMod: Promise<typeof import('./views/assetsView.ts')> | null = null;
+  private assetsViewLoaded: typeof import('./views/assetsView.ts') | null = null;
+  private settingsViewMod: Promise<typeof import('./views/settingsView.ts')> | null = null;
+  private settingsViewLoaded: typeof import('./views/settingsView.ts') | null = null;
+  private onboardingMod: Promise<typeof import('./onboarding.ts')> | null = null;
+  private onboardingLoaded: typeof import('./onboarding.ts') | null = null;
+  private lockScreenMod: Promise<typeof import('./lockScreen.ts')> | null = null;
+  private liveQuotesMod: Promise<typeof import('../core/liveQuotes.ts')> | null = null;
+  private remoteCatalogMod: Promise<typeof import('../core/remoteCatalog.ts')> | null = null;
+  private notificationParserMod: Promise<typeof import('../core/notificationParser.ts')> | null = null;
   private searchQuery = '';
   private pageSize = 60;
   private txPeriodSync = false;
@@ -175,6 +179,64 @@ export class Tai2Sou3App {
 
   private loadSettingsSheets() {
     return (this.settingsSheetsMod ??= import('./sheets/settingsSheets.ts'));
+  }
+
+  private loadAnalyticsView() {
+    return (this.analyticsViewMod ??= import('./views/analyticsView.ts').then((m) => {
+      this.analyticsViewLoaded = m;
+      return m;
+    }));
+  }
+
+  private loadAssetsView() {
+    return (this.assetsViewMod ??= import('./views/assetsView.ts').then((m) => {
+      this.assetsViewLoaded = m;
+      return m;
+    }));
+  }
+
+  private loadSettingsView() {
+    return (this.settingsViewMod ??= import('./views/settingsView.ts').then((m) => {
+      this.settingsViewLoaded = m;
+      return m;
+    }));
+  }
+
+  private loadOnboarding() {
+    return (this.onboardingMod ??= import('./onboarding.ts').then((m) => {
+      this.onboardingLoaded = m;
+      return m;
+    }));
+  }
+
+  private loadLockScreen() {
+    return (this.lockScreenMod ??= import('./lockScreen.ts'));
+  }
+
+  private loadLiveQuotes() {
+    return (this.liveQuotesMod ??= import('../core/liveQuotes.ts'));
+  }
+
+  private loadRemoteCatalog() {
+    return (this.remoteCatalogMod ??= import('../core/remoteCatalog.ts'));
+  }
+
+  private loadNotificationParser() {
+    return (this.notificationParserMod ??= import('../core/notificationParser.ts'));
+  }
+
+  private scheduleIdlePreload(): void {
+    const run = () => {
+      void this.loadAssetsView();
+      void this.loadAnalyticsView();
+      void this.loadSettingsView();
+    };
+    const w = window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => void };
+    if (typeof w.requestIdleCallback === 'function') {
+      w.requestIdleCallback(run, { timeout: 1500 });
+    } else {
+      window.setTimeout(run, 800);
+    }
   }
 
   private async triggerCardDueReminder(cardId: string): Promise<void> {
@@ -329,6 +391,7 @@ export class Tai2Sou3App {
 
     await this.refreshStorageMeta();
     this.render();
+    this.scheduleIdlePreload();
 
     const triggerUrlAction = () => {
       void this.handleDeepLink(params);
@@ -384,6 +447,7 @@ export class Tai2Sou3App {
       const fallbackSource = String(params.get('source') || '').trim();
       const autoCommit = params.get('auto') === '1';
 
+      const { parsePaymentNotificationText } = await this.loadNotificationParser();
       const parsed = parsePaymentNotificationText(rawText, this.state, {
         appHint,
         cardHint,
@@ -518,6 +582,7 @@ export class Tai2Sou3App {
         matchedAcc = this.state.accounts.find((a) => a.type !== 'loan' && a.name.toLowerCase().includes(q));
       }
 
+      const { parsePaymentNotificationText } = await this.loadNotificationParser();
       const parsedGuess = parsePaymentNotificationText(title, this.state);
       const resolvedCat =
         category && this.state.customCategories[category]
@@ -598,37 +663,39 @@ export class Tai2Sou3App {
     if (this.isLocked || !this.state.security.pinEnabled || !this.state.security.pinHash) return;
     this.isLocked = true;
     this.sheets.close();
-    mountLockScreen(
-      this.state.security,
-      () => {
-        this.isLocked = false;
-        this.lastActivityMs = Date.now();
-        if (this.pendingExternalSync) {
-          this.pendingExternalSync = false;
-          void this.applyExternalSyncFromStorage();
+    void this.loadLockScreen().then(({ mountLockScreen }) => {
+      mountLockScreen(
+        this.state.security,
+        () => {
+          this.isLocked = false;
+          this.lastActivityMs = Date.now();
+          if (this.pendingExternalSync) {
+            this.pendingExternalSync = false;
+            void this.applyExternalSyncFromStorage();
+          }
+          onUnlock?.();
+          if (this.pendingDeepLinkParams) {
+            const pending = this.pendingDeepLinkParams;
+            this.pendingDeepLinkParams = null;
+            void this.handleDeepLink(pending);
+          }
+        },
+        async () => {
+          if (this.settingsSheetsMod) {
+            (await this.settingsSheetsMod).clearSessionVaultPassphrase();
+          }
+          this.storage.unlockWrites();
+          this.stateLoadError = false;
+          await this.storage.clearAllLocalData();
+          this.state = createEmptyState();
+          this.isLocked = false;
+          this.lastActivityMs = Date.now();
+          await this.refreshStorageMeta();
+          this.render(true);
+          this.showToast('已清除本機帳本，你可重新開帳或匯入個人雲端加密 Vault');
         }
-        onUnlock?.();
-        if (this.pendingDeepLinkParams) {
-          const pending = this.pendingDeepLinkParams;
-          this.pendingDeepLinkParams = null;
-          void this.handleDeepLink(pending);
-        }
-      },
-      async () => {
-        if (this.settingsSheetsMod) {
-          (await this.settingsSheetsMod).clearSessionVaultPassphrase();
-        }
-        this.storage.unlockWrites();
-        this.stateLoadError = false;
-        await this.storage.clearAllLocalData();
-        this.state = createEmptyState();
-        this.isLocked = false;
-        this.lastActivityMs = Date.now();
-        await this.refreshStorageMeta();
-        this.render(true);
-        this.showToast('已清除本機帳本，你可重新開帳或匯入個人雲端加密 Vault');
-      }
-    );
+      );
+    });
   }
 
   private async persist(snapshotReason?: string, allowEmptyOverwrite = false): Promise<void> {
@@ -1014,7 +1081,7 @@ export class Tai2Sou3App {
     const form = e.target as HTMLFormElement;
     if (form.id === 'onboarding-form') {
       e.preventDefault();
-      applyOnboardingForm(this.state, form);
+      (await this.loadOnboarding()).applyOnboardingForm(this.state, form);
       await this.persist('完成初次開帳設定');
       this.render();
       this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.7！');
@@ -1603,15 +1670,21 @@ export class Tai2Sou3App {
           this.showToast('請先選擇新分類或輸入要加上的 #標籤', { isError: true });
           break;
         }
-        const changed = batchUpdateTransactions(this.state, Array.from(this.selectedTxIds), {
+        const res = batchUpdateTransactionsDetailed(this.state, Array.from(this.selectedTxIds), {
           category: cat || undefined,
           addTag: tag || undefined,
         });
-        if (changed > 0) {
+        if (res.updated > 0) {
           await this.persist();
           this.selectedTxIds.clear();
           this.render();
-          this.showToast(`已批次更新 ${changed} 筆交易`);
+          if (res.skippedLocked > 0) {
+            this.showToast(`已批次更新 ${res.updated} 筆交易（略過 ${res.skippedLocked} 筆已鎖定月結單交易）`);
+          } else {
+            this.showToast(`已批次更新 ${res.updated} 筆交易`);
+          }
+        } else if (res.skippedLocked > 0) {
+          this.showToast('所選交易均位於已鎖定月結單內，未能批次更改分類', { isError: true });
         }
         break;
       }
@@ -1620,13 +1693,23 @@ export class Tai2Sou3App {
           this.showToast('請先點選至少 1 筆交易', { isError: true });
           break;
         }
-        const changed = batchUpdateTransactions(this.state, Array.from(this.selectedTxIds), {
+        const res = batchUpdateTransactionsDetailed(this.state, Array.from(this.selectedTxIds), {
           markReimbursed: true,
         });
-        await this.persist();
-        this.selectedTxIds.clear();
-        this.render();
-        this.showToast(changed > 0 ? `已將 ${changed} 筆交易標記為已報銷` : '所選交易皆已標記報銷');
+        if (res.updated > 0) {
+          await this.persist();
+          this.selectedTxIds.clear();
+          this.render();
+          if (res.skippedAaSplits > 0) {
+            this.showToast(`已將 ${res.updated} 筆交易標記為已報銷（另有 ${res.skippedAaSplits} 筆 AA 夾錢請點「收齊夾錢」以入帳收款戶口）`);
+          } else {
+            this.showToast(`已將 ${res.updated} 筆交易標記為已報銷`);
+          }
+        } else if (res.skippedAaSplits > 0) {
+          this.showToast('AA 夾錢分帳請於單筆交易按「收齊夾錢」，以選擇收款銀行或電子錢包入帳', { isError: true });
+        } else {
+          this.showToast('所選交易皆已標記報銷');
+        }
         break;
       }
       case 'batch-mark-reconciled': {
@@ -1634,13 +1717,15 @@ export class Tai2Sou3App {
           this.showToast('請先點選至少 1 筆交易', { isError: true });
           break;
         }
-        const changed = batchUpdateTransactions(this.state, Array.from(this.selectedTxIds), {
+        const res = batchUpdateTransactionsDetailed(this.state, Array.from(this.selectedTxIds), {
           markReconciled: true,
         });
-        await this.persist();
-        this.selectedTxIds.clear();
-        this.render();
-        this.showToast(changed > 0 ? `已將 ${changed} 筆交易標記為已對帳` : '所選交易皆已對帳');
+        if (res.updated > 0) {
+          await this.persist();
+          this.selectedTxIds.clear();
+          this.render();
+        }
+        this.showToast(res.updated > 0 ? `已將 ${res.updated} 筆交易標記為已對帳` : '所選交易皆已對帳');
         break;
       }
       case 'toggle-tx-search': {
@@ -1780,7 +1865,7 @@ export class Tai2Sou3App {
           this.showToast('目前篩選條件沒有可匯出的交易紀錄', { isError: true });
           break;
         }
-        const csv = exportTransactionsCsv(rows);
+        const csv = exportTransactionsCsv(rows, resolveLanguage(this.state.generalSettings.language));
         this.downloadTextFile(`lookup_filtered_${getLocalDateStr()}.csv`, csv, 'text/csv;charset=utf-8');
         this.showToast(`已匯出 ${rows.length} 筆篩選流水 CSV（UTF-8 BOM，兼容 Excel）`);
         break;
@@ -1790,7 +1875,7 @@ export class Tai2Sou3App {
           this.showToast('目前帳本尚無可匯出的交易紀錄', { isError: true });
           break;
         }
-        const csv = exportTransactionsCsv(this.state.transactions);
+        const csv = exportTransactionsCsv(this.state.transactions, resolveLanguage(this.state.generalSettings.language));
         this.downloadTextFile(`lookup_all_transactions_${getLocalDateStr()}.csv`, csv, 'text/csv;charset=utf-8');
         this.showToast(`已匯出全部 ${this.state.transactions.length} 筆流水 CSV（UTF-8 BOM）`);
         break;
@@ -1892,6 +1977,7 @@ export class Tai2Sou3App {
         const triggerBtn = target.closest<HTMLButtonElement>('[data-action="auto-update-all-stock-prices"]');
         if (triggerBtn) triggerBtn.disabled = true;
         this.showToast('正在自動抓取全部持股最新現價…');
+        const { syncAllHoldingPrices } = await this.loadLiveQuotes();
         const res = await syncAllHoldingPrices(this.state);
         if (triggerBtn) triggerBtn.disabled = false;
         if (!res.ok) {
@@ -1916,6 +2002,7 @@ export class Tai2Sou3App {
         const triggerBtn = target.closest<HTMLButtonElement>('[data-action="sync-public-catalog"]');
         if (triggerBtn) triggerBtn.disabled = true;
         this.showToast('正在同步香港信用卡／券商公開費率範本…');
+        const { syncPublicCatalogRules } = await this.loadRemoteCatalog();
         const res = await syncPublicCatalogRules(this.state);
         if (triggerBtn) triggerBtn.disabled = false;
         if (!res.ok) {
@@ -2266,36 +2353,60 @@ export class Tai2Sou3App {
     if (shieldTitle) shieldTitle.textContent = t(lang, 'brandTitle');
     if (shieldSub) shieldSub.textContent = tr(lang, '私隱保護中 · 返回畫面自動解除', 'Privacy Protected · Return to continue');
 
-    const mainHtml = showOnboarding
-      ? renderOnboardingView(this.state)
-      : tab === 'dashboard'
-      ? renderDashboardView(this.state, {
-          searchQuery: this.searchQuery,
-          pageSize: this.pageSize,
-          periodSync: this.txPeriodSync,
-          health: this.health,
-          txViewMode: this.txViewMode,
-          calYear: this.calYear,
-          calMonthZero: this.calMonthZero,
-          selectedDateISO: this.selectedDateISO,
-          smartFilter: this.smartFilter,
-          extraFilters: this.extraFilters,
-          showAdvFilters: this.showAdvFilters,
-          showSearchBar: this.showSearchBar,
-          showTxTools: this.showTxTools,
-          batchMode: this.batchMode,
-          selectedTxIds: this.selectedTxIds,
-          dismissedWrapUpKey: this.dismissedWrapUpKey,
-        })
-      : tab === 'analytics'
-      ? renderAnalyticsView(this.state, this.forecastDays, this.taxYear, this.taxBasis)
-      : tab === 'assets'
-      ? renderAssetsView(this.state)
-      : renderSettingsView(this.state, {
+    const lazyLoadingCard = `<section class="card muted" style="padding:36px 20px;text-align:center;font-size:13px">${tr(lang, '正在載入頁面…', 'Loading view…')}</section>`;
+    let mainHtml = '';
+    if (showOnboarding) {
+      if (this.onboardingLoaded) {
+        mainHtml = this.onboardingLoaded.renderOnboardingView(this.state);
+      } else {
+        mainHtml = lazyLoadingCard;
+        void this.loadOnboarding().then(() => this.render());
+      }
+    } else if (tab === 'dashboard') {
+      mainHtml = renderDashboardView(this.state, {
+        searchQuery: this.searchQuery,
+        pageSize: this.pageSize,
+        periodSync: this.txPeriodSync,
+        health: this.health,
+        txViewMode: this.txViewMode,
+        calYear: this.calYear,
+        calMonthZero: this.calMonthZero,
+        selectedDateISO: this.selectedDateISO,
+        smartFilter: this.smartFilter,
+        extraFilters: this.extraFilters,
+        showAdvFilters: this.showAdvFilters,
+        showSearchBar: this.showSearchBar,
+        showTxTools: this.showTxTools,
+        batchMode: this.batchMode,
+        selectedTxIds: this.selectedTxIds,
+        dismissedWrapUpKey: this.dismissedWrapUpKey,
+      });
+    } else if (tab === 'analytics') {
+      if (this.analyticsViewLoaded) {
+        mainHtml = this.analyticsViewLoaded.renderAnalyticsView(this.state, this.forecastDays, this.taxYear, this.taxBasis);
+      } else {
+        mainHtml = lazyLoadingCard;
+        void this.loadAnalyticsView().then(() => this.render());
+      }
+    } else if (tab === 'assets') {
+      if (this.assetsViewLoaded) {
+        mainHtml = this.assetsViewLoaded.renderAssetsView(this.state);
+      } else {
+        mainHtml = lazyLoadingCard;
+        void this.loadAssetsView().then(() => this.render());
+      }
+    } else {
+      if (this.settingsViewLoaded) {
+        mainHtml = this.settingsViewLoaded.renderSettingsView(this.state, {
           health: this.health,
           snapshots: this.snapshots,
           canInstallPwa: this.deferredInstallPrompt !== null,
         });
+      } else {
+        mainHtml = lazyLoadingCard;
+        void this.loadSettingsView().then(() => this.render());
+      }
+    }
 
     const safeRecoveryBanner = this.stateLoadError
       ? `<section class="card stack-sm" role="alert" style="margin-bottom:14px;border-color:var(--danger);background:var(--bg-surface)">

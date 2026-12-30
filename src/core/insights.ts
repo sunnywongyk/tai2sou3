@@ -2,6 +2,8 @@ import type { LedgerState } from '../types/ledger.ts';
 import { financeMoney } from './money.ts';
 import { computePeriodCashflowSummary, getPeriodRange, isTxCountedInSummary } from './analytics.ts';
 import { getPersonalExpenseHKD } from './merchantMemory.ts';
+import { computeCardRebate } from './cards.ts';
+import { checkPeriodLockViolation, rebuildFinanceState } from './ledger.ts';
 
 export interface MonthlyWrapUpSummary {
   cycleKey: string;
@@ -318,55 +320,131 @@ export interface BatchTxPatch {
   addTag?: string;
   markReimbursed?: boolean;
   markReconciled?: boolean;
+  /** Opt-in to mark AA splits settled without creating a repayment deposit transaction. */
+  allowSilentAaSettle?: boolean;
+}
+
+export interface BatchUpdateResult {
+  updated: number;
+  skippedLocked: number;
+  skippedAaSplits: number;
+  recomputedCards: number;
 }
 
 /**
- * Applies a safe metadata batch update across selected transactions without altering cash/card balances.
+ * Applies a batch update across selected transactions while preserving accounting integrity:
+ * - Enforces credit card lockedStatementDate on category mutations
+ * - Recomputes card rebates/miles and rebuilds finance state when card expense categories change
+ * - Protects AA split bills from silent settlement without cash deposit
+ * - Increments cloudSync.unsyncedChangesCount
  */
-export function batchUpdateTransactions(
+export function batchUpdateTransactionsDetailed(
   state: LedgerState,
   txIds: Iterable<string>,
   patch: BatchTxPatch
-): number {
+): BatchUpdateResult {
   const idSet = new Set(txIds);
-  if (idSet.size === 0) return 0;
+  if (idSet.size === 0) return { updated: 0, skippedLocked: 0, skippedAaSplits: 0, recomputedCards: 0 };
   const cleanTag = patch.addTag ? patch.addTag.replace(/^#+/, '').trim() : '';
   const nowIso = new Date().toISOString();
   let updated = 0;
+  let skippedLocked = 0;
+  let skippedAaSplits = 0;
+  let recomputedCards = 0;
+  let earliestRebuildDate = '';
 
   for (const tx of state.transactions) {
     if (!idSet.has(tx.id)) continue;
     let touched = false;
+
     if (patch.category && (tx.type === 'expense' || tx.type === 'income')) {
-      tx.category = patch.category;
-      tx.subcategory = '';
-      touched = true;
+      const lockErr = checkPeriodLockViolation(state, tx);
+      if (lockErr) {
+        skippedLocked++;
+      } else {
+        const nextCat = patch.category.trim();
+        if (nextCat && (tx.category !== nextCat || tx.subcategory)) {
+          tx.category = nextCat;
+          tx.subcategory = '';
+          touched = true;
+          if (tx.type === 'expense' && String(tx.accountRef || '').startsWith('card:')) {
+            const card = state.creditCards.find((c) => c.id === String(tx.accountRef).slice(5));
+            if (card) {
+              const rw = computeCardRebate(
+                card,
+                tx.amountHKD,
+                tx.category,
+                tx.merchant || tx.title,
+                tx.date,
+                state.transactions,
+                tx.id,
+                tx.fxFeeHKD || 0
+              );
+              tx.rebateEarned = rw.rebate;
+              tx.rebateUnit = rw.unit;
+              tx.rebateRuleId = rw.ruleId;
+              tx.rebateRuleName = rw.ruleName;
+              tx.isPromo = rw.isPromo;
+              recomputedCards++;
+              if (tx._financeEngineVersion === 1 && (!earliestRebuildDate || tx.date < earliestRebuildDate)) {
+                earliestRebuildDate = tx.date;
+              }
+            }
+          }
+        }
+      }
     }
+
     if (cleanTag) {
       const nextTags = new Set(tx.tags || []);
       if (!nextTags.has(cleanTag)) {
         nextTags.add(cleanTag);
         tx.tags = Array.from(nextTags);
+        if (!state.tags.includes(cleanTag)) state.tags.push(cleanTag);
         touched = true;
       }
     }
+
     if (patch.markReimbursed) {
-      if (Number(tx.splitPeerShareHKD || 0) > 0 && !tx.splitSettled) {
-        tx.splitSettled = true;
-        touched = true;
-      } else if (tx.reimbursable && !tx.reimbursed) {
+      if (tx.reimbursable && !tx.reimbursed) {
         tx.reimbursed = true;
         touched = true;
+      } else if (Number(tx.splitPeerShareHKD || 0) > 0 && !tx.splitSettled) {
+        if (patch.allowSilentAaSettle) {
+          tx.splitSettled = true;
+          touched = true;
+        } else {
+          skippedAaSplits++;
+        }
       }
     }
+
     if (patch.markReconciled && !tx.reconciled) {
       tx.reconciled = true;
       touched = true;
     }
+
     if (touched) {
       tx.updatedAt = nowIso;
       updated++;
     }
   }
-  return updated;
+
+  if (earliestRebuildDate) {
+    rebuildFinanceState(state, earliestRebuildDate);
+  }
+  if (updated > 0) {
+    state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
+    state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + updated;
+  }
+
+  return { updated, skippedLocked, skippedAaSplits, recomputedCards };
+}
+
+export function batchUpdateTransactions(
+  state: LedgerState,
+  txIds: Iterable<string>,
+  patch: BatchTxPatch
+): number {
+  return batchUpdateTransactionsDetailed(state, txIds, patch).updated;
 }

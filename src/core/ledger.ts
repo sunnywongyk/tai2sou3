@@ -624,7 +624,7 @@ function unitsInCurrencyFromHKD(
   return financeMoney(amountHKD / fx);
 }
 
-function resolveAccountTargetCurrency(
+export function resolveAccountTargetCurrency(
   acc: Account,
   explicitCcy?: string | null,
   preferredCcy?: string | null
@@ -1300,13 +1300,24 @@ export function rebuildFinanceState(state: LedgerState, dirtyFromDate?: string):
   return { ok: true };
 }
 
-export function checkPeriodLockViolation(state: LedgerState, tx: Pick<Transaction, 'date' | 'accountRef' | 'type'>): string | null {
-  if (tx.type !== 'expense' && tx.type !== 'income') return null;
+export function checkPeriodLockViolation(
+  state: LedgerState,
+  tx: Pick<Transaction, 'date' | 'type'> & Partial<Pick<Transaction, 'accountRef' | 'cardId' | 'rebateOffsetCardId'>>
+): string | null {
+  const cardAffectingTypes = new Set<Transaction['type']>(['expense', 'income', 'repay', 'cashout', 'rebate_redeem']);
+  if (!cardAffectingTypes.has(tx.type)) return null;
+  const candidateCardIds = new Set<string>();
   const ref = String(tx.accountRef || '');
-  if (!ref.startsWith('card:')) return null;
-  const card = state.creditCards.find((c) => c.id === ref.slice(5));
-  if (card?.lockedStatementDate && safeDateISO(tx.date) <= card.lockedStatementDate) {
-    return `信用卡「${card.name}」於 ${card.lockedStatementDate} 或以前的月結單已鎖定對帳；請改用新日期或先解鎖該期月結單。`;
+  if (ref.startsWith('card:')) candidateCardIds.add(ref.slice(5));
+  if (tx.cardId) candidateCardIds.add(String(tx.cardId));
+  if (tx.rebateOffsetCardId) candidateCardIds.add(String(tx.rebateOffsetCardId));
+  if (candidateCardIds.size === 0) return null;
+  const txDate = safeDateISO(tx.date);
+  for (const cid of candidateCardIds) {
+    const card = state.creditCards.find((c) => c.id === cid);
+    if (card?.lockedStatementDate && txDate <= card.lockedStatementDate) {
+      return `信用卡「${card.name}」於 ${card.lockedStatementDate} 或以前的月結單已鎖定對帳；請改用新日期或先解鎖該期月結單。`;
+    }
   }
   return null;
 }
@@ -1401,14 +1412,31 @@ export function editTransaction(
   const newDate = patch.date ? safeDateISO(patch.date, '') : tx.date;
   if (!newDate) return { ok: false, error: '交易日期無效' };
 
-  const lockErr = checkPeriodLockViolation(state, {
+  const origLockErr = checkPeriodLockViolation(state, {
+    date: oldDate,
+    accountRef: origAccountRef,
+    type: tx.type,
+    cardId: tx.cardId,
+    rebateOffsetCardId: tx.rebateOffsetCardId,
+  });
+  if (origLockErr) return { ok: false, error: origLockErr };
+
+  const newLockErr = checkPeriodLockViolation(state, {
     date: newDate,
     accountRef: patch.accountRef ?? tx.accountRef,
     type: tx.type,
+    cardId: patch.cardId ?? tx.cardId,
+    rebateOffsetCardId: tx.rebateOffsetCardId,
   });
-  if (lockErr) return { ok: false, error: lockErr };
+  if (newLockErr) return { ok: false, error: newLockErr };
 
-  if (patch.title != null) tx.title = patch.title.trim();
+  if (patch.title != null) {
+    const trimmedTitle = patch.title.trim();
+    tx.title = trimmedTitle;
+    if (tx.type === 'expense' || tx.type === 'income') {
+      tx.merchant = trimmedTitle;
+    }
+  }
   tx.date = newDate;
   if (patch.category != null) tx.category = patch.category.trim();
   if (patch.subcategory != null) tx.subcategory = patch.subcategory.trim();
@@ -1522,7 +1550,10 @@ export function editTransaction(
         tx.accountAmount = null;
         tx.accountFxRate = undefined;
         tx.rebateEarned = 0;
+        tx.rebateUnit = undefined;
         tx.rebateRuleId = null;
+        tx.rebateRuleName = undefined;
+        tx.isPromo = false;
       } else if (patch.accountRef.startsWith('card:') && tx.type === 'expense') {
         const card = state.creditCards.find((c) => c.id === patch.accountRef!.slice(5));
         if (!card) {
@@ -1692,8 +1723,12 @@ export function editTransaction(
     if (toAcc.type === 'loan') {
       const nextInt =
         patch.loanInterestHKD != null ? Math.max(0, financeMoney(patch.loanInterestHKD)) : Math.max(0, financeMoney(tx.loanInterestHKD || 0));
+      if (nextInt > newAmt + 0.005) {
+        Object.assign(state, backup);
+        return { ok: false, error: '貸款利息不可大於還款總額' };
+      }
       tx.loanInterestHKD = nextInt;
-      tx.loanPrincipalHKD = financeMoney(newAmt - nextInt);
+      tx.loanPrincipalHKD = Math.max(0, financeMoney(newAmt - nextInt));
     } else {
       tx.loanInterestHKD = 0;
       tx.loanPrincipalHKD = undefined;
@@ -1805,8 +1840,11 @@ export function softDeleteTransaction(
 export function restoreDeletedTransaction(state: LedgerState, txId: string): { ok: boolean; error?: string } {
   const idx = state.deletedTransactions.findIndex((x) => x.id === txId);
   if (idx < 0) return { ok: false, error: '回收筒中找不到此交易' };
+  const candidate = state.deletedTransactions[idx];
+  const lockErr = checkPeriodLockViolation(state, candidate);
+  if (lockErr) return { ok: false, error: lockErr };
   const backup = deepClone(state);
-  const item = deepClone(state.deletedTransactions[idx]);
+  const item = deepClone(candidate);
   delete item.deletedAt;
   item.updatedAt = new Date().toISOString();
   if (state.tombstoneTxIds) delete state.tombstoneTxIds[item.id];
@@ -1820,6 +1858,8 @@ export function restoreDeletedTransaction(state: LedgerState, txId: string): { o
       return { ok: false, error: res.error || '無法還原此交易（與後續交易衝突）' };
     }
   }
+  state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
+  state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + 1;
   return { ok: true };
 }
 
@@ -1954,6 +1994,13 @@ export function recalibrateNetWorthHistory(state: LedgerState, todayISO = getLoc
     }
   }
   const targetDates = Array.from(dateSet).sort((a, b) => a.localeCompare(b)).slice(-365);
+  const liveQuotes = new Map<string, { currentPrice: number; prevClose?: number }>();
+  for (const h of state.holdings || []) {
+    if (Number(h.currentPrice) > 0) {
+      const slotKey = `${normalizeTicker(h.ticker)}|${String(h.accountId || '')}`;
+      liveQuotes.set(slotKey, { currentPrice: h.currentPrice, prevClose: h.prevClose });
+    }
+  }
   const sim = deepClone(state);
   restoreFromBaseOrCheckpoint(sim, sim.financeEngine.base);
 
@@ -1963,6 +2010,16 @@ export function recalibrateNetWorthHistory(state: LedgerState, todayISO = getLoc
     while (txIdx < engineTxs.length && String(engineTxs[txIdx].date || '').slice(0, 10) <= d) {
       applyFinanceEvent(sim, deepClone(engineTxs[txIdx]), engineTxs.slice(0, txIdx));
       txIdx++;
+    }
+    if (d === todayISO && liveQuotes.size > 0) {
+      for (const h of sim.holdings || []) {
+        const slotKey = `${normalizeTicker(h.ticker)}|${String(h.accountId || '')}`;
+        const q = liveQuotes.get(slotKey);
+        if (q && q.currentPrice > 0) {
+          h.currentPrice = q.currentPrice;
+          if (q.prevClose && q.prevClose > 0) h.prevClose = q.prevClose;
+        }
+      }
     }
     const nw = computeNetWorthSummary(sim);
     rebuiltPoints.push({
