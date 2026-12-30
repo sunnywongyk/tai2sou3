@@ -260,6 +260,40 @@ export interface CardRewardResult {
   netAfterFxFeeHKD: number;
 }
 
+function computeMonthlyRuleUsedHKD(
+  cardId: string,
+  ruleId: string,
+  monthPrefix: string,
+  allTransactions: Transaction[],
+  excludeTxId?: string
+): number {
+  const refundedByOrigId = new Map<string, number>();
+  for (const r of allTransactions) {
+    if (r.type === 'income' && r.refundOfTxId) {
+      refundedByOrigId.set(
+        r.refundOfTxId,
+        financeMoney((refundedByOrigId.get(r.refundOfTxId) || 0) + Math.max(0, Number(r.amountHKD || 0)))
+      );
+    }
+  }
+  let used = 0;
+  for (const tx of allTransactions) {
+    if (
+      tx.id === excludeTxId ||
+      tx.excludeFromStats ||
+      tx.type !== 'expense' ||
+      tx.accountRef !== `card:${cardId}` ||
+      tx.rebateRuleId !== ruleId ||
+      String(tx.date || '').slice(0, 7) !== monthPrefix
+    ) {
+      continue;
+    }
+    const refunded = refundedByOrigId.get(tx.id) || 0;
+    used += Math.max(0, financeMoney(Number(tx.amountHKD || 0) - refunded));
+  }
+  return financeMoney(used);
+}
+
 export function computeCardRebate(
   card: CreditCard,
   amountHKD: number,
@@ -290,7 +324,8 @@ export function computeCardRebate(
   bestReward = baseReward;
 
   for (const rule of card.rules || []) {
-    if (rule.expiryDate && safeDateISO(rule.expiryDate, '') < safeDateISO(dateISO)) continue;
+    const expIso = rule.expiryDate ? safeDateISO(rule.expiryDate, '') : '';
+    if (expIso && expIso < safeDateISO(dateISO)) continue;
     const catMatch = !rule.category || rule.category.trim().toLowerCase() === mainCat;
     const kwList = (rule.merchantKeywords || []).map((k) => k.trim().toLowerCase()).filter(Boolean);
     const kwMatch = kwList.length === 0 || kwList.some((kw) => merchLower.includes(kw));
@@ -301,16 +336,7 @@ export function computeCardRebate(
 
     let eligibleAmt = amt;
     if (Number(rule.monthlyCap || 0) > 0) {
-      const usedThisMonth = allTransactions
-        .filter(
-          (tx) =>
-            tx.id !== excludeTxId &&
-            tx.type === 'expense' &&
-            tx.accountRef === `card:${card.id}` &&
-            tx.rebateRuleId === rule.id &&
-            String(tx.date || '').slice(0, 7) === monthPrefix
-        )
-        .reduce((sum, tx) => sum + Number(tx.amountHKD || 0), 0);
+      const usedThisMonth = computeMonthlyRuleUsedHKD(card.id, rule.id, monthPrefix, allTransactions, excludeTxId);
       eligibleAmt = Math.max(0, Math.min(amt, financeMoney(Number(rule.monthlyCap) - usedThisMonth)));
     }
     const overflowAmt = Math.max(0, financeMoney(amt - eligibleAmt));
@@ -334,7 +360,7 @@ export function computeCardRebate(
       bestReward = totalCandidate;
       bestRuleId = rule.id;
       bestRuleName = rule.name;
-      bestIsPromo = !!rule.isPromo || true;
+      bestIsPromo = rule.isPromo !== false;
     }
   }
 
@@ -452,15 +478,7 @@ export function recommendBestCards(
         const matchedRule = (card.rules || []).find((r) => r.id === rw.ruleId);
         if (matchedRule && Number(matchedRule.monthlyCap || 0) > 0) {
           const monthPrefix = dateISO.slice(0, 7);
-          const used = allTransactions
-            .filter(
-              (tx) =>
-                tx.type === 'expense' &&
-                tx.accountRef === `card:${card.id}` &&
-                tx.rebateRuleId === matchedRule.id &&
-                String(tx.date || '').slice(0, 7) === monthPrefix
-            )
-            .reduce((sum, tx) => sum + Number(tx.amountHKD || 0), 0);
+          const used = computeMonthlyRuleUsedHKD(card.id, matchedRule.id, monthPrefix, allTransactions);
           const remaining = Math.max(0, financeMoney(Number(matchedRule.monthlyCap) - used));
           capNote = remaining >= chargedHKD
             ? `本月上限尚餘 $${remaining.toFixed(0)}`

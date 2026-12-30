@@ -145,14 +145,16 @@ export function formatCrossFxQuote(
   return { rate, text: `1 ${fc} = ${rate.toFixed(4)} ${tc}` };
 }
 
-export function evalSafeAmountExpression(raw: unknown): number {
+export function evalSafeAmountExpression(raw: unknown, precision = 2): number {
   const cleaned = String(raw || '')
     .replace(/×/g, '*')
     .replace(/÷/g, '/')
     .replace(/−/g, '-')
     .replace(/\s+/g, '');
   if (!cleaned) return NaN;
-  if (/^-?[0-9]+(?:\.[0-9]+)?$/.test(cleaned)) return financeMoney(Number(cleaned));
+  const roundTo = (v: number) =>
+    precision === 2 ? financeMoney(v) : Number(v.toFixed(Math.min(10, Math.max(0, precision))));
+  if (/^-?[0-9]+(?:\.[0-9]+)?$/.test(cleaned)) return roundTo(Number(cleaned));
   if (!/^[0-9+\-*/.]+$/.test(cleaned)) return NaN;
   const tokens = cleaned.match(/[0-9]+(?:\.[0-9]+)?|[+\-*/]/g);
   if (!tokens || tokens.join('') !== cleaned) return NaN;
@@ -197,7 +199,7 @@ export function evalSafeAmountExpression(raw: unknown): number {
   for (let i = 0; i < mulOps.length; i++) {
     res = mulOps[i] === '+' ? res + mulVals[i + 1] : res - mulVals[i + 1];
   }
-  return Number.isFinite(res) ? financeMoney(res) : NaN;
+  return Number.isFinite(res) ? roundTo(res) : NaN;
 }
 
 /**
@@ -207,7 +209,7 @@ export function parseFormAmount(raw: unknown, fallback = 0, opts?: { allowNegati
   const str = String(raw ?? '').trim();
   if (!str) return fallback;
   const direct = Number(str);
-  const val = Number.isFinite(direct) ? direct : evalSafeAmountExpression(str);
+  const val = Number.isFinite(direct) ? direct : evalSafeAmountExpression(str, opts?.precision ?? 2);
   if (!Number.isFinite(val)) return fallback;
   if (!opts?.allowNegative && val < 0) return fallback;
   if (opts?.precision != null) return Number(val.toFixed(opts.precision));

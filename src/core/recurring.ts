@@ -321,9 +321,12 @@ export function processDueCardStatements(state: LedgerState, todayISO = getLocal
       if (stmtDate > todayISO) continue;
       // Only auto-rollover previous month if there was actually unbilled activity on or before that statement date
       const periodKey = `${c.id}:${stmtDate}`;
-      const alreadyClosed = state.transactions.some(
-        (tx) => tx.type === 'statement_close' && tx.statementPeriodKey === periodKey
-      );
+      const detStmtId = `txstmt_${c.id}_${stmtDate}`;
+      const alreadyClosed =
+        Boolean(state.tombstoneTxIds?.[detStmtId]) ||
+        state.transactions.some(
+          (tx) => tx.id === detStmtId || (tx.type === 'statement_close' && tx.statementPeriodKey === periodKey)
+        );
       if (alreadyClosed) continue;
       if (c.lastStatementDate && stmtDate <= c.lastStatementDate) continue;
 
@@ -334,15 +337,15 @@ export function processDueCardStatements(state: LedgerState, todayISO = getLocal
             state.transactions.some(
               (tx) =>
                 tx._financeEngineVersion === 1 &&
-                tx.type === 'expense' &&
-                tx.accountRef === `card:${c.id}` &&
+                (tx.type === 'expense' || tx.type === 'cashout') &&
+                (tx.accountRef === `card:${c.id}` || tx.cardId === c.id) &&
                 tx.date <= stmtDate &&
                 (!c.lastStatementDate || tx.date > c.lastStatementDate)
             );
       if (!hasUnbilledOnOrBefore) continue;
 
       state.transactions.unshift({
-        id: createUniqueId('txstmt'),
+        id: detStmtId,
         date: stmtDate,
         type: 'statement_close',
         title: `${c.name} 月結單結轉`,

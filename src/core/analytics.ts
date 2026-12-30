@@ -8,13 +8,21 @@ import {
   resolveLanguage,
   tr,
 } from './i18n.ts';
-import { escapeHtml, financeMoney, getLocalDateStr } from './money.ts';
+import { escapeHtml, financeMoney, getCurrencyRate, getLocalDateStr } from './money.ts';
 import { getPersonalExpenseHKD } from './merchantMemory.ts';
 
 export const ANALYTICS_PALETTE = [
   '#10b981', '#4f46e5', '#f59e0b', '#e11d48', '#0284c7',
   '#059669', '#ea580c', '#8b5cf6', '#db2777', '#64748b',
 ];
+
+/**
+ * Canonical predicate for expense refunds across both credit cards (card:* income)
+ * and bank/wallet accounts (income linked to an original expense via refundOfTxId).
+ */
+export function isExpenseRefundTx(tx: Transaction): boolean {
+  return tx.type === 'income' && (String(tx.accountRef || '').startsWith('card:') || Boolean(tx.refundOfTxId));
+}
 
 export function isTxCountedInSummary(state: LedgerState, tx: Transaction): boolean {
   if (tx.excludeFromStats) return false;
@@ -84,7 +92,7 @@ export function getPeriodRange(state: LedgerState, period: SummaryPeriod, refDat
 
 /**
  * Computes period income/expense/net consistently with budget & trend rules:
- * credit-card refunds (income on card:*) offset expenses rather than inflating income.
+ * credit-card refunds and bank-linked refunds offset expenses rather than inflating income.
  */
 export function computePeriodCashflowSummary(
   state: LedgerState,
@@ -94,15 +102,15 @@ export function computePeriodCashflowSummary(
   const range = getPeriodRange(state, period, refDate);
   let income = 0;
   let expense = 0;
-  let cardRefunds = 0;
+  let expenseRefunds = 0;
   for (const tx of state.transactions) {
     if (!isTxCountedInSummary(state, tx)) continue;
     const d = String(tx.date || '').slice(0, 10);
     if (range.start && d < range.start) continue;
     if (range.end && d > range.end) continue;
     const amt = Number(tx.amountHKD || 0);
-    if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
-      cardRefunds += amt;
+    if (isExpenseRefundTx(tx)) {
+      expenseRefunds += amt;
     } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
       income += amt;
     } else if (tx.type === 'expense') {
@@ -111,7 +119,7 @@ export function computePeriodCashflowSummary(
       expense += amt;
     }
   }
-  const netExp = Math.max(0, financeMoney(expense - cardRefunds));
+  const netExp = Math.max(0, financeMoney(expense - expenseRefunds));
   const netInc = financeMoney(income);
   return {
     range,
@@ -201,20 +209,20 @@ export function computeBudgetSummary(state: LedgerState, refDate = new Date()): 
     const d = String(tx.date || '').slice(0, 10);
     const amt = Number(tx.amountHKD || 0);
     const expAmt = tx.type === 'expense' ? getPersonalExpenseHKD(tx) : amt;
-    const isCardRefund = tx.type === 'income' && String(tx.accountRef || '').startsWith('card:');
+    const isRefund = isExpenseRefundTx(tx);
 
     if ((!range.start || d >= range.start) && (!range.end || d <= range.end)) {
       if (tx.type === 'expense') {
         grossTotal += expAmt;
         addExpenseToMap(catGross, tx, expAmt);
-      } else if (isCardRefund) {
+      } else if (isRefund) {
         totalRefunds += amt;
         addRefundToMap(catRefunds, tx, amt);
       }
     } else if ((!prevRange.start || d >= prevRange.start) && (!prevRange.end || d <= prevRange.end)) {
       if (tx.type === 'expense') {
         addExpenseToMap(prevCatGross, tx, expAmt);
-      } else if (isCardRefund) {
+      } else if (isRefund) {
         addRefundToMap(prevCatRefunds, tx, amt);
       }
     }
@@ -303,7 +311,7 @@ export function computeCategoryBreakdown(state: LedgerState, period: SummaryPeri
       } else {
         grossMap[cat] = financeMoney((grossMap[cat] || 0) + expAmt);
       }
-    } else if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
+    } else if (isExpenseRefundTx(tx)) {
       const orig = tx.refundOfTxId ? txById.get(tx.refundOfTxId) : undefined;
       if (orig && orig.type === 'expense') {
         if (Array.isArray(orig.splits) && orig.splits.length > 0) {
@@ -375,13 +383,13 @@ export function computeMonthlyCashflowTrend(state: LedgerState, months = 6, now 
 
     let income = 0;
     let expense = 0;
-    let cardRefunds = 0;
+    let expenseRefunds = 0;
     for (const tx of state.transactions) {
       if (!isTxCountedInSummary(state, tx)) continue;
       const d = String(tx.date || '').slice(0, 10);
       if (d < start || d > end) continue;
-      if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) {
-        cardRefunds += Number(tx.amountHKD || 0);
+      if (isExpenseRefundTx(tx)) {
+        expenseRefunds += Number(tx.amountHKD || 0);
       } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
         income += Number(tx.amountHKD || 0);
       } else if (tx.type === 'expense') {
@@ -390,7 +398,7 @@ export function computeMonthlyCashflowTrend(state: LedgerState, months = 6, now 
         expense += Number(tx.amountHKD || 0);
       }
     }
-    expense = Math.max(0, financeMoney(expense - cardRefunds));
+    expense = Math.max(0, financeMoney(expense - expenseRefunds));
     income = financeMoney(income);
     const net = financeMoney(income - expense);
     const savingsRate = income > 0 ? Math.round((net / income) * 100) : 0;
@@ -413,6 +421,7 @@ export function computeTagProjectSummary(state: LedgerState, period: SummaryPeri
   const map: Record<string, { grossExpense: number; cardRefunds: number; income: number; count: number; pendingReimburseHKD: number }> = {};
 
   for (const tx of state.transactions) {
+    if (tx.excludeFromStats) continue;
     // Include reimbursable items in tag summary even if hidden from personal budget, but still enforce nonFinancial/CSV rules
     const includeCsv = state.generalSettings.includeCsvInSummary !== false;
     const isCsv = tx.importSource === 'CSV';
@@ -422,7 +431,7 @@ export function computeTagProjectSummary(state: LedgerState, period: SummaryPeri
     if (range.start && d < range.start) continue;
     if (range.end && d > range.end) continue;
     const amt = Number(tx.amountHKD || 0);
-    const isCardRefund = tx.type === 'income' && String(tx.accountRef || '').startsWith('card:');
+    const isRefund = isExpenseRefundTx(tx);
 
     for (const raw of tx.tags) {
       const tag = String(raw || '').trim();
@@ -431,10 +440,13 @@ export function computeTagProjectSummary(state: LedgerState, period: SummaryPeri
       map[tag].count += 1;
       if (tx.type === 'expense') {
         map[tag].grossExpense = financeMoney(map[tag].grossExpense + amt);
-        if (tx.reimbursable && !tx.reimbursed) {
+        const peer = Number(tx.splitPeerShareHKD || 0);
+        if (peer > 0 && !tx.splitSettled) {
+          map[tag].pendingReimburseHKD = financeMoney(map[tag].pendingReimburseHKD + peer);
+        } else if (tx.reimbursable && !tx.reimbursed) {
           map[tag].pendingReimburseHKD = financeMoney(map[tag].pendingReimburseHKD + amt);
         }
-      } else if (isCardRefund) {
+      } else if (isRefund) {
         map[tag].cardRefunds = financeMoney(map[tag].cardRefunds + amt);
       } else if (tx.type === 'income' || tx.type === 'stock_dividend') {
         map[tag].income = financeMoney(map[tag].income + amt);
@@ -699,9 +711,9 @@ export function computeMonthlyCalendarCells(
     if (!d.startsWith(monthPrefix)) continue;
     const cur = dayMap.get(d) || { inc: 0, exp: 0, refund: 0, count: 0 };
     cur.count += 1;
-    if (!tx.excludeFromStats) {
+    if (isTxCountedInSummary(state, tx)) {
       const amt = Number(tx.amountHKD || 0);
-      if (tx.type === 'income' && String(tx.accountRef || '').startsWith('card:')) cur.refund += amt;
+      if (isExpenseRefundTx(tx)) cur.refund += amt;
       else if (tx.type === 'income' || tx.type === 'stock_dividend') cur.inc += amt;
       else if (tx.type === 'expense') cur.exp += getPersonalExpenseHKD(tx);
     }
@@ -774,23 +786,25 @@ export function computeRecurringBurnRate(state: LedgerState): {
   const items: RecurringBurnItem[] = [];
   for (const r of state.recurringTransactions) {
     if (!r.enabled || r.paused || r.flowType !== 'expense') continue;
-    const fx = Number(state.fxManualOverrides?.[r.originalCurrency] || state.fxRates?.[r.originalCurrency] || 1);
-    const perOccHKD = financeMoney(Number(r.amountOriginal || r.amount || 0) * (r.originalCurrency === 'HKD' ? 1 : fx));
-    const monthly =
+    const ccy = String(r.originalCurrency || 'HKD').trim().toUpperCase();
+    const fx = ccy === 'HKD' ? 1 : getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides) || 1;
+    const perOccHKD = financeMoney(Number(r.amountOriginal || r.amount || 0) * fx);
+    const annual =
       r.frequency === '每日'
-        ? financeMoney(perOccHKD * 30)
+        ? financeMoney(perOccHKD * 365)
         : r.frequency === '每週'
-        ? financeMoney((perOccHKD * 52) / 12)
+        ? financeMoney(perOccHKD * 52)
         : r.frequency === '每年'
-        ? financeMoney(perOccHKD / 12)
-        : perOccHKD;
+        ? perOccHKD
+        : financeMoney(perOccHKD * 12);
+    const monthly = r.frequency === '每月' ? perOccHKD : financeMoney(annual / 12);
     items.push({
       id: r.id,
       title: r.title,
       frequency: r.frequency,
       kind: 'recurring',
       monthlyEquivalentHKD: monthly,
-      annualEquivalentHKD: financeMoney(monthly * 12),
+      annualEquivalentHKD: annual,
       category: r.category || '其他',
     });
   }
@@ -798,13 +812,15 @@ export function computeRecurringBurnRate(state: LedgerState): {
     if (!p.enabled || p.postedMonths >= p.totalMonths) continue;
     const remMonths = Math.max(0, p.totalMonths - p.postedMonths);
     const monthly = financeMoney(p.monthlyAmountHKD);
+    const remainingTotal = Math.max(0, financeMoney(p.totalAmountHKD - financeMoney(monthly * p.postedMonths)));
+    const annual = remMonths <= 12 ? remainingTotal : financeMoney(monthly * 12);
     items.push({
       id: p.id,
       title: lang === 'en' ? `${p.title} (${remMonths} mo left)` : `${p.title}（餘 ${remMonths} 期）`,
       frequency: '免息分期',
       kind: 'installment',
       monthlyEquivalentHKD: monthly,
-      annualEquivalentHKD: financeMoney(monthly * Math.min(12, remMonths)),
+      annualEquivalentHKD: annual,
       category: p.category || '分期',
     });
   }

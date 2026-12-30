@@ -37,11 +37,13 @@ function addMonthsToDate(iso: string, months: number, targetDay: number): string
  * (the card's payment dueDate following the statement cycle in which the charge falls).
  */
 function dueDateForCardCharge(card: CreditCard, chargeISO: string): string {
-  const stmtDay = Math.min(28, Math.max(1, Number(card.statementDay || 18)));
-  const dueDay = Math.min(28, Math.max(1, Number(card.dueDay || 12)));
+  const stmtDay = Math.min(31, Math.max(1, Number(card.statementDay || 18)));
+  const dueDay = Math.min(31, Math.max(1, Number(card.dueDay || 12)));
   const [y, m, d] = safeDateISO(chargeISO).split('-').map(Number);
-  // Statement closes on stmtDay of current month (if d <= stmtDay) or next month (if d > stmtDay)
-  const stmtMonthOffset = d <= stmtDay ? 0 : 1;
+  const thisMonthLastDay = new Date(y, m, 0).getDate();
+  const effectiveStmtDay = Math.min(stmtDay, thisMonthLastDay);
+  // Statement closes on stmtDay of current month (if d <= effectiveStmtDay) or next month (if d > effectiveStmtDay)
+  const stmtMonthOffset = d <= effectiveStmtDay ? 0 : 1;
   const stmtDate = addMonthsToDate(`${y}-${String(m).padStart(2, '0')}-01`, stmtMonthOffset, stmtDay);
   // Due date is dueDay of same month if dueDay > stmtDay, else following month
   const dueOffset = dueDay > stmtDay ? 0 : 1;
@@ -128,19 +130,32 @@ export function computeCashflowForecast(
       const upcomingDue = computeNextDueDateISO(c, todayISO);
       const targetDue =
         unbilledDue <= upcomingDue
-          ? addMonthsToDate(upcomingDue, 1, Math.min(28, Math.max(1, Number(c.dueDay || 12))))
+          ? addMonthsToDate(upcomingDue, 1, Math.min(31, Math.max(1, Number(c.dueDay || 12))))
           : unbilledDue;
       addCardDue(c, targetDue, unbilledNet);
     }
   }
 
-  // 2) Upcoming recurring schedules: bank/wallet hits on exact date; card recurring routes to its statement due date!
+  // 2) Upcoming recurring schedules: liquid bank/wallet/broker hits on exact date; card recurring routes to its statement due date!
   for (const r of state.recurringTransactions) {
     if (!r.enabled || r.paused || !r.nextDate) continue;
-    const fx = getCurrencyRate(r.originalCurrency || 'HKD', state.fxRates, state.fxManualOverrides) || 1;
-    const amtHKD = financeMoney(r.amountOriginal * fx);
+    const ccy = String(r.originalCurrency || 'HKD').trim().toUpperCase();
+    const fx = getCurrencyRate(ccy, state.fxRates, state.fxManualOverrides) || 1;
+    const baseHKD = financeMoney(r.amountOriginal * fx);
     const isCardRec = String(r.accountRef || '').startsWith('card:');
     const card = isCardRec ? state.creditCards.find((c) => c.id === r.accountRef.slice(5)) : undefined;
+    const linkedAcc = !isCardRec && String(r.accountRef || '').startsWith('acc:')
+      ? state.accounts.find((a) => a.id === r.accountRef.slice(4))
+      : undefined;
+    // Skip non-liquid accounts (time deposits, MPF, loans) since they are excluded from startingLiquidHKD
+    if (!isCardRec && linkedAcc && (linkedAcc.type === 'deposit' || linkedAcc.type === 'mpf' || linkedAcc.type === 'loan')) {
+      continue;
+    }
+    const cardFxFeeHKD =
+      isCardRec && card && r.flowType === 'expense' && ccy !== 'HKD' && Number(card.fxFeeRate || 0) > 0
+        ? financeMoney(baseHKD * Number(card.fxFeeRate))
+        : 0;
+    const amtHKD = financeMoney(baseHKD + cardFxFeeHKD);
 
     let cursor = r.nextDate;
     let simulatedPosted = Number(r.postedCount || 0);
@@ -179,7 +194,12 @@ export function computeCashflowForecast(
     while (cursor && cursor <= endISO && posted < p.totalMonths && guard < 12) {
       guard++;
       if (cursor >= todayISO) {
-        addCardDue(card, dueDateForCardCharge(card, cursor), financeMoney(p.monthlyAmountHKD));
+        const isLast = posted + 1 >= p.totalMonths;
+        const alreadyPosted = financeMoney(p.monthlyAmountHKD * posted);
+        const sliceAmt = isLast
+          ? Math.max(0.01, financeMoney(p.totalAmountHKD - alreadyPosted))
+          : financeMoney(p.monthlyAmountHKD);
+        addCardDue(card, dueDateForCardCharge(card, cursor), sliceAmt);
       }
       posted++;
       cursor = addRecurringDate(cursor, '每月', Number(p.startDate.slice(8, 10)));

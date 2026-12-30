@@ -1,6 +1,6 @@
 import type { LedgerState } from '../types/ledger.ts';
 import { financeMoney } from './money.ts';
-import { computePeriodCashflowSummary, getPeriodRange, isTxCountedInSummary } from './analytics.ts';
+import { computePeriodCashflowSummary, getPeriodRange, isExpenseRefundTx, isTxCountedInSummary } from './analytics.ts';
 import { getPersonalExpenseHKD } from './merchantMemory.ts';
 import { computeCardRebate } from './cards.ts';
 import { checkPeriodLockViolation, rebuildFinanceState } from './ledger.ts';
@@ -34,7 +34,10 @@ export function computeMonthlyWrapUp(state: LedgerState, refDate = new Date()): 
   let txCount = 0;
   let rebateEarnedHKD = 0;
   let milesEarned = 0;
-  const catMap = new Map<string, number>();
+  const catGross = new Map<string, number>();
+  const catRefunds = new Map<string, number>();
+  const txById = new Map(state.transactions.map((t) => [t.id, t]));
+  const cardById = new Map(state.creditCards.map((c) => [c.id, c]));
 
   for (const tx of state.transactions) {
     if (!isTxCountedInSummary(state, tx)) continue;
@@ -42,27 +45,63 @@ export function computeMonthlyWrapUp(state: LedgerState, refDate = new Date()): 
     if ((start && d < start) || (end && d > end)) continue;
     txCount++;
     if (tx.type === 'expense') {
+      const personalAmt = getPersonalExpenseHKD(tx);
       if (Array.isArray(tx.splits) && tx.splits.length > 0) {
+        const splitSum = tx.splits.reduce((s, sp) => s + Math.max(0, Number(sp.amountHKD || 0)), 0);
+        const scale = splitSum > 0 ? personalAmt / splitSum : 0;
         for (const sp of tx.splits) {
-          catMap.set(sp.category, financeMoney((catMap.get(sp.category) || 0) + sp.amountHKD));
+          const spAmt = financeMoney(Math.max(0, Number(sp.amountHKD || 0)) * scale);
+          if (!(spAmt > 0)) continue;
+          const spCat = String(sp.category || '其他').split('·')[0].trim() || '其他';
+          catGross.set(spCat, financeMoney((catGross.get(spCat) || 0) + spAmt));
         }
       } else {
-        const amt = getPersonalExpenseHKD(tx);
-        catMap.set(tx.category || '其他', financeMoney((catMap.get(tx.category || '其他') || 0) + amt));
+        const mainCat = String(tx.category || '其他').split('·')[0].trim() || '其他';
+        catGross.set(mainCat, financeMoney((catGross.get(mainCat) || 0) + personalAmt));
       }
       if (Number(tx.rebateEarned || 0) > 0) {
         if (tx.rebateUnit === '飛行里數') milesEarned += Number(tx.rebateEarned);
         else rebateEarnedHKD += Number(tx.rebateEarned);
+      }
+    } else if (isExpenseRefundTx(tx)) {
+      const refAmt = Number(tx.amountHKD || 0);
+      const orig = tx.refundOfTxId ? txById.get(tx.refundOfTxId) : undefined;
+      if (orig && orig.type === 'expense') {
+        if (Array.isArray(orig.splits) && orig.splits.length > 0) {
+          const splitSum = orig.splits.reduce((s, sp) => s + Math.max(0, Number(sp.amountHKD || 0)), 0);
+          const scale = splitSum > 0 ? refAmt / splitSum : 0;
+          for (const sp of orig.splits) {
+            const spAmt = financeMoney(Math.max(0, Number(sp.amountHKD || 0)) * scale);
+            if (!(spAmt > 0)) continue;
+            const spCat = String(sp.category || '其他').split('·')[0].trim() || '其他';
+            catRefunds.set(spCat, financeMoney((catRefunds.get(spCat) || 0) + spAmt));
+          }
+        } else {
+          const origCat = String(orig.category || '其他').split('·')[0].trim() || '其他';
+          catRefunds.set(origCat, financeMoney((catRefunds.get(origCat) || 0) + refAmt));
+        }
+      } else {
+        const refCat = String(tx.category || '其他').split('·')[0].trim() || '其他';
+        catRefunds.set(refCat, financeMoney((catRefunds.get(refCat) || 0) + refAmt));
+      }
+      // Deduct reversed rewards from card refunds so wrap-up reflects net rewards earned
+      const rev = Number(tx.rewardReversal || 0);
+      if (rev > 0) {
+        const cardId = String(tx.accountRef || '').startsWith('card:') ? String(tx.accountRef).slice(5) : '';
+        const unit = orig?.rebateUnit || cardById.get(cardId)?.rewardUnit || '現金回贈';
+        if (unit === '飛行里數') milesEarned -= rev;
+        else rebateEarnedHKD -= rev;
       }
     }
   }
 
   let topCategory = '';
   let topCategoryHKD = 0;
-  for (const [cat, amt] of catMap.entries()) {
-    if (amt > topCategoryHKD) {
+  for (const [cat, grossAmt] of catGross.entries()) {
+    const netAmt = Math.max(0, financeMoney(grossAmt - (catRefunds.get(cat) || 0)));
+    if (netAmt > topCategoryHKD) {
       topCategory = cat;
-      topCategoryHKD = amt;
+      topCategoryHKD = netAmt;
     }
   }
 
@@ -89,8 +128,8 @@ export function computeMonthlyWrapUp(state: LedgerState, refDate = new Date()): 
     savingsRatePct,
     topCategory,
     topCategoryHKD: financeMoney(topCategoryHKD),
-    rebateEarnedHKD: financeMoney(rebateEarnedHKD),
-    milesEarned: Math.round(milesEarned),
+    rebateEarnedHKD: Math.max(0, financeMoney(rebateEarnedHKD)),
+    milesEarned: Math.max(0, Math.round(milesEarned)),
     isCycleStartWindow,
   };
 }
@@ -185,7 +224,7 @@ export function computeAnnualTaxAndClaimsSummary(
     }
 
     if (tx.type === 'income') {
-      if (String(tx.accountRef || '').startsWith('card:')) {
+      if (isExpenseRefundTx(tx)) {
         const refAmt = Number(tx.amountHKD || 0);
         cardRefundsHKD = financeMoney(cardRefundsHKD + refAmt);
         const orig = tx.refundOfTxId ? txById.get(tx.refundOfTxId) : undefined;

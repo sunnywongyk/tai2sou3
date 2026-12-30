@@ -670,28 +670,35 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         const prepaidUsed = Math.min(Math.max(0, c.prepaidBalance), amount);
         c.prepaidBalance = financeMoney(c.prepaidBalance - prepaidUsed);
         c.unbilledAmount = financeMoney(c.unbilledAmount + amount - prepaidUsed);
-        if (replayedMonthTxs && (c.rules || []).some((r) => Number(r.monthlyCap || 0) > 0)) {
-          const rw = computeCardRebate(
-            c,
-            amount,
-            tx.category,
-            tx.merchant || tx.title,
-            tx.date,
-            replayedMonthTxs,
-            tx.id,
-            tx.fxFeeHKD || 0
-          );
-          tx.rebateEarned = rw.rebate;
-          tx.rebateUnit = rw.unit;
-          tx.rebateRuleId = rw.ruleId;
-          tx.rebateRuleName = rw.ruleName;
-          tx.isPromo = rw.isPromo;
-        }
-        const reward = Math.max(0, Number(tx.rebateEarned || 0));
-        if ((tx.rebateUnit || c.rewardUnit) === '飛行里數') {
-          c.milesBalance = financeMoney(c.milesBalance + reward);
+        if (tx.excludeFromStats) {
+          tx.rebateEarned = 0;
+          tx.rebateRuleId = null;
+          tx.rebateRuleName = undefined;
+          tx.isPromo = false;
         } else {
-          c.rebateBalance = financeMoney(c.rebateBalance + reward);
+          if (replayedMonthTxs && (c.rules || []).some((r) => Number(r.monthlyCap || 0) > 0)) {
+            const rw = computeCardRebate(
+              c,
+              amount,
+              tx.category,
+              tx.merchant || tx.title,
+              tx.date,
+              replayedMonthTxs,
+              tx.id,
+              tx.fxFeeHKD || 0
+            );
+            tx.rebateEarned = rw.rebate;
+            tx.rebateUnit = rw.unit;
+            tx.rebateRuleId = rw.ruleId;
+            tx.rebateRuleName = rw.ruleName;
+            tx.isPromo = rw.isPromo;
+          }
+          const reward = Math.max(0, Number(tx.rebateEarned || 0));
+          if ((tx.rebateUnit || c.rewardUnit) === '飛行里數') {
+            c.milesBalance = financeMoney(c.milesBalance + reward);
+          } else {
+            c.rebateBalance = financeMoney(c.rebateBalance + reward);
+          }
         }
         tx.prepaidUsed = financeMoney(prepaidUsed);
       } else {
@@ -793,10 +800,11 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
     tx.toCurrency = toCcy;
 
     if (from.type === 'loan' && to.type !== 'loan') {
+      // Loan drawdown into bank/wallet: loan debt increases, destination cash increases
       adjustAccountCurrencyBalance(from, fromCcy, fromUnits);
       adjustAccountCurrencyBalance(to, toCcy, toUnits);
-    } else if (from.type !== 'loan' && to.type === 'loan') {
-      // Loan repayment with optional Principal / Interest split!
+    } else if (to.type === 'loan') {
+      // Loan repayment (from bank/wallet OR refinancing from another loan) with optional Principal / Interest split
       const interestHKD = Math.max(0, financeMoney(tx.loanInterestHKD || 0));
       const principalHKD =
         tx.loanPrincipalHKD != null ? financeMoney(tx.loanPrincipalHKD) : financeMoney(amount - interestHKD);
@@ -806,11 +814,17 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       }
       const lockedLoanFx = toUnits > 0 ? amount / toUnits : tx.accountFxRate;
       const principalLoanUnits = unitsInCurrencyFromHKD(state, principalHKD, toCcy, null, lockedLoanFx);
-      if (principalLoanUnits > to.balance + 0.005) {
+      const toLoanPocketBal = getAccountCurrencyBalances(to)[toCcy] ?? to.balance;
+      if (principalLoanUnits > toLoanPocketBal + 0.005) {
         tx._financeError = '償還本金不可超過貸款結欠';
         return;
       }
-      adjustAccountCurrencyBalance(from, fromCcy, -fromUnits);
+      if (from.type === 'loan') {
+        // Refinancing / balance transfer: new loan debt INCREASES, old loan debt DECREASES
+        adjustAccountCurrencyBalance(from, fromCcy, fromUnits);
+      } else {
+        adjustAccountCurrencyBalance(from, fromCcy, -fromUnits);
+      }
       adjustAccountCurrencyBalance(to, toCcy, -principalLoanUnits, true);
       tx.loanPrincipalHKD = principalHKD;
       tx.loanInterestHKD = interestHKD;
@@ -855,7 +869,10 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       tx._financeError = '套現金額、手續費、信用卡或入帳戶口無效';
       return;
     }
-    c.unbilledAmount = financeMoney(c.unbilledAmount + amount);
+    const prepaidUsed = Math.min(Math.max(0, c.prepaidBalance), amount);
+    c.prepaidBalance = financeMoney(c.prepaidBalance - prepaidUsed);
+    c.unbilledAmount = financeMoney(c.unbilledAmount + amount - prepaidUsed);
+    tx.prepaidUsed = financeMoney(prepaidUsed);
     const destCcy = resolveAccountTargetCurrency(destination, tx.accountCurrency, 'HKD');
     let destUnits: number;
     try {
@@ -891,6 +908,8 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
       const totalOrig = grossOrig + feeOrig;
       const totalHKD = financeMoney(totalOrig * fx);
       tx.amountHKD = totalHKD;
+      tx.grossAmountHKD = totalHKD;
+      tx.originalAmount = financeMoney(totalOrig);
       if (a) {
         const targetCcy = resolveAccountTargetCurrency(a, tx.accountCurrency, ccy);
         const explicitCashUnits = targetCcy === ccy ? financeMoney(totalOrig) : tx.accountAmount;
@@ -952,15 +971,19 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         tx._financeError = `賣出股數超過「${ticker}」於此證券戶口之現有持倉`;
         return;
       }
-      const netProceedsOrig = Math.max(0, grossOrig - feeOrig);
+      const netProceedsOrig = grossOrig - feeOrig;
       const netProceedsHKD = financeMoney(netProceedsOrig * fx);
-      tx.amountHKD = netProceedsHKD;
+      tx.amountHKD = financeMoney(Math.max(0, netProceedsHKD));
+      tx.grossAmountHKD = financeMoney(grossOrig * fx);
+      tx.originalAmount = financeMoney(Math.max(0, netProceedsOrig));
       if (a) {
         const targetCcy = resolveAccountTargetCurrency(a, tx.accountCurrency, ccy);
-        const explicitCashUnits = targetCcy === ccy ? financeMoney(netProceedsOrig) : tx.accountAmount;
+        const absProceedsOrig = financeMoney(Math.abs(netProceedsOrig));
+        const absProceedsHKD = financeMoney(Math.abs(netProceedsHKD));
+        const explicitCashUnits = targetCcy === ccy ? absProceedsOrig : tx.accountAmount;
         let cashUnits: number;
         try {
-          cashUnits = unitsInCurrencyFromHKD(state, netProceedsHKD, targetCcy, explicitCashUnits, tx.accountFxRate);
+          cashUnits = unitsInCurrencyFromHKD(state, absProceedsHKD, targetCcy, explicitCashUnits, tx.accountFxRate);
         } catch (err) {
           tx._financeError = (err as Error).message;
           return;
@@ -968,7 +991,7 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         tx.accountCurrency = targetCcy;
         tx.accountFxRate = tx.accountFxRate || (targetCcy === ccy ? fx : getCurrencyRate(targetCcy, state.fxRates, state.fxManualOverrides));
         tx.accountAmount = cashUnits;
-        adjustAccountCurrencyBalance(a, targetCcy, cashUnits);
+        adjustAccountCurrencyBalance(a, targetCcy, netProceedsOrig >= 0 ? cashUnits : -cashUnits);
       }
       const sellFraction = Math.min(1, shares / h.shares);
       const curAvg = h.weightedAvgCost ?? h.avgCost;
@@ -1039,7 +1062,6 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
           : h.costBasisHKD != null
           ? h.costBasisHKD
           : financeMoney(oldDiluted * (h.costBasisFxRate || fx));
-      const netDivOrig = netOrig > 0 ? netOrig : netHKD / fx;
       h.dilutedCostBasisOrig = Number((oldDiluted - netDivOrig).toFixed(6));
       h.dilutedCostBasisHKD = financeMoney(oldDilutedHKD - netHKD);
       h.dilutedBreakevenPrice = Number((h.dilutedCostBasisOrig / h.shares).toFixed(6));
@@ -1095,6 +1117,7 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
         currency: ccy,
         accountId: accId,
         costBasisHKD: costHKD,
+        dilutedCostBasisHKD: costHKD,
         costBasisFxRate: targetFx,
         costBasisSource: tx.costBasisSource || 'user_adjusted',
         dividendTotalHKD: existing?.dividendTotalHKD || 0,
@@ -2199,17 +2222,36 @@ export function duplicateTransaction(
     return { ok: false, error: '系統結轉或持倉調整紀錄不支援直接複製' };
   }
   const date = safeDateISO(todayISO);
+  const rawCopy = deepClone(src);
+  const hadOffset = Boolean(rawCopy.rebateOffsetCardId && Number(rawCopy.rebateOffset || 0) > 0);
+  const restoredAmt = hadOffset ? financeMoney(Number(rawCopy.grossAmountHKD || rawCopy.amountHKD || 0)) : rawCopy.amountHKD;
   const copy: Transaction = {
-    ...deepClone(src),
+    ...rawCopy,
     id: createUniqueId('txdup'),
     date,
+    amountHKD: restoredAmt,
+    grossAmountHKD: hadOffset ? restoredAmt : rawCopy.grossAmountHKD,
+    rebateOffset: 0,
+    rebateOffsetCardId: undefined,
     reconciled: false,
     reimbursed: false,
+    splitSettled: false,
     refundOfTxId: null,
     installmentId: undefined,
     statementPeriodKey: undefined,
     recurringId: undefined,
     accountAmount: null,
+    fromAmount: null,
+    toAmount: null,
+    destinationAmount: null,
+    prepaidUsed: undefined,
+    rewardReversal: undefined,
+    realizedPnLHKD: undefined,
+    realizedPricePnLHKD: undefined,
+    realizedFxPnLHKD: undefined,
+    paymentBreakdown: undefined,
+    refundBreakdown: undefined,
+    redeemBreakdown: undefined,
   };
   if (copy.type === 'expense' && String(copy.accountRef || '').startsWith('card:')) {
     const card = state.creditCards.find((c) => c.id === String(copy.accountRef).slice(5));
@@ -2413,13 +2455,33 @@ export function renameMainCategory(
       tpl.updatedAt = nowIso;
     }
   }
+  if (flow === 'expense') {
+    for (const card of state.creditCards || []) {
+      let cardChanged = false;
+      for (const rule of card.rules || []) {
+        if (rule.category === from) {
+          rule.category = to;
+          cardChanged = true;
+        }
+      }
+      if (cardChanged) card.updatedAt = nowIso;
+    }
+    for (const plan of state.installmentPlans || []) {
+      if (plan.category === from) {
+        plan.category = to;
+        plan.updatedAt = nowIso;
+      }
+    }
+  }
+  state.cloudSync = state.cloudSync || { provider: 'none', autoRemindDays: 14, unsyncedChangesCount: 0 };
+  state.cloudSync.unsyncedChangesCount = Number(state.cloudSync.unsyncedChangesCount || 0) + 1;
   return { ok: true, updatedTxCount };
 }
 
 /**
  * Settles a matured Fixed Deposit account back into a destination bank account:
- * 1) Records interest income (if > 0) directly into the destination account (or deposit currency converted to HKD)
- * 2) Transfers the principal from the deposit account to the destination bank account
+ * 1) Atomically transfers the principal from the deposit account to the destination bank account (matching multi-currency pocket if present)
+ * 2) Records interest income (if > 0) directly into the destination account (rolling back principal transfer if interest fails)
  * 3) Clears maturityDate when principal reaches 0.
  */
 export function settleMaturedDeposit(
@@ -2443,8 +2505,10 @@ export function settleMaturedDeposit(
     return { ok: false, error: '定期本金及利息均為零，無需結算' };
   }
 
+  const backup = deepClone(state);
   const date = safeDateISO(opts.dateISO, getLocalDateStr());
   const depCcy = accountCurrency(dep);
+  const destCcy = resolveAccountTargetCurrency(dest, undefined, depCcy);
   const depFx = getCurrencyRate(depCcy, state.fxRates, state.fxManualOverrides) || 1;
   const principalHKD = financeMoney(principalOrig * depFx);
   const interestHKD = financeMoney(interestOrig * depFx);
@@ -2461,11 +2525,16 @@ export function settleMaturedDeposit(
       accountName: dep.name,
       fromAccountId: dep.id,
       toAccountId: dest.id,
+      fromCurrency: depCcy,
+      toCurrency: destCcy,
       fromAmount: principalOrig,
-      toAmount: accountCurrency(dest) === depCcy ? principalOrig : null,
+      toAmount: destCcy === depCcy ? principalOrig : null,
       note: '定期存款到期結算本金',
     });
-    if (!xferRes.ok) return { ok: false, error: xferRes.error || '本金轉回失敗' };
+    if (!xferRes.ok) {
+      Object.assign(state, backup);
+      return { ok: false, error: xferRes.error || '本金轉回失敗' };
+    }
   }
 
   if (interestOrig > 0) {
@@ -2482,13 +2551,19 @@ export function settleMaturedDeposit(
       txFxRate: depFx,
       accountRef: `acc:${dest.id}`,
       accountName: dest.name,
+      accountCurrency: destCcy,
+      accountAmount: destCcy === depCcy ? interestOrig : null,
       note: dep.interestRateApr ? `年利率 ${dep.interestRateApr}%` : '定期到期利息',
     });
-    if (!incRes.ok) return { ok: false, error: incRes.error || '利息入帳失敗' };
+    if (!incRes.ok) {
+      Object.assign(state, backup);
+      return { ok: false, error: incRes.error || '利息入帳失敗' };
+    }
   }
 
-  if (dep.balance <= 0.01) {
-    dep.maturityDate = '';
+  const liveDep = state.accounts.find((a) => a.id === opts.depositAccountId);
+  if (liveDep && liveDep.balance <= 0.01) {
+    liveDep.maturityDate = '';
   }
 
   return { ok: true, principalMovedOrig: principalOrig, interestHKD };

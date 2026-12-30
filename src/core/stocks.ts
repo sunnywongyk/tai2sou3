@@ -299,7 +299,7 @@ export function getBrokerFeeQuote(
   }
 
   const stampExempt = !!opts.stampExempt;
-  const stampDuty = !stampExempt && b.stampRate > 0 ? Math.ceil(notional * b.stampRate) : 0;
+  const stampDuty = !stampExempt && b.stampRate > 0 ? Math.ceil(Number((notional * b.stampRate).toFixed(6))) : 0;
   const levy = notional * b.levyRate;
   const commission = notional > 0 ? Math.max(b.minComm, notional * b.commRate) : 0;
   const platformFee = notional > 0 ? b.platformFee : 0;
@@ -421,6 +421,8 @@ export function mergeHoldingsByTicker(holdings: Holding[]): MergedHolding[] {
       const tot = s1 + s2;
       const w1 = Number(existing.weightedAvgCost ?? existing.avgCost ?? 0);
       const w2 = Number(h.weightedAvgCost ?? h.avgCost ?? 0);
+      const d1HKD = existing.dilutedCostBasisHKD ?? existing.costBasisHKD;
+      const d2HKD = h.dilutedCostBasisHKD ?? h.costBasisHKD;
       existing.shares = Number(tot.toFixed(6));
       existing.weightedAvgCost = tot > 0 ? Number(((s1 * w1 + s2 * w2) / tot).toFixed(6)) : 0;
       existing.avgCost = existing.weightedAvgCost;
@@ -436,8 +438,8 @@ export function mergeHoldingsByTicker(holdings: Holding[]): MergedHolding[] {
       const d2 = Number(h.dilutedCostBasisOrig ?? s2 * w2);
       existing.dilutedCostBasisOrig = Number((d1 + d2).toFixed(6));
       existing.dilutedBreakevenPrice = tot > 0 ? Number((existing.dilutedCostBasisOrig / tot).toFixed(6)) : 0;
-      if (existing.dilutedCostBasisHKD != null && h.dilutedCostBasisHKD != null) {
-        existing.dilutedCostBasisHKD = financeMoney(existing.dilutedCostBasisHKD + h.dilutedCostBasisHKD);
+      if (d1HKD != null && d2HKD != null) {
+        existing.dilutedCostBasisHKD = financeMoney(d1HKD + d2HKD);
       } else {
         existing.dilutedCostBasisHKD = null;
       }
