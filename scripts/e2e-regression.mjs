@@ -192,6 +192,21 @@ async function run() {
     await dPage.waitForSelector('[data-analytics-tab="breakdown"]', { timeout: 10000 });
     await assertNoHorizontalOverflow(dPage, 'Desktop Analytics');
 
+    // Verify Monthly PDF Report Preview Sheet & actual offline PDF file download
+    await dPage.click('[data-action="print-pdf-report"]');
+    await dPage.waitForSelector('[data-pdf-generate]', { timeout: 5000 });
+    const [pdfDownload] = await Promise.all([
+      dPage.waitForEvent('download', { timeout: 10000 }),
+      dPage.click('[data-pdf-generate]'),
+    ]);
+    assert(pdfDownload.suggestedFilename().endsWith('.pdf'), `Expected .pdf filename, got: ${pdfDownload.suggestedFilename()}`);
+    const pdfPath = await pdfDownload.path();
+    assert(pdfPath, 'Downloaded PDF path should exist');
+    const pdfHead = fs.readFileSync(pdfPath).subarray(0, 8).toString('ascii');
+    assert(pdfHead.startsWith('%PDF-1.4'), `Expected %PDF-1.4 header, got: ${pdfHead}`);
+    await dPage.click('[data-sheet-close]');
+    await dPage.waitForSelector('.sheet-panel', { state: 'detached', timeout: 5000 });
+
     await dPage.click('.desktop-sidebar [data-goto-tab="assets"]');
     await dPage.waitForSelector('[data-assets-tab="accounts"]', { timeout: 10000 });
     await assertNoHorizontalOverflow(dPage, 'Desktop Assets');

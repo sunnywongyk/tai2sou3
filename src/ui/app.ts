@@ -1930,7 +1930,7 @@ export class Tai2Sou3App {
         (await this.loadSettingsSheets()).openApplePayShortcutSheet(this.ctx);
         break;
       case 'print-pdf-report':
-        window.print();
+        (await this.loadSettingsSheets()).openPdfReportSheet(this.ctx);
         break;
       case 'toggle-webauthn': {
         if (!this.state.security.pinEnabled) {

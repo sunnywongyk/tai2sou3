@@ -1,3 +1,4 @@
+import type { SummaryPeriod } from '../../types/ledger.ts';
 import type { AppContext } from './sheetManager.ts';
 import {
   escapeHtml,
@@ -18,9 +19,11 @@ import {
 } from '../../core/cloudSync.ts';
 import {
   buildDeidentifiedDiagnostics,
+  computeNetWorthSummary,
   isFeatureEnabled,
   restoreDeletedTransaction,
 } from '../../core/ledger.ts';
+import { computeCategoryBreakdown, computePeriodCashflowSummary } from '../../core/analytics.ts';
 import { importStatementCsv, previewStatementCsv, type CsvBankPreset } from '../../core/reconcile.ts';
 import {
   getBoundVaultFilename,
@@ -876,6 +879,200 @@ export function openSnapshotsSheet(
     }
   );
 }
+
+export function openPdfReportSheet(ctx: AppContext): void {
+  const s = ctx.getState();
+  const lang = resolveLanguage(s.generalSettings.language);
+  const caps = getPlatformCapabilities();
+  const isStandaloneMobile = caps.isIOS || caps.isStandalonePwa;
+  let selectedPeriod: SummaryPeriod = s.summaryPeriod || 'month';
+  let includeTxs = true;
+  let maskAmounts = false;
+
+  const periodTabs: Array<[SummaryPeriod, string]> = [
+    ['month', tr(lang, '本月', 'Month')],
+    ['lastMonth', tr(lang, '上月', 'Last Mo')],
+    ['quarter', tr(lang, '本季', 'Quarter')],
+    ['year', tr(lang, '本年', 'Year')],
+    ['all', tr(lang, '全部', 'All')],
+  ];
+
+  const renderPreviewHtml = () => {
+    const st = ctx.getState();
+    const nw = computeNetWorthSummary(st);
+    const cf = computePeriodCashflowSummary(st, selectedPeriod);
+    const bd = computeCategoryBreakdown(st, selectedPeriod);
+    const top3 = bd.items.slice(0, 3);
+    const netFlow = cf.income - cf.expense;
+    return `
+      <div class="row-between" style="font-size:12px">
+        <span class="muted">${tr(lang, '報表區間', 'Period')}</span>
+        <strong>${escapeHtml(cf.periodLabel)}${cf.range.start && cf.range.end ? ` (${escapeHtml(cf.range.start)} – ${escapeHtml(cf.range.end)})` : ''}</strong>
+      </div>
+      <div class="form-grid-2" style="gap:8px">
+        <div class="card" style="padding:9px 11px;background:var(--bg-surface)">
+          <div class="muted" style="font-size:11px">${tr(lang, '總淨資產', 'Net Worth')}</div>
+          <strong class="tabular-nums" style="font-size:14.5px">${formatMoney(nw.netWorthHKD, { hideBalance: maskAmounts })}</strong>
+        </div>
+        <div class="card" style="padding:9px 11px;background:var(--bg-surface)">
+          <div class="muted" style="font-size:11px">${tr(lang, '期內淨收支', 'Net Cashflow')}</div>
+          <strong class="tabular-nums" style="font-size:14.5px;color:${netFlow >= 0 ? 'var(--positive)' : 'var(--danger)'}">${formatMoney(netFlow, { showSign: true, hideBalance: maskAmounts })}</strong>
+        </div>
+      </div>
+      <div class="row-between muted tabular-nums" style="font-size:12px;padding-top:4px;border-top:1px solid var(--border-subtle)">
+        <span>${tr(lang, '收入', 'In')} <strong style="color:var(--positive)">${formatMoney(cf.income, { hideBalance: maskAmounts })}</strong></span>
+        <span>${tr(lang, '淨支出', 'Out')} <strong style="color:var(--danger)">${formatMoney(cf.expense, { hideBalance: maskAmounts })}</strong></span>
+      </div>
+      ${
+        top3.length > 0
+          ? `<div class="muted" style="font-size:11.5px">${tr(lang, '主要支出：', 'Top spend: ')}${top3
+              .map((it) => `${escapeHtml(displayCategory(it.category, lang))} ${formatMoney(it.amount, { hideBalance: maskAmounts })} (${it.pct.toFixed(0)}%)`)
+              .join(' · ')}</div>`
+          : `<div class="muted" style="font-size:11.5px">${tr(lang, '此區間暫無支出明細，仍會匯出完整資產負債摘要。', 'No spending in this period; Balance Sheet summary will still be exported.')}</div>`
+      }
+    `;
+  };
+
+  ctx.openSheet(
+    tr(lang, '匯出／列印財務月報 PDF', 'Export / Print Monthly PDF Report'),
+    `
+      <div class="stack-md">
+        <div class="stack-sm">
+          <span class="field-label">${tr(lang, '選擇報表區間', 'Select Report Period')}</span>
+          <div class="seg-tabs seg-tabs-full">
+            ${periodTabs
+              .map(
+                ([p, label]) =>
+                  `<button type="button" class="seg-tab ${selectedPeriod === p ? 'active' : ''}" data-pdf-period="${p}">${escapeHtml(label)}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="card stack-sm" style="padding:12px;background:var(--bg-surface-muted)" data-pdf-preview>
+          ${renderPreviewHtml()}
+        </div>
+
+        <div class="settings-list">
+          <label class="settings-row" style="cursor:pointer">
+            <div class="settings-row-left">
+              <div class="settings-row-text">
+                <div class="settings-row-title">${tr(lang, '附帶交易明細表（第 2 頁，最多 32 筆）', 'Include Transaction Statement (Page 2, up to 32)')}</div>
+                <div class="settings-row-sub">${tr(lang, '方便核對單月消費或提交報銷／會計留底', 'Useful for monthly reconciliation, claims, or archiving')}</div>
+              </div>
+            </div>
+            <span class="toggle-switch"><input type="checkbox" data-pdf-include-tx checked /><span class="toggle-slider"></span></span>
+          </label>
+          <label class="settings-row" style="cursor:pointer">
+            <div class="settings-row-left">
+              <div class="settings-row-text">
+                <div class="settings-row-title">${tr(lang, '隱藏實際金額（私隱遮罩）', 'Mask Monetary Figures (Privacy Mode)')}</div>
+                <div class="settings-row-sub">${tr(lang, '僅展示分類佔比與結構，不公開銀碼', 'Show ratios and structure without revealing exact amounts')}</div>
+              </div>
+            </div>
+            <span class="toggle-switch"><input type="checkbox" data-pdf-mask /><span class="toggle-slider"></span></span>
+          </label>
+        </div>
+
+        <div class="stack-sm">
+          <button type="button" class="btn btn-primary btn-block" data-pdf-generate>
+            ${svgIcon('download', 'xs')}<span>${
+              isStandaloneMobile
+                ? tr(lang, '生成並分享／儲存 A4 PDF 報表', 'Generate & Share / Save A4 PDF')
+                : tr(lang, '下載離線 A4 月報 PDF', 'Download Offline A4 PDF Report')
+            }</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-block" data-pdf-browser-print>
+            ${svgIcon('printer', 'xs')}<span>${tr(lang, '呼叫瀏覽器直接列印（桌面適用）', 'Browser Print Dialog (Desktop)')}</span>
+          </button>
+          ${
+            isStandaloneMobile
+              ? `<p class="muted" style="margin:0;font-size:11.5px;text-align:center">${tr(lang, '提示：iOS 主畫面 PWA 不支援直接呼叫系統列印，請點上方綠色按鈕生成真實 PDF 後於分享選單點「儲存到檔案」或「列印」。', 'Tip: iOS Home Screen PWAs ignore browser print; tap the primary button above to generate a real PDF and Print or Save to Files via Share Sheet.')}</p>`
+              : ''
+          }
+        </div>
+      </div>
+    `,
+    (panel) => {
+      const previewEl = panel.querySelector<HTMLElement>('[data-pdf-preview]')!;
+      const incTxEl = panel.querySelector<HTMLInputElement>('[data-pdf-include-tx]')!;
+      const maskEl = panel.querySelector<HTMLInputElement>('[data-pdf-mask]')!;
+      const genBtn = panel.querySelector<HTMLButtonElement>('[data-pdf-generate]')!;
+      const printBtn = panel.querySelector<HTMLButtonElement>('[data-pdf-browser-print]')!;
+
+      const refreshPreview = () => {
+        previewEl.innerHTML = renderPreviewHtml();
+      };
+
+      panel.querySelectorAll<HTMLButtonElement>('[data-pdf-period]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedPeriod = (btn.dataset.pdfPeriod as SummaryPeriod) || 'month';
+          panel.querySelectorAll<HTMLElement>('[data-pdf-period]').forEach((b) =>
+            b.classList.toggle('active', b.dataset.pdfPeriod === selectedPeriod)
+          );
+          refreshPreview();
+        });
+      });
+
+      incTxEl.addEventListener('change', () => {
+        includeTxs = incTxEl.checked;
+      });
+      maskEl.addEventListener('change', () => {
+        maskAmounts = maskEl.checked;
+        refreshPreview();
+      });
+
+      genBtn.addEventListener('click', async () => {
+        genBtn.disabled = true;
+        const origHtml = genBtn.innerHTML;
+        genBtn.textContent = tr(lang, '正在繪製 A4 月報 PDF…', 'Generating A4 PDF report…');
+        try {
+          const { exportMonthlyReportPdf } = await import('../../core/pdfReport.ts');
+          const res = await exportMonthlyReportPdf(ctx.getState(), {
+            period: selectedPeriod,
+            includeTransactions: includeTxs,
+            hideBalance: maskAmounts,
+          });
+          if (!res.ok) {
+            ctx.showToast(res.error || tr(lang, 'PDF 生成失敗，請稍後再試', 'Failed to generate PDF'), { isError: true });
+          } else if (res.method === 'share') {
+            ctx.showToast(
+              tr(lang, `已開啟分享／列印選單（共 ${res.pageCount} 頁 A4 PDF）`, `Opened Share / Print sheet (${res.pageCount}-page A4 PDF)`)
+            );
+          } else if (res.method === 'download') {
+            ctx.showToast(
+              tr(lang, `已下載月報 PDF：${res.filename}（共 ${res.pageCount} 頁）`, `Downloaded ${res.filename} (${res.pageCount} pages)`)
+            );
+          }
+        } catch (err) {
+          ctx.showToast((err as Error)?.message || tr(lang, 'PDF 生成失敗', 'Failed to generate PDF'), { isError: true });
+        } finally {
+          genBtn.disabled = false;
+          genBtn.innerHTML = origHtml;
+        }
+      });
+
+      printBtn.addEventListener('click', () => {
+        if (caps.isIOS && caps.isStandalonePwa) {
+          ctx.showToast(
+            tr(lang, 'iOS 主畫面 App 不支援直接列印，請點上方「生成並分享／儲存 A4 PDF 報表」再按「列印」', 'iOS Home Screen PWA blocks window.print(); use the green Generate A4 PDF button above and choose Print from Share Sheet'),
+            { isError: true }
+          );
+          return;
+        }
+        ctx.closeSheet();
+        window.setTimeout(() => {
+          try {
+            window.print();
+          } catch {
+            ctx.showToast(tr(lang, '此瀏覽器不支援直接列印，請改用「下載離線 A4 月報 PDF」', 'Browser print unavailable; please use Download A4 PDF instead'), { isError: true });
+          }
+        }, 120);
+      });
+    }
+  );
+}
+
 
 
 

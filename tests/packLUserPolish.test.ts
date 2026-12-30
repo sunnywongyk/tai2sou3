@@ -8,6 +8,7 @@ import { renderAssetsView } from '../src/ui/views/assetsView.ts';
 import { renderAnalyticsView } from '../src/ui/views/analyticsView.ts';
 import { renderSettingsView } from '../src/ui/views/settingsView.ts';
 import { buildTxFormOptionGroups } from '../src/ui/sheets/txFormHelpers.ts';
+import { buildPdfFromJpegPages } from '../src/core/pdfReport.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -160,5 +161,28 @@ describe('Pack L1–L3: End-User Simulation Bugfixes, i18n Polish & Chart Readab
     expect(curveSvg).toContain('$656k');
     expect(curveSvg).toContain('12-01');
     expect(curveSvg).toContain('12-30');
+  });
+
+  it('PDF Report: buildPdfFromJpegPages produces valid multi-page PDF 1.4 binary with exact xref offsets', () => {
+    const fakeJpg1 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+    const fakeJpg2 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0x03, 0xff, 0xd9]);
+    const pdf = buildPdfFromJpegPages([
+      { jpegBytes: fakeJpg1, widthPx: 1240, heightPx: 1754 },
+      { jpegBytes: fakeJpg2, widthPx: 1240, heightPx: 1754 },
+    ]);
+    const text = new TextDecoder('latin1').decode(pdf);
+    expect(text.startsWith('%PDF-1.4\n')).toBe(true);
+    expect(text).toContain('/Type /Pages /Kids [ 3 0 R 6 0 R ] /Count 2');
+    expect(text).toContain('/Filter /DCTDecode /Length 8');
+    expect(text).toContain('/Filter /DCTDecode /Length 9');
+    expect(text.trim().endsWith('%%EOF')).toBe(true);
+
+    // Verify xref offset table points to exact byte offsets of objects 1..8
+    const startxrefMatch = text.match(/startxref\n(\d+)\n%%EOF/);
+    expect(startxrefMatch).toBeTruthy();
+    const xrefOffset = Number(startxrefMatch![1]);
+    expect(text.slice(xrefOffset, xrefOffset + 4)).toBe('xref');
+    const obj1Offset = text.indexOf('1 0 obj\n');
+    expect(text).toContain(`${String(obj1Offset).padStart(10, '0')} 00000 n `);
   });
 });

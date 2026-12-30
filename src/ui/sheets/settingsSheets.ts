@@ -44,6 +44,7 @@ export {
   openCsvToolsSheet,
   openDisablePinSheet,
   openExportEncryptedVaultSheet,
+  openPdfReportSheet,
   openPinSetupSheet,
   openPrivacyAndLegalSheet,
   openRecycleBinSheet,
