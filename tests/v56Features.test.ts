@@ -5,6 +5,7 @@ import {
   DEFAULT_INCOME_CATEGORIES,
   commitTransaction,
   createEmptyState,
+  editTransaction,
   ensureCustomCategory,
   hydrateAndMigrateState,
   mergeDefaultCategories,
@@ -456,7 +457,7 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
     expect(DEFAULT_EXPENSE_CATEGORIES['飲食']).toContain('宵夜');
     expect(DEFAULT_EXPENSE_CATEGORIES['醫療']).toContain('中醫');
     expect(DEFAULT_EXPENSE_CATEGORIES['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
-    expect(DEFAULT_INCOME_CATEGORIES['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
+    expect(DEFAULT_INCOME_CATEGORIES['增值電子錢包']).toEqual([]);
 
     // Every default category & subcategory translates cleanly to English with zero CJK
     for (const [cat, subs] of [...Object.entries(DEFAULT_EXPENSE_CATEGORIES), ...Object.entries(DEFAULT_INCOME_CATEGORIES)]) {
@@ -492,7 +493,7 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
     );
     expect(legacyUntouched.customCategories['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
     expect(legacyUntouched.customCategories['訂閱']).toContain('流動數據');
-    expect(legacyUntouched.customIncomeCategories['增值電子錢包']).toEqual(['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK']);
+    expect(legacyUntouched.customIncomeCategories['增值電子錢包']).toEqual([]);
 
     // Customized user categories are preserved and can be non-destructively merged
     const customized = hydrateAndMigrateState(
@@ -507,7 +508,64 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
     expect(mergedRes.addedCategories).toBeGreaterThan(0);
     expect(customized.customCategories['寵物']).toEqual(['貓糧']);
     expect(customized.customCategories['增值電子錢包']).toContain('八達通');
-    expect(customized.customIncomeCategories['增值電子錢包']).toContain('八達通');
+    expect(customized.customIncomeCategories['增值電子錢包']).toEqual([]);
+  });
+
+  it('allows atomically editing transfer From and To accounts and reconciles all account balances', () => {
+    const state = createEmptyState();
+    state.accounts.push(
+      { id: 'acc_a', name: 'HSBC', type: 'bank', currency: 'HKD', balance: 10000 },
+      { id: 'acc_b', name: 'BOCHK', type: 'bank', currency: 'HKD', balance: 5000 },
+      { id: 'acc_c', name: 'PayMe', type: 'wallet', currency: 'HKD', balance: 1000 }
+    );
+
+    const commitRes = commitTransaction(state, {
+      id: 'tx_xfer_1',
+      date: '2026-05-01',
+      type: 'transfer',
+      title: '戶口轉帳：HSBC → BOCHK',
+      category: '戶口轉帳',
+      amountHKD: 2000,
+      accountRef: 'acc:acc_a',
+      accountName: 'HSBC',
+      fromAccountId: 'acc_a',
+      toAccountId: 'acc_b',
+      fromCurrency: 'HKD',
+      toCurrency: 'HKD',
+      fromAmount: 2000,
+      toAmount: null,
+    });
+    expect(commitRes.ok).toBe(true);
+    expect(state.accounts.find((a) => a.id === 'acc_a')?.balance).toBe(8000);
+    expect(state.accounts.find((a) => a.id === 'acc_b')?.balance).toBe(7000);
+    expect(state.accounts.find((a) => a.id === 'acc_c')?.balance).toBe(1000);
+
+    // Reject same-account same-currency transfer edit cleanly with full rollback
+    const badRes = editTransaction(state, 'tx_xfer_1', {
+      fromAccountId: 'acc_b',
+      toAccountId: 'acc_b',
+    });
+    expect(badRes.ok).toBe(false);
+    expect(state.accounts.find((a) => a.id === 'acc_a')?.balance).toBe(8000);
+    expect(state.accounts.find((a) => a.id === 'acc_b')?.balance).toBe(7000);
+
+    // Change transfer from HSBC→BOCHK ($2000) to BOCHK→PayMe ($1500)
+    const editRes = editTransaction(state, 'tx_xfer_1', {
+      title: '戶口轉帳：BOCHK → PayMe',
+      fromAccountId: 'acc_b',
+      toAccountId: 'acc_c',
+      amountHKD: 1500,
+    });
+    expect(editRes.ok).toBe(true);
+    expect(state.accounts.find((a) => a.id === 'acc_a')?.balance).toBe(10000);
+    expect(state.accounts.find((a) => a.id === 'acc_b')?.balance).toBe(3500);
+    expect(state.accounts.find((a) => a.id === 'acc_c')?.balance).toBe(2500);
+    const updatedTx = state.transactions.find((t) => t.id === 'tx_xfer_1')!;
+    expect(updatedTx.fromAccountId).toBe('acc_b');
+    expect(updatedTx.toAccountId).toBe('acc_c');
+    expect(updatedTx.accountRef).toBe('acc:acc_b');
+    expect(updatedTx.accountName).toBe('BOCHK');
   });
 });
+
 

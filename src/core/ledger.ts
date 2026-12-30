@@ -55,12 +55,21 @@ const LEGACY_V57_INCOME_CATEGORIES: Record<string, string[]> = {
   其他: ['利是', '雜項收入'],
 };
 
-export const DEFAULT_INCOME_CATEGORIES: Record<string, string[]> = {
+const LEGACY_V57_INCOME_WITH_WALLET_SUBS: Record<string, string[]> = {
   薪金: ['月薪', '花紅', '雙糧', '津貼'],
   投資: ['股息', '定期利息', '賣股獲利'],
   退款: ['網購退款', '信用卡退款', '報銷收回'],
   兼職: ['自由業', '二手出售'],
   增值電子錢包: ['八達通', 'PayMe', 'AlipayHK', 'WeChat Pay HK'],
+  其他: ['利是', '雜項收入'],
+};
+
+export const DEFAULT_INCOME_CATEGORIES: Record<string, string[]> = {
+  薪金: ['月薪', '花紅', '雙糧', '津貼'],
+  投資: ['股息', '定期利息', '賣股獲利'],
+  退款: ['網購退款', '信用卡退款', '報銷收回'],
+  兼職: ['自由業', '二手出售'],
+  增值電子錢包: [],
   其他: ['利是', '雜項收入'],
 };
 
@@ -566,7 +575,10 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
   }
   if (!merged.customIncomeCategories || !Object.keys(merged.customIncomeCategories).length) {
     merged.customIncomeCategories = deepClone(DEFAULT_INCOME_CATEGORIES);
-  } else if (isCategoryMapEqual(merged.customIncomeCategories, LEGACY_V57_INCOME_CATEGORIES)) {
+  } else if (
+    isCategoryMapEqual(merged.customIncomeCategories, LEGACY_V57_INCOME_CATEGORIES) ||
+    isCategoryMapEqual(merged.customIncomeCategories, LEGACY_V57_INCOME_WITH_WALLET_SUBS)
+  ) {
     merged.customIncomeCategories = deepClone(DEFAULT_INCOME_CATEGORIES);
   }
 
@@ -1353,6 +1365,11 @@ export interface EditTransactionPatch {
   reimbursable?: boolean;
   reimbursed?: boolean;
   // Transfer / Stock / Loan editable fields
+  fromAccountId?: string;
+  toAccountId?: string;
+  fromCurrency?: string;
+  toCurrency?: string;
+  fromAmount?: number;
   toAmount?: number;
   loanInterestHKD?: number;
   shares?: number;
@@ -1556,20 +1573,87 @@ export function editTransaction(
     tx.amountHKD = newAmt;
     tx.netCashAmt = financeMoney(newAmt - fee);
   } else if (tx.type === 'transfer') {
+    const prevFromId = tx.fromAccountId || (tx.accountRef?.startsWith('acc:') ? tx.accountRef.slice(4) : '');
+    const prevToId = tx.toAccountId || '';
+    const nextFromId = (patch.fromAccountId ?? prevFromId).trim();
+    const nextToId = (patch.toAccountId ?? prevToId).trim();
+    const fromAcc = state.accounts.find((a) => a.id === nextFromId);
+    const toAcc = state.accounts.find((a) => a.id === nextToId);
+    if (!fromAcc || !toAcc) {
+      Object.assign(state, backup);
+      return { ok: false, error: '轉出或轉入戶口無效' };
+    }
+    const prevFromCcy = String(tx.fromCurrency || fromAcc.currency || 'HKD').toUpperCase();
+    const prevToCcy = String(tx.toCurrency || toAcc.currency || 'HKD').toUpperCase();
+    const nextFromCcy = resolveAccountTargetCurrency(
+      fromAcc,
+      patch.fromCurrency ?? (nextFromId === prevFromId ? tx.fromCurrency : fromAcc.currency),
+      null
+    );
+    const nextToCcy = resolveAccountTargetCurrency(
+      toAcc,
+      patch.toCurrency ?? (nextToId === prevToId ? tx.toCurrency : toAcc.currency),
+      nextFromId === nextToId ? null : nextFromCcy
+    );
+    if (fromAcc.id === toAcc.id && nextFromCcy === nextToCcy) {
+      Object.assign(state, backup);
+      return { ok: false, error: '同戶口轉帳必須選擇不同幣種（戶口內換匯）' };
+    }
+    const transferLockErr =
+      checkPeriodLockViolation(state, { date: newDate, accountRef: `acc:${fromAcc.id}`, type: 'transfer' }) ||
+      checkPeriodLockViolation(state, { date: newDate, accountRef: `acc:${toAcc.id}`, type: 'transfer' });
+    if (transferLockErr) {
+      Object.assign(state, backup);
+      return { ok: false, error: transferLockErr };
+    }
+
+    const accountsOrCcyChanged =
+      nextFromId !== prevFromId || nextToId !== prevToId || nextFromCcy !== prevFromCcy || nextToCcy !== prevToCcy;
+
+    tx.fromAccountId = fromAcc.id;
+    tx.toAccountId = toAcc.id;
+    tx.accountRef = `acc:${fromAcc.id}`;
+    tx.accountName = fromAcc.name;
+    tx.fromCurrency = nextFromCcy;
+    tx.toCurrency = nextToCcy;
+
+    if (patch.fromAmount != null && patch.fromAmount > 0) {
+      tx.fromAmount = financeMoney(patch.fromAmount);
+      if (patch.amountHKD == null || nextFromCcy !== 'HKD') {
+        const fromFx = getCurrencyRate(nextFromCcy, state.fxRates, state.fxManualOverrides) || 1;
+        newAmt = financeMoney(tx.fromAmount * fromFx);
+      }
+    } else if (patch.amountHKD != null || accountsOrCcyChanged) {
+      tx.fromAmount = null;
+    }
+
     if (!(newAmt > 0)) {
       Object.assign(state, backup);
       return { ok: false, error: '轉帳金額必須大於零' };
     }
-    if (patch.amountHKD != null) tx.fromAmount = null;
     tx.amountHKD = newAmt;
-    if (patch.toAmount != null && patch.toAmount > 0) {
-      tx.toAmount = financeMoney(patch.toAmount);
-    } else if (patch.amountHKD != null) {
+
+    if (nextFromCcy === nextToCcy) {
       tx.toAmount = null;
+      tx.impliedFxRate = null;
+    } else if (patch.toAmount != null && patch.toAmount > 0) {
+      tx.toAmount = financeMoney(patch.toAmount);
+      if (tx.fromAmount && tx.fromAmount > 0) {
+        tx.impliedFxRate = Number((tx.toAmount / tx.fromAmount).toFixed(6));
+      }
+    } else if (patch.amountHKD != null || patch.fromAmount != null || accountsOrCcyChanged) {
+      tx.toAmount = null;
+      tx.impliedFxRate = null;
     }
-    if (patch.loanInterestHKD != null) {
-      tx.loanInterestHKD = Math.max(0, financeMoney(patch.loanInterestHKD));
-      tx.loanPrincipalHKD = financeMoney(newAmt - tx.loanInterestHKD);
+
+    if (toAcc.type === 'loan') {
+      const nextInt =
+        patch.loanInterestHKD != null ? Math.max(0, financeMoney(patch.loanInterestHKD)) : Math.max(0, financeMoney(tx.loanInterestHKD || 0));
+      tx.loanInterestHKD = nextInt;
+      tx.loanPrincipalHKD = financeMoney(newAmt - nextInt);
+    } else {
+      tx.loanInterestHKD = 0;
+      tx.loanPrincipalHKD = undefined;
     }
   } else if (tx.type === 'repay') {
     if (!(newAmt > 0)) {
