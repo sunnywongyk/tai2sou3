@@ -524,6 +524,16 @@ export function buildInteractiveDonutSvg(
   `;
 }
 
+function formatAxisCompact(val: number, hideBalance: boolean): string {
+  if (hideBalance) return '•••';
+  const sign = val < 0 ? '-' : '';
+  const abs = Math.abs(val);
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 10_000) return `${sign}$${Math.round(abs / 1_000)}k`;
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}k`;
+  return `${sign}$${Math.round(abs)}`;
+}
+
 export function buildInteractiveTrendSvg(
   buckets: MonthlyTrendBucket[],
   hideBalance: boolean,
@@ -531,19 +541,35 @@ export function buildInteractiveTrendSvg(
 ): string {
   const l = resolveLanguage(lang);
   const maxVal = Math.max(100, ...buckets.map((b) => Math.max(b.income, b.expense)));
-  const w = 320;
-  const h = 150;
+  const w = 340;
+  const h = 162;
+  const padL = 44;
+  const padR = 8;
   const padB = 24;
   const padT = 14;
+  const chartW = w - padL - padR;
   const chartH = h - padB - padT;
-  const groupW = w / Math.max(1, buckets.length);
+  const groupW = chartW / Math.max(1, buckets.length);
+
+  const yTicks = [1, 0.5, 0]
+    .map((ratio) => {
+      const y = padT + chartH * (1 - ratio);
+      const v = maxVal * ratio;
+      return `
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="var(--border-subtle)" stroke-dasharray="${ratio === 0 ? '' : '3 3'}" stroke-width="1" />
+        <text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--text-tertiary)" font-size="9" font-weight="600">${escapeHtml(formatAxisCompact(v, hideBalance))}</text>
+      `;
+    })
+    .join('');
 
   const bars = buckets
     .map((b, i) => {
-      const gx = i * groupW + groupW * 0.18;
-      const bw = groupW * 0.28;
-      const incH = (b.income / maxVal) * chartH;
-      const expH = (b.expense / maxVal) * chartH;
+      const gx = padL + i * groupW + groupW * 0.16;
+      const bw = Math.max(6, groupW * 0.29);
+      const incRawH = (b.income / maxVal) * chartH;
+      const expRawH = (b.expense / maxVal) * chartH;
+      const incH = b.income > 0 ? Math.max(4, incRawH) : 1.5;
+      const expH = b.expense > 0 ? Math.max(4, expRawH) : 1.5;
       const tip =
         l === 'en'
           ? `${b.label} | Income ${hideBalance ? '••••' : '$' + b.income.toFixed(0)} · Spend ${hideBalance ? '••••' : '$' + b.expense.toFixed(0)} · Savings ${b.savingsRate}%`
@@ -551,15 +577,15 @@ export function buildInteractiveTrendSvg(
       return `
         <g class="svg-interactive" data-tooltip="${escapeHtml(tip)}" tabindex="0" role="img" aria-label="${escapeHtml(tip)}">
           <title>${escapeHtml(tip)}</title>
-          <rect x="${gx.toFixed(1)}" y="${(padT + chartH - incH).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, incH).toFixed(1)}" rx="4" fill="var(--accent-primary)" />
-          <rect x="${(gx + bw + 3).toFixed(1)}" y="${(padT + chartH - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, expH).toFixed(1)}" rx="4" fill="var(--danger)" />
-          <text x="${(gx + bw).toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-weight="600">${escapeHtml(b.label)}</text>
+          <rect x="${gx.toFixed(1)}" y="${(padT + chartH - incH).toFixed(1)}" width="${bw.toFixed(1)}" height="${incH.toFixed(1)}" rx="3.5" fill="var(--accent-primary)" />
+          <rect x="${(gx + bw + 3).toFixed(1)}" y="${(padT + chartH - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${expH.toFixed(1)}" rx="3.5" fill="var(--danger)" />
+          <text x="${(gx + bw + 1.5).toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="var(--text-muted)" font-size="9.5" font-weight="600">${escapeHtml(b.label)}</text>
         </g>
       `;
     })
     .join('');
 
-  return `<svg viewBox="0 0 ${w} ${h}" class="chart-wide-svg" role="img" aria-label="${tr(l, '近六個月收支趨勢柱狀圖', '6-Month Cashflow Bar Chart')}">${bars}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" class="chart-wide-svg" role="img" aria-label="${tr(l, '近六個月收支趨勢柱狀圖', '6-Month Cashflow Bar Chart')}">${yTicks}${bars}</svg>`;
 }
 
 export function buildNetWorthCurveSvg(
@@ -576,19 +602,43 @@ export function buildNetWorthCurveSvg(
   const minV = Math.min(...vals);
   const maxV = Math.max(...vals);
   const span = Math.max(1, maxV - minV);
-  const w = 320;
-  const h = 130;
-  const padX = 14;
-  const padY = 16;
+  const w = 340;
+  const h = 152;
+  const padL = 48;
+  const padR = 12;
+  const padT = 14;
+  const padB = 24;
+  const chartW = w - padL - padR;
+  const chartH = h - padT - padB;
+
+  const yTicks = [1, 0.5, 0]
+    .map((ratio) => {
+      const y = padT + chartH * (1 - ratio);
+      const v = minV + span * ratio;
+      return `
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="var(--border-subtle)" stroke-dasharray="${ratio === 0 ? '' : '3 3'}" stroke-width="1" />
+        <text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--text-tertiary)" font-size="9" font-weight="600">${escapeHtml(formatAxisCompact(v, hideBalance))}</text>
+      `;
+    })
+    .join('');
 
   const coords = recent.map((p, idx) => {
-    const x = padX + (idx / (recent.length - 1)) * (w - padX * 2);
-    const y = padY + (1 - (p.netWorthHKD - minV) / span) * (h - padY * 2);
+    const x = padL + (idx / (recent.length - 1)) * chartW;
+    const y = padT + (1 - (p.netWorthHKD - minV) / span) * chartH;
     return { x, y, p };
   });
 
   const pathD = coords.map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
-  const areaD = `${pathD} L ${coords[coords.length - 1].x.toFixed(1)} ${(h - padY).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(h - padY).toFixed(1)} Z`;
+  const areaD = `${pathD} L ${coords[coords.length - 1].x.toFixed(1)} ${(h - padB).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(h - padB).toFixed(1)} Z`;
+
+  const xLabelIndices = Array.from(new Set([0, Math.floor((recent.length - 1) / 2), recent.length - 1]));
+  const xLabels = xLabelIndices
+    .map((idx) => {
+      const c = coords[idx];
+      const anchor = idx === 0 ? 'start' : idx === recent.length - 1 ? 'end' : 'middle';
+      return `<text x="${c.x.toFixed(1)}" y="${h - 6}" text-anchor="${anchor}" fill="var(--text-muted)" font-size="9" font-weight="600">${escapeHtml(c.p.date.slice(5))}</text>`;
+    })
+    .join('');
 
   const dots = coords
     .map(({ x, y, p }) => {
@@ -602,9 +652,11 @@ export function buildNetWorthCurveSvg(
 
   return `
     <svg viewBox="0 0 ${w} ${h}" class="chart-wide-svg" role="img" aria-label="${tr(l, '淨資產歷史走勢曲線', 'Historical Net Worth Chart')}">
+      ${yTicks}
       <path d="${areaD}" fill="var(--accent-soft)" opacity="0.55" />
       <path d="${pathD}" fill="none" stroke="var(--accent-primary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
       ${dots}
+      ${xLabels}
     </svg>
   `;
 }

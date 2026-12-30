@@ -553,9 +553,9 @@ export function openEditAccountSheet(ctx: AppContext, accountId: string): void {
       </div>
 
       <form id="sheet-edit-acc" class="stack-sm">
-        <div class="form-grid-2">
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:10px">
           <label class="field"><span class="field-label">${tr(lang, '戶口名稱', 'Account Name')}</span><input class="input" name="name" value="${escapeHtml(acc.name)}" required /></label>
-          <label class="field"><span class="field-label">${tr(lang, '主幣種', 'Primary Currency')}</span><input class="input" value="${escapeHtml(primaryCcy)}" readonly /></label>
+          <label class="field"><span class="field-label">${tr(lang, '主幣種', 'Currency')}</span><input class="input mono" style="text-align:center" value="${escapeHtml(primaryCcy)}" readonly /></label>
         </div>
         <label class="field">
           <span class="field-label">${tr(lang, '戶口備註（選填，以細字顯示於戶口下方）', 'Account Note (Optional, shown below account name)')}</span>

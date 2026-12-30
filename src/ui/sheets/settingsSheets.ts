@@ -949,7 +949,7 @@ export function openFeatureTogglesSheet(ctx: AppContext): void {
         {
           key: 'recurringBurnRate',
           label: tr(lang, '固定訂閱年度透視（Burn Rate）', 'Annual Subscription Burn Rate'),
-          desc: tr(lang, '於分析頁折算每月固定底薪開支與年度訂閱總額', 'Projects monthly fixed commitments and annualized subscription totals'),
+          desc: tr(lang, '於分析頁折算每月固定開支與年度訂閱總額', 'Projects monthly fixed commitments and annualized subscription totals'),
         },
       ],
     },

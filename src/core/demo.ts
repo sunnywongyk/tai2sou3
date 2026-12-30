@@ -38,7 +38,7 @@ export function buildHongKongDemoState(): LedgerState {
   };
   const futuUsd = {
     id: 'acc_futu_usd',
-    name: '富途證券 (USD)',
+    name: '富途證券',
     type: 'broker' as const,
     balance: 4200,
     currency: 'USD',
@@ -48,7 +48,7 @@ export function buildHongKongDemoState(): LedgerState {
   };
   const ibkrUsd = {
     id: 'acc_ibkr_usd',
-    name: 'IBKR 盈透 (USD)',
+    name: 'IBKR 盈透',
     type: 'broker' as const,
     balance: 2500,
     currency: 'USD',
@@ -278,7 +278,7 @@ export function buildHongKongDemoState(): LedgerState {
     isPromo: true,
     splits: [
       { category: '飲食', amountHKD: 420 },
-      { category: '居家', amountHKD: 260 },
+      { category: '家居', amountHKD: 260 },
     ],
     tags: ['日常'],
     note: '食材 $420 + 紙巾清潔用品 $260',

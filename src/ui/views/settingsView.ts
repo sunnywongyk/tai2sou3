@@ -123,7 +123,7 @@ export function renderSettingsView(
         </div>
         <div class="settings-row">
           <div class="settings-row-left">
-            <span class="settings-status-dot ${state.security.pinEnabled ? 'ok' : ''}" aria-hidden="true"></span>
+            <span class="settings-status-dot ${state.security.pinEnabled ? 'ok' : 'off'}" aria-hidden="true"></span>
             <div class="settings-row-text">
               <div class="settings-row-title">${tr(lang, 'App 安全密碼鎖', 'App Passcode Lock')}</div>
               <div class="settings-row-sub">${escapeHtml(lockStatusText)}</div>
@@ -176,7 +176,7 @@ export function renderSettingsView(
               ${settingsRow({
                 icon: 'sliders',
                 tone: 'indigo',
-                title: tr(lang, '記帳與計算偏好', 'Ledger & Calculation Prefs'),
+                title: tr(lang, '記帳與計算偏好', 'Ledger & Calc Prefs'),
                 valueHtml: `<span class="tabular-nums">${tr(lang, `每月 ${monthStart} 號 · ${costMethodShort}`, `Day ${monthStart} · ${costMethodShort}`)}</span>`,
                 action: 'open-finance-prefs-sheet',
               })}
@@ -196,7 +196,7 @@ export function renderSettingsView(
               ${settingsRow({
                 icon: 'tag',
                 title: tr(lang, '分類與子分類', 'Categories & Subcategories'),
-                valueHtml: `<span class="tabular-nums">${Object.keys(state.customCategories).length} ${tr(lang, '類', 'groups')}</span>`,
+                valueHtml: `<span class="tabular-nums">${Object.keys(state.customCategories).length} ${tr(lang, '類', Object.keys(state.customCategories).length === 1 ? 'group' : 'groups')}</span>`,
                 action: 'open-categories-sheet',
               })}
               ${
@@ -204,7 +204,7 @@ export function renderSettingsView(
                   ? settingsRow({
                       icon: 'calendar',
                       title: tr(lang, '定期交易排程', 'Recurring Schedules'),
-                      valueHtml: `<span class="tabular-nums">${state.recurringTransactions.length} ${tr(lang, '項', 'items')}</span>`,
+                      valueHtml: `<span class="tabular-nums">${state.recurringTransactions.length} ${tr(lang, '項', state.recurringTransactions.length === 1 ? 'item' : 'items')}</span>`,
                       action: 'open-recurring-list-sheet',
                     })
                   : ''
@@ -212,7 +212,7 @@ export function renderSettingsView(
               ${settingsRow({
                 icon: 'wallet',
                 title: tr(lang, '戶口群組', 'Account Groups'),
-                valueHtml: `<span class="tabular-nums">${(state.accountGroups || []).length} ${tr(lang, '組', 'groups')}</span>`,
+                valueHtml: `<span class="tabular-nums">${(state.accountGroups || []).length} ${tr(lang, '組', (state.accountGroups || []).length === 1 ? 'group' : 'groups')}</span>`,
                 action: 'open-account-groups-sheet',
               })}
               ${
@@ -251,7 +251,7 @@ export function renderSettingsView(
                   ? settingsRow({
                       icon: 'broker',
                       title: tr(lang, '券商費率範本', 'Broker Fee Presets'),
-                      valueHtml: `<span class="tabular-nums">${state.brokers.length} ${tr(lang, '間', 'brokers')}</span>`,
+                      valueHtml: `<span class="tabular-nums">${state.brokers.length} ${tr(lang, '間', state.brokers.length === 1 ? 'broker' : 'brokers')}</span>`,
                       action: 'open-brokers-sheet',
                     })
                   : ''

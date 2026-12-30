@@ -66,11 +66,13 @@ export interface AddTxInitialOptions {
   mode?: 'expense' | 'income' | 'transfer' | 'repay' | 'cashout' | 'stock';
   cardId?: string;
   accountId?: string;
+  accountRef?: string;
   inAccountFx?: boolean;
   amount?: number;
   title?: string;
   category?: string;
   currency?: string;
+  date?: string;
 }
 
 export function openAddTxSheet(
@@ -96,6 +98,7 @@ export function openAddTxSheet(
       ? String(preset.amountOriginal)
       : '';
   const initTitle = initialOpts?.title ?? preset?.title ?? '';
+  const initDate = initialOpts?.date || getLocalDateStr();
 
   const { accOpts, cardOpts, allAccOpts, rebateOffsetOpts, curOpts, presetTagChipsHtml } =
     buildTxFormOptionGroups(state, { initCurrency, tagsEnabled });
@@ -103,7 +106,7 @@ export function openAddTxSheet(
   const hasPresetTags = Boolean(preset?.tags && preset.tags.length > 0);
 
   const modeTabs: Array<[string, string]> = [
-    ['expense', tr(lang, '支出', 'Expense')],
+    ['expense', tr(lang, '支出', 'Spend')],
     ['income', tr(lang, '收入', 'Income')],
     ['transfer', tr(lang, '轉帳', 'Transfer')],
     ['repay', tr(lang, '還卡數', 'Repay')],
@@ -143,7 +146,7 @@ export function openAddTxSheet(
 
         <div class="tx-date-bar">
           <span class="field-label" style="margin:0">${tr(lang, '交易日期', 'Date')}</span>
-          <input class="input" name="date" type="date" value="${getLocalDateStr()}" aria-label="${tr(lang, '交易日期', 'Date')}" required />
+          <input class="input" name="date" type="date" value="${escapeHtml(initDate)}" aria-label="${tr(lang, '交易日期', 'Date')}" required />
         </div>
 
         <div data-pane="standard" class="stack-sm">
@@ -198,8 +201,11 @@ export function openAddTxSheet(
             <select class="select" name="refundOfTxId"><option value="">${tr(lang, '不連結（一般信用卡退款）', 'Unlinked (General Card Refund)')}</option></select>
           </div>
 
-          <label class="field">
-            <span class="field-label">${tr(lang, '商戶／描述', 'Merchant / Title')}</span>
+          <div class="field">
+            <div class="row-between" style="gap:6px">
+              <span class="field-label" style="margin:0">${tr(lang, '商戶／描述', 'Merchant / Title')}</span>
+              <button type="button" class="btn btn-sm btn-secondary" data-toggle-smart-paste style="padding:2px 8px;font-size:11px;border-radius:999px">${tr(lang, '貼上通知解析', 'Smart Paste')}</button>
+            </div>
             <input class="input" name="title" list="tx-merchant-datalist" autocomplete="off" placeholder="${
               startMode === 'income'
                 ? tr(lang, '例如：月薪、花紅、股息、網購退款', 'e.g. Salary, Bonus, Dividend, Refund')
@@ -207,7 +213,18 @@ export function openAddTxSheet(
             }" value="${escapeHtml(initTitle)}" />
             <datalist id="tx-merchant-datalist"></datalist>
             <span class="muted hidden" data-merchant-hint style="color:var(--positive);font-size:11px"></span>
-          </label>
+          </div>
+
+          <div class="tx-drawer stack-sm hidden" data-smart-paste-drawer>
+            <label class="field">
+              <span class="field-label">${tr(lang, '貼上銀行 SMS、微信、PayMe 或八達通通知', 'Paste Bank SMS, WeChat, PayMe or Octopus alert')}</span>
+              <textarea class="input" data-smart-paste-input rows="2" style="min-height:54px;resize:vertical" placeholder="${tr(lang, '例如：微信支付 ¥58.00 深圳餐廳、HSBC 簽帳 HK$128', 'e.g. WeChat Pay ¥58.00 Shenzhen, HSBC HK$128')}"></textarea>
+            </label>
+            <div class="row-between" style="gap:8px">
+              <span class="muted" style="font-size:11px">${tr(lang, '自動識別金額、幣種、商戶與卡／戶口', 'Auto-detects amount, currency, merchant & card')}</span>
+              <button type="button" class="btn btn-sm btn-primary" data-smart-paste-apply>${tr(lang, '自動填入', 'Parse & Fill')}</button>
+            </div>
+          </div>
 
           <div class="tx-preview-pill hidden" data-live-tx-preview></div>
 
@@ -437,7 +454,7 @@ export function openAddTxSheet(
             </label>
             <label class="field">
               <span class="field-label">${tr(lang, '股票代號', 'Ticker')}</span>
-              <input class="input mono" name="ticker" placeholder="${tr(lang, '如 2800.HK / NVDA', 'e.g. 2800.HK / NVDA')}" />
+              <input class="input mono" name="ticker" placeholder="2800.HK / NVDA" />
             </label>
           </div>
 
@@ -1445,6 +1462,9 @@ export function openAddTxSheet(
           toAccSel.value = initialOpts.accountId;
         }
       }
+      if (initialOpts?.accountRef && Array.from(accSel.options).some((o) => o.value === initialOpts.accountRef)) {
+        accSel.value = initialOpts.accountRef;
+      }
       if (initialOpts?.cardId) {
         if (Array.from(accSel.options).some((o) => o.value === `card:${initialOpts.cardId}`)) {
           accSel.value = `card:${initialOpts.cardId}`;
@@ -1460,6 +1480,91 @@ export function openAddTxSheet(
       syncStdAccountCurrencySelector();
       syncXferCurrencySelectors(Boolean(initialOpts?.inAccountFx));
       updateRepayDebtHint();
+
+      // Smart Paste: parse Bank SMS / WeChat / PayMe / Octopus / Apple Pay text into form fields
+      const smartPasteToggleBtn = panel.querySelector<HTMLButtonElement>('[data-toggle-smart-paste]');
+      const smartPasteDrawer = panel.querySelector<HTMLElement>('[data-smart-paste-drawer]');
+      const smartPasteInput = panel.querySelector<HTMLTextAreaElement>('[data-smart-paste-input]');
+      const smartPasteApplyBtn = panel.querySelector<HTMLButtonElement>('[data-smart-paste-apply]');
+
+      const applySmartPasteText = async (rawText: string, silentIfUnmatched = false): Promise<boolean> => {
+        const text = String(rawText || '').trim();
+        if (!text) return false;
+        const { parsePaymentNotificationText } = await import('../../core/notificationParser.ts');
+        const parsed = parsePaymentNotificationText(text, ctx.getState());
+        if (!parsed || !(parsed.amount > 0)) {
+          if (!silentIfUnmatched) {
+            ctx.showToast(
+              tr(lang, '未能從文字中識別有效金額，請確認貼上內容包含金額數字', 'Could not detect a valid amount from pasted text'),
+              { isError: true }
+            );
+          }
+          return false;
+        }
+        if (parsed.txType === 'income' || parsed.txType === 'expense') {
+          switchMode(parsed.txType);
+        }
+        if (parsed.currency && Array.from(ccySel.options).some((o) => o.value === parsed.currency)) {
+          ccySel.value = parsed.currency;
+          syncFxActualVisibility();
+        }
+        amtInput.value = String(parsed.amount);
+        if (parsed.merchant) {
+          titleInput.value = parsed.merchant;
+        }
+        if (parsed.suggestedCategory) {
+          populateCats(parsed.txType === 'income' ? 'income' : 'expense', parsed.suggestedCategory);
+        }
+        const matchedRef = parsed.matchedCardId
+          ? `card:${parsed.matchedCardId}`
+          : parsed.matchedAccountId
+          ? `acc:${parsed.matchedAccountId}`
+          : '';
+        if (matchedRef && Array.from(accSel.options).some((o) => o.value === matchedRef)) {
+          accSel.value = matchedRef;
+          refreshRefundSelector();
+          syncStdAccountCurrencySelector();
+        }
+        updateStandardPreview();
+        smartPasteDrawer?.classList.add('hidden');
+        if (smartPasteInput) smartPasteInput.value = '';
+        ctx.showToast(
+          tr(
+            lang,
+            `已智能填入：${parsed.currency} ${parsed.amount}${parsed.merchant ? ` · ${parsed.merchant}` : ''}`,
+            `Auto-filled: ${parsed.currency} ${parsed.amount}${parsed.merchant ? ` · ${parsed.merchant}` : ''}`
+          )
+        );
+        return true;
+      };
+
+      smartPasteToggleBtn?.addEventListener('click', () => {
+        if (!smartPasteDrawer) return;
+        const opening = smartPasteDrawer.classList.contains('hidden');
+        smartPasteDrawer.classList.toggle('hidden', !opening);
+        if (opening) smartPasteInput?.focus();
+      });
+      smartPasteApplyBtn?.addEventListener('click', () => {
+        void applySmartPasteText(smartPasteInput?.value || '', false);
+      });
+      smartPasteInput?.addEventListener('paste', (ev) => {
+        const clip = ev.clipboardData?.getData('text') || '';
+        if (clip.trim()) {
+          window.setTimeout(() => {
+            void applySmartPasteText(smartPasteInput.value || clip, true);
+          }, 0);
+        }
+      });
+      titleInput.addEventListener('paste', (ev) => {
+        const clip = ev.clipboardData?.getData('text') || '';
+        if (!amtInput.value.trim() && /(?:\$|HK\$|US\$|¥|￥|€|£|CNY|JPY|USD|HKD|RMB|微信|支付寶|八達通|PayMe|轉數快|FPS)/i.test(clip) && /\d/.test(clip)) {
+          ev.preventDefault();
+          void applySmartPasteText(clip, true).then((ok) => {
+            if (!ok) titleInput.value = clip;
+          });
+        }
+      });
+
       titleInput.addEventListener('change', () => {
         const hit = findMerchantMemory(merchantMemory, titleInput.value);
         if (!hit) {
@@ -2038,24 +2143,32 @@ export function openAddTxSheet(
         const curCcy = String(fd.get('currency') || 'HKD').toUpperCase();
         const curCat = getResolvedCategoryInput().category;
         const curTitle = String(fd.get('title') || '').trim();
+        const curDate = String(fd.get('date') || '').trim();
+        const curAccRef = String(fd.get('accountRef') || '').trim();
+        const restoreDraft = (selectedCardId?: string, amountOrig?: number, currency?: string, category?: string, merchant?: string) => {
+          openAddTxSheet(ctx, preset, {
+            mode: 'expense',
+            cardId: selectedCardId,
+            accountRef: selectedCardId ? undefined : curAccRef || undefined,
+            amount: amountOrig ?? (Number.isFinite(curAmt) && curAmt > 0 ? curAmt : undefined),
+            currency: currency || curCcy,
+            category: category || curCat,
+            title: merchant ?? curTitle,
+            date: curDate || undefined,
+          });
+        };
         openCardAdvisorSheet(
           ctx,
           (cardId, amountOrig, currency, category, merchant) => {
-            openAddTxSheet(ctx, preset, {
-              mode: 'expense',
-              cardId,
-              amount: amountOrig,
-              currency,
-              category,
-              title: merchant,
-            });
+            restoreDraft(cardId, amountOrig, currency, category, merchant);
           },
           {
             amount: Number.isFinite(curAmt) && curAmt > 0 ? curAmt : undefined,
             currency: curCcy,
             category: curCat,
             merchant: curTitle,
-          }
+          },
+          () => restoreDraft()
         );
       });
       panel.querySelector('[data-empty-goto-assets]')?.addEventListener('click', () => {

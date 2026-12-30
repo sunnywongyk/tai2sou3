@@ -336,16 +336,20 @@ export function openBatchHoldingPricesSheet(ctx: AppContext): void {
         </div>
         <div class="stack-sm">
           ${active
-            .map(
-              (h, idx) => `
+            .map((h, idx) => {
+              const brokerName = s.accounts.find((a) => a.id === h.accountId)?.name || '';
+              return `
             <div class="row-between card" style="padding:10px 12px;gap:10px">
               <div style="min-width:0;flex:1">
-                <strong style="font-size:13px">${escapeHtml(h.ticker)}</strong>
+                <div class="row-gap" style="gap:6px;flex-wrap:wrap">
+                  <strong style="font-size:13px">${escapeHtml(h.ticker)}</strong>
+                  ${brokerName ? `<span class="badge" style="font-size:10.5px">${escapeHtml(brokerName)}</span>` : ''}
+                </div>
                 <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(h.name)} · ${h.shares} ${tr(lang, '股', 'sh')} (${escapeHtml(h.currency)})</div>
               </div>
-              <input class="input tabular-nums" style="width:120px" name="hp_${idx}" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${h.currentPrice > 0 ? h.currentPrice : ''}" required />
-            </div>`
-            )
+              <input class="input tabular-nums" style="width:120px;flex-shrink:0" name="hp_${idx}" type="text" inputmode="none" data-open-calc placeholder="0.00" value="${h.currentPrice > 0 ? h.currentPrice : ''}" required />
+            </div>`;
+            })
             .join('')}
         </div>
         <button type="submit" class="btn btn-primary btn-block">${tr(lang, '確認更新全部市價', 'Update All Prices')}</button>

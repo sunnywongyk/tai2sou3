@@ -85,27 +85,27 @@ export function renderAnalyticsView(
           <h2 class="section-title">${tr(lang, '固定訂閱與定期開支透視（Burn Rate）', 'Recurring & Subscription Burn Rate')}</h2>
           <span class="badge warning tabular-nums">${tr(lang, `年化 ${formatMoney(burnRate.annualTotalHKD, { hideBalance: hide })} / 年`, `${formatMoney(burnRate.annualTotalHKD, { hideBalance: hide })} / yr`)}</span>
         </div>
-        <div class="form-grid-2">
-          <div class="card" style="padding:10px 12px;background:var(--bg-surface-muted)">
-            <div class="muted">${tr(lang, '每月固定底薪開支', 'Monthly Fixed Commitments')}</div>
-            <strong class="tabular-nums" style="font-size:16px;color:var(--danger)">${formatMoney(burnRate.monthlyTotalHKD, { hideBalance: hide })}</strong>
+        <div class="form-grid-2" style="align-items:stretch">
+          <div class="card" style="padding:10px 12px;background:var(--bg-surface-muted);display:flex;flex-direction:column;justify-content:space-between">
+            <div class="muted">${tr(lang, '每月固定開支', 'Monthly Fixed Commitments')}</div>
+            <strong class="tabular-nums" style="font-size:16px;color:var(--danger);margin-top:4px">${formatMoney(burnRate.monthlyTotalHKD, { hideBalance: hide })}</strong>
           </div>
-          <div class="card" style="padding:10px 12px;background:var(--bg-surface-muted)">
+          <div class="card" style="padding:10px 12px;background:var(--bg-surface-muted);display:flex;flex-direction:column;justify-content:space-between">
             <div class="muted">${tr(lang, '生效項目數', 'Active Schedules')}</div>
-            <strong class="tabular-nums" style="font-size:16px">${tr(lang, `${burnRate.items.length} 項（定期／免息分期）`, `${burnRate.items.length} (Recurring & Plans)`)}</strong>
+            <strong class="tabular-nums" style="font-size:15px;margin-top:4px">${tr(lang, `${burnRate.items.length} 項（定期／免息分期）`, `${burnRate.items.length} (Recurring & Plans)`)}</strong>
           </div>
         </div>
         ${
           burnRate.items.length === 0
-            ? `<div class="muted">${tr(lang, '尚未設定定期支出或信用卡分期；建立後將自動折算每月固定底薪開支。', 'No recurring expenses or installments yet. Once added, your monthly fixed burn rate appears here.')}</div>`
+            ? `<div class="muted">${tr(lang, '尚未設定定期支出或信用卡分期；建立後將自動折算每月固定開支。', 'No recurring expenses or installments yet. Once added, your monthly fixed burn rate appears here.')}</div>`
             : `<div class="stack-sm">
                 ${burnRate.items
                   .slice(0, 8)
                   .map(
                     (it) => `
-                  <div class="row-between" style="font-size:12.5px;padding:5px 0;border-bottom:1px solid var(--border-subtle)">
-                    <span><strong>${escapeHtml(it.title)}</strong> <span class="badge">${escapeHtml(displayFrequency(it.frequency, lang))}</span></span>
-                    <span class="tabular-nums"><strong>${formatMoney(it.monthlyEquivalentHKD, { hideBalance: hide })}${tr(lang, '/月', '/mo')}</strong> <span class="muted">(${formatMoney(it.annualEquivalentHKD, { hideBalance: hide })}${tr(lang, '/年', '/yr')})</span></span>
+                  <div class="row-between" style="font-size:12.5px;padding:5px 0;border-bottom:1px solid var(--border-subtle);gap:8px">
+                    <span style="min-width:0"><strong>${escapeHtml(it.title)}</strong> <span class="badge">${escapeHtml(displayFrequency(it.frequency, lang))}</span></span>
+                    <span class="tabular-nums" style="white-space:nowrap;flex-shrink:0"><strong>${formatMoney(it.monthlyEquivalentHKD, { hideBalance: hide })}${tr(lang, '/月', '/mo')}</strong> <span class="muted">(${formatMoney(it.annualEquivalentHKD, { hideBalance: hide })}${tr(lang, '/年', '/yr')})</span></span>
                   </div>`
                   )
                   .join('')}
@@ -190,12 +190,12 @@ export function renderAnalyticsView(
                       .slice(0, forecastDays === 90 ? 14 : 8)
                       .map(
                         (ev) => `
-                    <div class="row-between" style="font-size:13px;padding:6px 0;border-bottom:1px solid var(--border-subtle)">
-                      <div>
+                    <div class="row-between" style="font-size:13px;padding:6px 0;border-bottom:1px solid var(--border-subtle);gap:8px">
+                      <div style="min-width:0;flex:1">
                         <div style="font-weight:700">${escapeHtml(ev.label)}</div>
                         <div class="muted">${escapeHtml(ev.date)}</div>
                       </div>
-                      <div style="text-align:right">
+                      <div style="text-align:right;flex-shrink:0;white-space:nowrap">
                         <div class="tabular-nums" style="font-weight:800;color:${ev.deltaHKD >= 0 ? 'var(--positive)' : 'var(--danger)'}">${formatMoney(ev.deltaHKD, { showSign: true, hideBalance: hide })}</div>
                         <div class="muted tabular-nums">${tr(lang, '結餘', 'Bal')} ${formatMoney(ev.projectedLiquidHKD, { hideBalance: hide })}</div>
                       </div>
@@ -240,9 +240,9 @@ export function renderAnalyticsView(
         ${
           mpfDepositEnabled && assetAlloc.items.length > 0
             ? `<div class="card stack-md">
-                <div class="row-between">
+                <div class="row-between" style="flex-wrap:wrap;gap:6px">
                   <h2 class="section-title">${tr(lang, '總資產配置分佈（流動／定期／股票／MPF）', 'Gross Asset Allocation (Cash / Deposit / Stocks / MPF)')}</h2>
-                  <span class="badge accent tabular-nums">${tr(lang, '總負債', 'Total Debt')} ${formatMoney(nw.totalDebtHKD, { hideBalance: hide })}</span>
+                  <span class="badge ${nw.totalDebtHKD > 0 ? 'danger' : 'positive'} tabular-nums">${tr(lang, '總負債', 'Total Debt')} ${formatMoney(nw.totalDebtHKD, { hideBalance: hide })}</span>
                 </div>
                 ${buildInteractiveDonutSvg(assetAlloc.items, assetAlloc.totalGrossAssetsHKD, hide, lang, tr(lang, '總資產', 'Assets'))}
                 <div class="chart-tooltip-bar" data-chart-tooltip>${tr(
@@ -303,14 +303,17 @@ export function renderAnalyticsView(
                   ${tags
                     .map(
                       (tg) => `
-                    <div class="row-between" style="padding:10px 0;border-bottom:1px solid var(--border-subtle)">
-                      <div>
+                    <div class="row-between" style="padding:10px 0;border-bottom:1px solid var(--border-subtle);gap:8px;flex-wrap:wrap">
+                      <div class="row-gap" style="gap:6px;flex-wrap:wrap">
                         <button type="button" class="btn btn-sm btn-secondary" data-filter-tag="${escapeHtml(tg.tag)}">#${escapeHtml(tg.tag)} (${tg.count}${tr(lang, ' 筆', '')})</button>
-                        ${tg.pendingReimburseHKD > 0 ? `<span class="badge warning" style="margin-left:6px">${tr(lang, '待報銷', 'Pending')} ${formatMoney(tg.pendingReimburseHKD, { hideBalance: hide })}</span>` : ''}
+                        ${tg.pendingReimburseHKD > 0 ? `<span class="badge warning">${tr(lang, '待報銷', 'Pending')} ${formatMoney(tg.pendingReimburseHKD, { hideBalance: hide })}</span>` : ''}
                       </div>
-                      <div class="tabular-nums" style="text-align:right;font-size:13px">
-                        <div>${tr(lang, '支', 'Out')} <strong>${formatMoney(tg.expense, { hideBalance: hide })}</strong> · ${tr(lang, '收', 'In')} <strong>${formatMoney(tg.income, { hideBalance: hide })}</strong></div>
-                        <div class="muted">${tr(lang, '淨額', 'Net')} ${formatMoney(tg.net, { showSign: true, hideBalance: hide })}</div>
+                      <div class="tabular-nums" style="text-align:right;font-size:12.5px;margin-left:auto">
+                        <div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px 8px">
+                          <span style="white-space:nowrap">${tr(lang, '支', 'Out')} <strong>${formatMoney(tg.expense, { hideBalance: hide })}</strong></span>
+                          <span style="white-space:nowrap">${tr(lang, '收', 'In')} <strong>${formatMoney(tg.income, { hideBalance: hide })}</strong></span>
+                        </div>
+                        <div class="muted" style="white-space:nowrap">${tr(lang, '淨額', 'Net')} ${formatMoney(tg.net, { showSign: true, hideBalance: hide })}</div>
                       </div>
                     </div>`
                     )

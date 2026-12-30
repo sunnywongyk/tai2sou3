@@ -80,7 +80,7 @@ export function openApplePayShortcutSheet(ctx: AppContext, initialStep = 1): voi
             <button type="button" class="seg-tab ${triggerMode === 'notification' ? 'active' : ''}" data-ap-mode="notification">${tr(lang, '② 銀行／八達通通知', '2. Bank / Octopus Alert')}</button>
           </div>
           <div class="card stack-sm" style="background:var(--bg-surface-muted);padding:12px">
-            <div class="form-grid-2">
+            <div class="stack-sm">
               <label class="field">
                 <span class="field-label">${tr(lang, '預設付款卡／戶口', 'Default Card / Account')}</span>
                 <select class="select" data-sc-source>

@@ -428,10 +428,10 @@
   .sidebar-footer {
     margin-top: auto;
     padding-top: 12px;
-    border-top: 1px solid rgba(51, 65, 85, 0.6);
-    font-size: 10px;
-    color: #64748b;
-    line-height: 1.5;
+    border-top: 1px solid rgba(148, 163, 184, 0.22);
+    font-size: 11px;
+    color: rgba(226, 232, 240, 0.78);
+    line-height: 1.55;
   }
 
   .top-header .brand-lockup {

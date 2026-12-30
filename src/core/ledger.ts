@@ -1211,7 +1211,11 @@ function restoreFromBaseOrCheckpoint(
   }
   state.holdings = deepClone(snap.holdings || []);
   state.realizedStockPnL = financeMoney(snap.realizedStockPnL);
-  state.totalDividendHKD = 'totalDividendHKD' in snap ? financeMoney(snap.totalDividendHKD) : 0;
+  const baseHoldingsDivHKD = financeMoney(
+    (snap.holdings || []).reduce((sum, h) => sum + Number(h.dividendTotalHKD || 0), 0)
+  );
+  state.totalDividendHKD =
+    'totalDividendHKD' in snap ? financeMoney(snap.totalDividendHKD) : baseHoldingsDivHKD;
 }
 
 /**

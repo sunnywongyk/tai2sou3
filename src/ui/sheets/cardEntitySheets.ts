@@ -662,7 +662,8 @@ export function openEarlySettleInstallmentSheet(ctx: AppContext, planId: string)
 export function openCardAdvisorSheet(
   ctx: AppContext,
   onPickCardToRecord?: (cardId: string, amountOrig: number, currency: string, category: string, merchant: string) => void,
-  prefill?: { amount?: number; currency?: string; category?: string; merchant?: string }
+  prefill?: { amount?: number; currency?: string; category?: string; merchant?: string },
+  onBack?: () => void
 ): void {
   const s = ctx.getState();
   const lang = resolveLanguage(s.generalSettings?.language);
@@ -685,9 +686,15 @@ export function openCardAdvisorSheet(
   const curOpts = getActiveCurrencies(s.enabledCurrencies, initCcy ? [initCcy] : [])
     .map(
       (c) =>
-        `<option value="${c.code}" ${c.code === initCcy ? 'selected' : ''}>${c.code} ${escapeHtml(displayCurrencyName(c.code, c.name, lang))}</option>`
+        `<option value="${c.code}" ${c.code === initCcy ? 'selected' : ''}>${
+          lang === 'en' ? c.code : `${c.code} ${escapeHtml(displayCurrencyName(c.code, c.name, lang))}`
+        }</option>`
     )
     .join('');
+
+  const backHeaderBtnHtml = onBack
+    ? `<button type="button" class="btn btn-sm btn-secondary" data-adv-back style="border-radius:999px;padding:4px 10px;font-size:11.5px">${tr(lang, '返回記帳', 'Back')}</button>`
+    : '';
 
   ctx.openSheet(
     tr(lang, '精明揀卡軍師 · 今餐碌邊張卡？', 'Smart Card Advisor · Best Card'),
@@ -710,8 +717,8 @@ export function openCardAdvisorSheet(
               <select class="select" data-adv-cat>${cats.map((c) => `<option value="${escapeHtml(c)}" ${c === initCat ? 'selected' : ''}>${escapeHtml(displayCategory(c, lang))}</option>`).join('')}</select>
             </label>
             <label class="field">
-              <span class="field-label">${tr(lang, '商戶關鍵字（選填）', 'Merchant Keyword (Optional)')}</span>
-              <input class="input" data-adv-merch placeholder="${tr(lang, '如：百佳、Starbucks、HKTVmall', 'e.g. PARKnSHOP, Starbucks, HKTVmall')}" value="${escapeHtml(initMerch)}" />
+              <span class="field-label">${tr(lang, '商戶關鍵字（選填）', 'Merchant (Optional)')}</span>
+              <input class="input" data-adv-merch placeholder="${tr(lang, '如：百佳、Starbucks', 'e.g. PARKnSHOP, Starbucks')}" value="${escapeHtml(initMerch)}" />
             </label>
           </div>
           <label class="field">
@@ -724,6 +731,19 @@ export function openCardAdvisorSheet(
       </div>
     `,
     (panel) => {
+      if (onBack) {
+        panel.querySelector('[data-adv-back]')?.addEventListener('click', () => onBack());
+        panel.querySelector('[data-sheet-close]')?.addEventListener(
+          'click',
+          (ev) => {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            onBack();
+          },
+          true
+        );
+      }
+
       const amtEl = panel.querySelector<HTMLInputElement>('[data-adv-amt]')!;
       const ccyEl = panel.querySelector<HTMLSelectElement>('[data-adv-ccy]')!;
       const catEl = panel.querySelector<HTMLSelectElement>('[data-adv-cat]')!;
@@ -795,7 +815,8 @@ export function openCardAdvisorSheet(
         el.addEventListener('change', renderRanking);
       });
       renderRanking();
-    }
+    },
+    backHeaderBtnHtml
   );
 }
 
@@ -819,7 +840,10 @@ export function openSortCardsSheet(ctx: AppContext): void {
             <span class="cc-sort-dot ${escapeHtml(c.theme || 'card-indigo')}" aria-hidden="true"></span>
             <div style="min-width:0;flex:1">
               <div style="font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(title)} <span class="muted tabular-nums" style="font-size:11.5px;font-weight:600">•••• ${escapeHtml(c.last4)}</span></div>
-              <div class="muted tabular-nums" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(displayBankName(c.bank, lang))} · ${tr(lang, `還款 ${c.dueDay} 號`, `Due day ${c.dueDay}`)} · ${tr(lang, '結欠', 'Debt')} $${debt.toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</div>
+              <div class="row-between muted tabular-nums" style="font-size:11px;gap:6px;margin-top:2px">
+                <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(displayBankName(c.bank, lang))} · ${tr(lang, `還款 ${c.dueDay} 號`, `Due ${c.dueDay}`)}</span>
+                <strong style="flex-shrink:0;white-space:nowrap;color:var(--text-primary)">$${debt.toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</strong>
+              </div>
             </div>
             <div class="row-gap" style="gap:4px;flex-shrink:0">
               <button type="button" class="icon-btn" style="width:30px;height:30px" data-sort-up aria-label="${tr(lang, '上移', 'Move up')}" ${idx === 0 ? 'disabled' : ''}>${svgIcon('arrowUp', 'xs')}</button>

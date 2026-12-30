@@ -2537,7 +2537,12 @@ export class Tai2Sou3App {
       `;
     }
 
+    if (sidebarEl) {
+      sidebarEl.classList.toggle('hidden', showOnboarding);
+    }
+
     if (bottomNav) {
+      bottomNav.classList.toggle('hidden', showOnboarding);
       const unsyncedAria = tr(lang, '有未同步變更', 'Unsynced changes');
       const analyticsSubTabs = getEnabledAnalyticsSubTabs(this.state);
       const analyticsDots =

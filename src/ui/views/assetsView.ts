@@ -448,7 +448,7 @@ export function renderAssetsView(state: LedgerState): string {
                     <div class="holding-head">
                       <div class="holding-left">
                         <div class="row-gap" style="gap:6px;flex-wrap:wrap">
-                          <span class="badge info">${escapeHtml(info.label)}</span>
+                          <span class="badge info">${escapeHtml(lang === 'en' ? `${info.market} Stocks` : info.label)}</span>
                           <strong style="font-size:14.5px">${escapeHtml(h.name)}</strong>
                           ${dayBadge}${etfBadge}${divBadge}
                         </div>

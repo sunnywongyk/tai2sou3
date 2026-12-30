@@ -59,10 +59,19 @@ export function buildTxFormOptionGroups(
     `${escapeHtml(a.name)}${a.note ? (lang === 'en' ? ` (${escapeHtml(a.note)})` : `（${escapeHtml(a.note)}）`) : ''}`;
   const accCcyTag = (a: LedgerState['accounts'][number]) =>
     isMultiCurrencyAccount(a) ? getAccountCurrencies(a).join('/') : a.currency;
+  const formatAccWithCcy = (a: LedgerState['accounts'][number], extraSuffix = '') => {
+    const ccy = accCcyTag(a);
+    const hasCcyInName = new RegExp(`[\\(（]\\s*${ccy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[\\)）]\\s*$`, 'i').test(
+      a.name.trim()
+    );
+    const suffixParts = [!hasCcyInName ? ccy : '', extraSuffix].filter(Boolean);
+    const suffix = suffixParts.length > 0 ? ` (${escapeHtml(suffixParts.join(' · '))})` : '';
+    return `[${accountTypeTag(a.type, lang)}] ${accLabel(a)}${suffix}`;
+  };
 
   const accOpts = sortedAccounts
     .filter((a) => a.type !== 'loan')
-    .map((a) => `<option value="acc:${escapeHtml(a.id)}">[${accountTypeTag(a.type, lang)}] ${accLabel(a)} (${escapeHtml(accCcyTag(a))})</option>`)
+    .map((a) => `<option value="acc:${escapeHtml(a.id)}">${formatAccWithCcy(a)}</option>`)
     .join('');
 
   const cardTag = tr(lang, '信用卡', 'Card');
@@ -73,7 +82,7 @@ export function buildTxFormOptionGroups(
   const allAccOpts = sortedAccounts
     .map(
       (a) =>
-        `<option value="${escapeHtml(a.id)}">[${accountTypeTag(a.type, lang)}] ${accLabel(a)} (${escapeHtml(accCcyTag(a))}${a.type === 'loan' ? ` · ${tr(lang, '貸款', 'Loan')}` : ''})</option>`
+        `<option value="${escapeHtml(a.id)}">${formatAccWithCcy(a, a.type === 'loan' ? tr(lang, '貸款', 'Loan') : '')}</option>`
     )
     .join('');
 
@@ -90,7 +99,12 @@ export function buildTxFormOptionGroups(
       .join('');
 
   const curOpts = getActiveCurrencies(state.enabledCurrencies, opts.initCurrency ? [opts.initCurrency] : [])
-    .map((c) => `<option value="${c.code}" ${opts.initCurrency === c.code ? 'selected' : ''}>${c.code} ${displayCurrencyName(c.code, c.name, lang)}</option>`)
+    .map(
+      (c) =>
+        `<option value="${c.code}" ${opts.initCurrency === c.code ? 'selected' : ''}>${
+          lang === 'en' ? c.code : `${c.code} ${displayCurrencyName(c.code, c.name, lang)}`
+        }</option>`
+    )
     .join('');
 
   const presetTagChipsHtml =

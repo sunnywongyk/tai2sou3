@@ -11,6 +11,8 @@ export class PopupCalculator {
   private exprEl: HTMLElement | null = null;
   private resEl: HTMLElement | null = null;
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private inputSyncHandler: (() => void) | null = null;
+  private dispatchingInternal = false;
   private suppressClickUntil = 0;
   private pendingInputRaf: number | null = null;
   private backRepeatDelay: number | null = null;
@@ -40,6 +42,40 @@ export class PopupCalculator {
         .replace(/\s*\(Tap for Calculator\)$/i, '') || '';
     this.render();
     this.bindKeyboard();
+    this.bindInputSync();
+  }
+
+  private dispatchTargetEvent(target: HTMLInputElement, type: 'input' | 'change'): void {
+    this.dispatchingInternal = true;
+    try {
+      target.dispatchEvent(new Event(type, { bubbles: true }));
+    } finally {
+      this.dispatchingInternal = false;
+    }
+  }
+
+  private bindInputSync(): void {
+    this.unbindInputSync();
+    if (!this.targetInput) return;
+    const target = this.targetInput;
+    this.inputSyncHandler = () => {
+      if (this.dispatchingInternal || !this.root || this.targetInput !== target) return;
+      const next = String(target.value || '')
+        .trim()
+        .replace(/,/g, '')
+        .replace(/\*/g, '×')
+        .replace(/\//g, '÷');
+      this.expr = next;
+      this.updateScreen();
+    };
+    target.addEventListener('input', this.inputSyncHandler);
+  }
+
+  private unbindInputSync(): void {
+    if (this.targetInput && this.inputSyncHandler) {
+      this.targetInput.removeEventListener('input', this.inputSyncHandler);
+    }
+    this.inputSyncHandler = null;
   }
 
   private clearBackRepeat(): void {
@@ -63,7 +99,7 @@ export class PopupCalculator {
   private scheduleInputDispatch(): void {
     if (!this.targetInput) return;
     if (typeof requestAnimationFrame !== 'function') {
-      this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+      this.dispatchTargetEvent(this.targetInput, 'input');
       return;
     }
     if (this.pendingInputRaf !== null) return;
@@ -71,7 +107,7 @@ export class PopupCalculator {
     this.pendingInputRaf = requestAnimationFrame(() => {
       this.pendingInputRaf = null;
       if (this.targetInput === target) {
-        target.dispatchEvent(new Event('input', { bubbles: true }));
+        this.dispatchTargetEvent(target, 'input');
       }
     });
   }
@@ -79,32 +115,33 @@ export class PopupCalculator {
   close(apply = false): void {
     this.clearBackRepeat();
     this.cancelPendingInputDispatch();
+    this.unbindInputSync();
     if (this.targetInput) {
       if (apply) {
         const trimmed = this.expr.trim();
         if (!trimmed) {
           this.targetInput.value = '';
-          this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
-          this.targetInput.dispatchEvent(new Event('change', { bubbles: true }));
+          this.dispatchTargetEvent(this.targetInput, 'input');
+          this.dispatchTargetEvent(this.targetInput, 'change');
           this.onApply?.(0);
         } else {
           const val = evalSafeAmountExpression(trimmed);
           const valid = Number.isFinite(val) && (this.allowNegative || val >= 0);
           if (valid) {
             this.targetInput.value = String(val);
-            this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
-            this.targetInput.dispatchEvent(new Event('change', { bubbles: true }));
+            this.dispatchTargetEvent(this.targetInput, 'input');
+            this.dispatchTargetEvent(this.targetInput, 'change');
             this.onApply?.(val);
           } else {
             // Never leave an unevaluated expression string behind
             this.targetInput.value = this.originalValue;
-            this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+            this.dispatchTargetEvent(this.targetInput, 'input');
           }
         }
       } else {
         // Cancel / Collapse restores original value cleanly (no lingering raw expression like "100+50")
         this.targetInput.value = this.originalValue;
-        this.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+        this.dispatchTargetEvent(this.targetInput, 'input');
       }
     }
     this.unbindKeyboard();
