@@ -27,6 +27,14 @@ import { renderAnalyticsView } from '../src/ui/views/analyticsView.ts';
 import { renderAssetsView } from '../src/ui/views/assetsView.ts';
 import { renderSettingsView } from '../src/ui/views/settingsView.ts';
 import { renderOnboardingView } from '../src/ui/onboarding.ts';
+import {
+  decideBottomTabAction,
+  evaluateHorizontalSwipe,
+  getEnabledAnalyticsSubTabs,
+  getEnabledAssetsSubTabs,
+  renderSubTabDotsHtml,
+  resolveNextSubTab,
+} from '../src/ui/tabNavHelpers.ts';
 
 describe('v5.6 Pack G — Storage Safety, CSV Live Preview, Sync & Capacitor Lifecycle', () => {
   it('locks storage writes in Safe-Recovery Mode and prevents silent overwrites', async () => {
@@ -566,6 +574,58 @@ describe('v5.6 Pack I — Automated UI View HTML Smoke Tests (zh-HK & en)', () =
     expect(updatedTx.accountRef).toBe('acc:acc_b');
     expect(updatedTx.accountName).toBe('BOCHK');
   });
+
+  it('supports smart bottom-tab re-tap (scroll-top vs cycle with cooldown), sub-tab dots, and horizontal swipe gestures', () => {
+    // Primary switching vs scroll-top vs cooldown vs cycle
+    expect(
+      decideBottomTabAction({ currentTab: 'dashboard', targetTab: 'assets', scrollY: 400, msSinceTabSwitch: 0 })
+    ).toBe('switch-primary');
+    expect(
+      decideBottomTabAction({ currentTab: 'assets', targetTab: 'assets', scrollY: 240, msSinceTabSwitch: 1000 })
+    ).toBe('scroll-top');
+    expect(
+      decideBottomTabAction({ currentTab: 'assets', targetTab: 'assets', scrollY: 20, msSinceTabSwitch: 180 })
+    ).toBe('noop');
+    expect(
+      decideBottomTabAction({ currentTab: 'assets', targetTab: 'assets', scrollY: 20, msSinceTabSwitch: 500 })
+    ).toBe('cycle-subtab');
+    expect(
+      decideBottomTabAction({ currentTab: 'analytics', targetTab: 'analytics', scrollY: 0, msSinceTabSwitch: 500 })
+    ).toBe('cycle-subtab');
+    expect(
+      decideBottomTabAction({ currentTab: 'dashboard', targetTab: 'dashboard', scrollY: 0, msSinceTabSwitch: 500 })
+    ).toBe('noop');
+
+    // Feature-toggle aware sub-tab cycling & non-wrapping swipe bounds
+    const state = createEmptyState();
+    expect(getEnabledAssetsSubTabs(state)).toEqual(['accounts', 'cards', 'stocks']);
+    expect(resolveNextSubTab(getEnabledAssetsSubTabs(state), 'stocks', 1, true)).toBe('accounts');
+    expect(resolveNextSubTab(getEnabledAssetsSubTabs(state), 'stocks', 1, false)).toBeNull();
+    expect(resolveNextSubTab(getEnabledAssetsSubTabs(state), 'accounts', -1, false)).toBeNull();
+
+    state.featureToggles!.stocks = false;
+    expect(getEnabledAssetsSubTabs(state)).toEqual(['accounts', 'cards']);
+    expect(resolveNextSubTab(getEnabledAssetsSubTabs(state), 'cards', 1, true)).toBe('accounts');
+
+    state.featureToggles!.budget = false;
+    state.featureToggles!.tags = false;
+    expect(getEnabledAnalyticsSubTabs(state)).toEqual(['breakdown', 'trend']);
+
+    // Horizontal swipe evaluation
+    expect(evaluateHorizontalSwipe({ dx: -80, dy: 12, durationMs: 220 })).toBe(1);
+    expect(evaluateHorizontalSwipe({ dx: 85, dy: -18, durationMs: 260 })).toBe(-1);
+    expect(evaluateHorizontalSwipe({ dx: -30, dy: 5, durationMs: 180 })).toBe(0); // too short
+    expect(evaluateHorizontalSwipe({ dx: -70, dy: 65, durationMs: 200 })).toBe(0); // diagonal scroll
+    expect(evaluateHorizontalSwipe({ dx: -90, dy: 5, durationMs: 900 })).toBe(0); // too slow
+
+    // Sub-tab indicator dots
+    const dotsHtml = renderSubTabDotsHtml(3, 1);
+    expect(dotsHtml).toContain('nav-sub-dots');
+    expect(dotsHtml.match(/<i class="nav-sub-dot/g)?.length).toBe(3);
+    expect(dotsHtml.match(/nav-sub-dot active/g)?.length).toBe(1);
+    expect(renderSubTabDotsHtml(1, 0)).toBe('');
+  });
 });
+
 
 

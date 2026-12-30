@@ -70,6 +70,14 @@ import { computeCardRebate, computeNextDueDateISO } from '../core/cards.ts';
 import { renderAssetsView } from './views/assetsView.ts';
 import { renderSettingsView } from './views/settingsView.ts';
 import { SheetManager, type AppContext } from './sheets/sheetManager.ts';
+import {
+  decideBottomTabAction,
+  evaluateHorizontalSwipe,
+  getEnabledAnalyticsSubTabs,
+  getEnabledAssetsSubTabs,
+  renderSubTabDotsHtml,
+  resolveNextSubTab,
+} from './tabNavHelpers.ts';
 
 interface BeforeInstallPromptEventLike extends Event {
   prompt(): Promise<void>;
@@ -117,6 +125,8 @@ export class Tai2Sou3App {
   private isLocked = false;
   private lastActivityMs = Date.now();
   private hiddenSinceMs: number | null = null;
+  private lastPrimaryTabSwitchMs = 0;
+  private pendingSubTabAnim: 'next' | 'prev' | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -785,6 +795,89 @@ export class Tai2Sou3App {
     this.root.addEventListener('change', (e) => void this.handleRootChange(e));
     this.root.addEventListener('submit', (e) => void this.handleRootSubmit(e));
     this.root.addEventListener('mouseover', (e) => this.handleChartHover(e));
+
+    // Horizontal swipe gesture on Assets & Analytics views to switch sub-tabs (safely skips scrollable tables/charts)
+    let swipeStart: { x: number; y: number; t: number } | null = null;
+    const isInsideHorizontalScroller = (startEl: HTMLElement | null, boundary: HTMLElement): boolean => {
+      let cur: HTMLElement | null = startEl;
+      while (cur && cur !== boundary) {
+        if (cur.scrollWidth > cur.clientWidth + 6) {
+          const ox = window.getComputedStyle(cur).overflowX;
+          if (ox === 'auto' || ox === 'scroll') return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    this.root.addEventListener(
+      'touchstart',
+      (e: TouchEvent) => {
+        swipeStart = null;
+        if (e.touches.length !== 1) return;
+        if (this.isLocked || this.sheets.isOpen() || this.calc.isOpen() || !this.state.onboardingCompleted) return;
+        if (this.state.activeTab !== 'assets' && this.state.activeTab !== 'analytics') return;
+        const target = e.target as HTMLElement | null;
+        const mainEl = this.root.querySelector<HTMLElement>('[data-shell-main]');
+        if (!target || !mainEl || !mainEl.contains(target)) return;
+        if (target.closest('input, textarea, select, [contenteditable="true"], .seg-tabs')) return;
+        if (isInsideHorizontalScroller(target, mainEl)) return;
+        const touch = e.touches[0];
+        swipeStart = { x: touch.clientX, y: touch.clientY, t: Date.now() };
+      },
+      { passive: true }
+    );
+
+    this.root.addEventListener(
+      'touchend',
+      (e: TouchEvent) => {
+        if (!swipeStart || e.changedTouches.length !== 1) {
+          swipeStart = null;
+          return;
+        }
+        const start = swipeStart;
+        swipeStart = null;
+        if (this.isLocked || this.sheets.isOpen() || this.calc.isOpen()) return;
+        const tab = this.state.activeTab;
+        if (tab !== 'assets' && tab !== 'analytics') return;
+        const touch = e.changedTouches[0];
+        const dir = evaluateHorizontalSwipe({
+          dx: touch.clientX - start.x,
+          dy: touch.clientY - start.y,
+          durationMs: Date.now() - start.t,
+        });
+        if (dir !== 0) {
+          this.stepSubTab(tab, dir, false);
+        }
+      },
+      { passive: true }
+    );
+
+    this.root.addEventListener(
+      'touchcancel',
+      () => {
+        swipeStart = null;
+      },
+      { passive: true }
+    );
+  }
+
+  private stepSubTab(tab: 'assets' | 'analytics', direction: 1 | -1, wrap: boolean): boolean {
+    if (tab === 'assets') {
+      const list = getEnabledAssetsSubTabs(this.state);
+      const next = resolveNextSubTab(list, this.state.assetsSubTab, direction, wrap);
+      if (!next) return false;
+      this.state.assetsSubTab = next;
+    } else {
+      const list = getEnabledAnalyticsSubTabs(this.state);
+      const next = resolveNextSubTab(list, this.state.analyticsSubTab, direction, wrap);
+      if (!next) return false;
+      this.state.analyticsSubTab = next;
+    }
+    this.pendingSubTabAnim = direction > 0 ? 'next' : 'prev';
+    triggerHapticLight();
+    this.render(true);
+    return true;
   }
 
   private handleChartHover(e: Event): void {
@@ -973,8 +1066,22 @@ export class Tai2Sou3App {
 
     const gotoTab = target.closest<HTMLElement>('[data-goto-tab]')?.dataset.gotoTab as PrimaryTab | undefined;
     if (gotoTab) {
-      this.state.activeTab = gotoTab;
-      this.render(true);
+      const scrollY = window.scrollY || document.documentElement.scrollTop || 0;
+      const action = decideBottomTabAction({
+        currentTab: this.state.activeTab,
+        targetTab: gotoTab,
+        scrollY,
+        msSinceTabSwitch: Date.now() - this.lastPrimaryTabSwitchMs,
+      });
+      if (action === 'switch-primary') {
+        this.state.activeTab = gotoTab;
+        this.lastPrimaryTabSwitchMs = Date.now();
+        this.render(true);
+      } else if (action === 'scroll-top') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (action === 'cycle-subtab' && (gotoTab === 'assets' || gotoTab === 'analytics')) {
+        this.stepSubTab(gotoTab, 1, true);
+      }
       return;
     }
 
@@ -2282,17 +2389,33 @@ export class Tai2Sou3App {
 
     if (bottomNav) {
       const unsyncedAria = tr(lang, '有未同步變更', 'Unsynced changes');
+      const analyticsSubTabs = getEnabledAnalyticsSubTabs(this.state);
+      const analyticsDots =
+        tab === 'analytics'
+          ? renderSubTabDotsHtml(analyticsSubTabs.length, Math.max(0, analyticsSubTabs.indexOf(this.state.analyticsSubTab)))
+          : '';
+      const assetsSubTabs = getEnabledAssetsSubTabs(this.state);
+      const assetsDots =
+        tab === 'assets'
+          ? renderSubTabDotsHtml(assetsSubTabs.length, Math.max(0, assetsSubTabs.indexOf(this.state.assetsSubTab)))
+          : '';
       bottomNav.innerHTML = `
         <button type="button" class="nav-item ${tab === 'dashboard' ? 'active' : ''}" data-goto-tab="dashboard" aria-label="${tr(lang, '總覽與流水', 'Home & Ledger')}">${iconHome}<span>${escapeHtml(t(lang, 'navDashboard'))}</span></button>
-        <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="${tr(lang, '報表與預算', 'Reports & Budget')}">${iconAnalytics}<span>${escapeHtml(t(lang, 'navAnalytics'))}</span></button>
+        <button type="button" class="nav-item ${tab === 'analytics' ? 'active' : ''}" data-goto-tab="analytics" aria-label="${tr(lang, '報表與預算', 'Reports & Budget')}">${iconAnalytics}<span>${escapeHtml(t(lang, 'navAnalytics'))}</span>${analyticsDots}</button>
         <button type="button" class="nav-fab" data-action="open-add-tx" aria-label="${tr(lang, '新增記帳', 'Quick Record')}">+</button>
-        <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="${tr(lang, '資產與卡股', 'Assets, Cards & Stocks')}">${iconAssets}<span>${escapeHtml(t(lang, 'navAssets'))}</span></button>
-        <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="${tr(lang, '設定與安全', 'Settings & Security')}" style="position:relative">${iconSettings}<span>${escapeHtml(t(lang, 'navSettings'))}</span>${showSyncDot ? `<span class="nav-dot-badge" aria-label="${unsyncedAria}"></span>` : ''}</button>
+        <button type="button" class="nav-item ${tab === 'assets' ? 'active' : ''}" data-goto-tab="assets" aria-label="${tr(lang, '資產與卡股', 'Assets, Cards & Stocks')}">${iconAssets}<span>${escapeHtml(t(lang, 'navAssets'))}</span>${assetsDots}</button>
+        <button type="button" class="nav-item ${tab === 'settings' ? 'active' : ''}" data-goto-tab="settings" aria-label="${tr(lang, '設定與安全', 'Settings & Security')}">${iconSettings}<span>${escapeHtml(t(lang, 'navSettings'))}</span>${showSyncDot ? `<span class="nav-dot-badge" aria-label="${unsyncedAria}"></span>` : ''}</button>
       `;
     }
 
     if (mainEl) {
       mainEl.innerHTML = `${safeRecoveryBanner}${swUpdateBanner}${mainHtml}`;
+      if (this.pendingSubTabAnim) {
+        const cls = this.pendingSubTabAnim === 'next' ? 'subtab-enter-next' : 'subtab-enter-prev';
+        const firstBlock = mainEl.lastElementChild as HTMLElement | null;
+        firstBlock?.classList.add(cls);
+        this.pendingSubTabAnim = null;
+      }
       if (lang === 'en') {
         localizeElementTreeForEnglish(mainEl);
       }
