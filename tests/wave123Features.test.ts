@@ -366,7 +366,7 @@ describe('Wave 3: 18 Modular Feature Toggles, Unsynced Counter & Receipt Attachm
 
     // Legacy state missing v5 toggles gets defaults backfilled
     const hydrated = hydrateAndMigrateState(JSON.stringify({ accounts: [], transactions: [], featureToggles: { stocks: false } }));
-    expect(hydrated.appVersion).toBe('5.0.0 PWA');
+    expect(hydrated.appVersion).toBe('5.7.0 PWA');
     expect(hydrated.featureToggles.stocks).toBe(false);
     expect(hydrated.featureToggles.cardAdvisor).toBe(true);
     expect(hydrated.featureToggles.splitCategory).toBe(true);

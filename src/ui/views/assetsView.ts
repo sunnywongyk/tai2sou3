@@ -536,7 +536,7 @@ export function renderAssetsView(state: LedgerState): string {
           ${assetTabs
             .map(
               ([k, label]) =>
-                `<button type="button" class="seg-tab ${sub === k ? 'active' : ''}" data-assets-tab="${k}">${escapeHtml(label)}</button>`
+                `<button type="button" role="tab" aria-selected="${sub === k ? 'true' : 'false'}" class="seg-tab ${sub === k ? 'active' : ''}" data-assets-tab="${k}">${escapeHtml(label)}</button>`
             )
             .join('')}
         </div>

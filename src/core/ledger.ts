@@ -12,12 +12,14 @@ import {
   createUniqueId,
   deepClone,
   financeMoney,
+  formatCrossFxQuote,
   getCurrencyRate,
   getLocalDateStr,
   safeDateISO,
 } from './money.ts';
 import { DEFAULT_BROKERS, evaluateHoldingPnL, getTickerInfo, normalizeTicker } from './stocks.ts';
 import { computeCardRebate } from './cards.ts';
+import { APP_VERSION } from './version.ts';
 
 const LEGACY_V57_EXPENSE_CATEGORIES: Record<string, string[]> = {
   飲食: ['早餐', '午餐', '晚餐', '咖啡茶飲', '外賣', '買餸'],
@@ -160,7 +162,7 @@ export function createEmptyState(): LedgerState {
   const nowIso = new Date().toISOString();
   return {
     schemaVersion: 6,
-    appVersion: '5.0.0 PWA',
+    appVersion: APP_VERSION,
     activeTab: 'dashboard',
     assetsSubTab: 'accounts',
     analyticsSubTab: 'budget',
@@ -532,7 +534,7 @@ export function hydrateAndMigrateState(rawJson: string): LedgerState {
     ...base,
     ...payload,
     schemaVersion: 6,
-    appVersion: '5.0.0 PWA',
+    appVersion: APP_VERSION,
     activeTab: ['dashboard', 'analytics', 'assets', 'settings'].includes(payload?.activeTab)
       ? payload.activeTab
       : 'dashboard',
@@ -1364,7 +1366,7 @@ export interface EditTransactionPatch {
   reconciled?: boolean;
   reimbursable?: boolean;
   reimbursed?: boolean;
-  // Transfer / Stock / Loan editable fields
+  // Transfer / Repay / Cashout / Stock / Loan editable fields
   fromAccountId?: string;
   toAccountId?: string;
   fromCurrency?: string;
@@ -1372,6 +1374,11 @@ export interface EditTransactionPatch {
   fromAmount?: number;
   toAmount?: number;
   loanInterestHKD?: number;
+  cardId?: string;
+  destinationAccountId?: string;
+  feeHKD?: number;
+  stockAccountId?: string;
+  accountCurrency?: string;
   shares?: number;
   price?: number;
   feeOrig?: number;
@@ -1564,12 +1571,37 @@ export function editTransaction(
     }
     tx.amountHKD = newAmt;
   } else if (tx.type === 'cashout') {
-    const fee = financeMoney(tx.feeHKD || 0);
+    const nextCardId = (
+      patch.cardId ??
+      tx.cardId ??
+      (String(tx.accountRef || '').startsWith('card:') ? String(tx.accountRef).slice(5) : '')
+    ).trim();
+    const nextDestId = (patch.destinationAccountId ?? tx.destinationAccountId ?? tx.bankId ?? tx.walletId ?? '').trim();
+    const card = state.creditCards.find((c) => c.id === nextCardId);
+    const dest = state.accounts.find((a) => a.id === nextDestId);
+    if (!card || !dest || dest.type === 'loan') {
+      Object.assign(state, backup);
+      return { ok: false, error: '套現金額、信用卡或入帳戶口無效' };
+    }
+    const fee = patch.feeHKD != null ? financeMoney(patch.feeHKD) : financeMoney(tx.feeHKD || 0);
+    if (fee < 0) {
+      Object.assign(state, backup);
+      return { ok: false, error: '套現手續費不可為負數' };
+    }
     if (!(newAmt > fee + 0.005)) {
       Object.assign(state, backup);
       return { ok: false, error: `套現金額必須大於手續費（$${fee.toFixed(2)}）` };
     }
-    if (patch.amountHKD != null) tx.destinationAmount = null;
+    const destChanged = nextDestId !== (tx.destinationAccountId || tx.bankId || tx.walletId || '');
+    tx.cardId = card.id;
+    tx.accountRef = `card:${card.id}`;
+    tx.accountName = card.name;
+    tx.destinationAccountId = dest.id;
+    tx.feeHKD = fee;
+    if (patch.amountHKD != null || patch.feeHKD != null || destChanged) {
+      tx.destinationAmount = null;
+      if (destChanged) tx.accountCurrency = undefined;
+    }
     tx.amountHKD = newAmt;
     tx.netCashAmt = financeMoney(newAmt - fee);
   } else if (tx.type === 'transfer') {
@@ -1633,17 +1665,28 @@ export function editTransaction(
     }
     tx.amountHKD = newAmt;
 
+    const isAutoFxNote = /^(實際匯率：|Actual FX: )/.test(String(tx.note || '').trim());
     if (nextFromCcy === nextToCcy) {
       tx.toAmount = null;
       tx.impliedFxRate = null;
+      if (isAutoFxNote) tx.note = '';
     } else if (patch.toAmount != null && patch.toAmount > 0) {
       tx.toAmount = financeMoney(patch.toAmount);
-      if (tx.fromAmount && tx.fromAmount > 0) {
-        tx.impliedFxRate = Number((tx.toAmount / tx.fromAmount).toFixed(6));
+      const effFromAmt =
+        tx.fromAmount && tx.fromAmount > 0
+          ? tx.fromAmount
+          : financeMoney(newAmt / (getCurrencyRate(nextFromCcy, state.fxRates, state.fxManualOverrides) || 1));
+      if (effFromAmt > 0) {
+        const quote = formatCrossFxQuote(nextFromCcy, effFromAmt, nextToCcy, tx.toAmount);
+        tx.impliedFxRate = quote.rate;
+        if ((!tx.note || isAutoFxNote) && quote.text) {
+          tx.note = state.generalSettings.language === 'en' ? `Actual FX: ${quote.text}` : `實際匯率：${quote.text}`;
+        }
       }
     } else if (patch.amountHKD != null || patch.fromAmount != null || accountsOrCcyChanged) {
       tx.toAmount = null;
       tx.impliedFxRate = null;
+      if (isAutoFxNote) tx.note = '';
     }
 
     if (toAcc.type === 'loan') {
@@ -1656,13 +1699,57 @@ export function editTransaction(
       tx.loanPrincipalHKD = undefined;
     }
   } else if (tx.type === 'repay') {
+    const prevFromId = tx.fromAccountId || (tx.accountRef?.startsWith('acc:') ? tx.accountRef.slice(4) : '');
+    const nextFromId = (patch.fromAccountId ?? prevFromId).trim();
+    const nextCardId = (patch.cardId ?? tx.cardId ?? '').trim();
+    const fromAcc = state.accounts.find((a) => a.id === nextFromId);
+    const card = state.creditCards.find((c) => c.id === nextCardId);
+    if (!fromAcc || fromAcc.type === 'loan' || !card) {
+      Object.assign(state, backup);
+      return { ok: false, error: '還款金額、扣款戶口或信用卡無效' };
+    }
     if (!(newAmt > 0)) {
       Object.assign(state, backup);
       return { ok: false, error: '還款金額必須大於零' };
     }
-    if (patch.amountHKD != null) tx.fromAmount = null;
+    const fromChanged = nextFromId !== prevFromId;
+    tx.fromAccountId = fromAcc.id;
+    tx.accountRef = `acc:${fromAcc.id}`;
+    tx.accountName = fromAcc.name;
+    tx.cardId = card.id;
+    if (patch.amountHKD != null || fromChanged) {
+      tx.fromAmount = null;
+      if (fromChanged) {
+        tx.fromCurrency = undefined;
+        tx.accountCurrency = undefined;
+        tx.accountFxRate = undefined;
+      }
+    }
     tx.amountHKD = newAmt;
   } else if (tx.type === 'stock') {
+    const prevAccId = String(tx.accountId || (tx.accountRef?.startsWith('acc:') ? tx.accountRef.slice(4) : '')).trim();
+    const nextAccId = patch.stockAccountId !== undefined ? patch.stockAccountId.trim() : prevAccId;
+    const accChanged = nextAccId !== prevAccId;
+    if (accChanged) {
+      const nextAcc = state.accounts.find((a) => a.id === nextAccId);
+      if (!nextAcc || nextAcc.type === 'loan') {
+        Object.assign(state, backup);
+        return { ok: false, error: '請選擇有效的非貸款戶口' };
+      }
+      tx.accountId = nextAcc.id;
+      tx.accountRef = `acc:${nextAcc.id}`;
+      tx.accountName = nextAcc.name;
+      tx.accountCurrency = patch.accountCurrency ? patch.accountCurrency.trim().toUpperCase() : undefined;
+      tx.accountAmount = null;
+      tx.accountFxRate = undefined;
+    } else if (patch.accountCurrency !== undefined) {
+      const cleanCcy = patch.accountCurrency.trim().toUpperCase() || undefined;
+      if (cleanCcy !== tx.accountCurrency) {
+        tx.accountCurrency = cleanCcy;
+        tx.accountAmount = null;
+        tx.accountFxRate = undefined;
+      }
+    }
     const stockChanged = patch.shares != null || patch.price != null || patch.feeOrig != null;
     if (patch.shares != null && patch.shares > 0) tx.shares = Number(patch.shares);
     if (patch.price != null && patch.price > 0) tx.price = Number(patch.price);
@@ -1834,6 +1921,63 @@ export function recordDailyNetWorthPoint(state: LedgerState, dateISO = getLocalD
   if (state.netWorthHistory.length > 365) {
     state.netWorthHistory = state.netWorthHistory.slice(-365);
   }
+}
+
+/**
+ * Recalibrates historical netWorthHistory points from the event-sourced finance engine in a single O(N) forward pass,
+ * preserving exact balances at every historical snapshot date and month-end after backdated edits.
+ */
+export function recalibrateNetWorthHistory(state: LedgerState, todayISO = getLocalDateStr()): { points: number } {
+  ensureFinanceEngine(state);
+  const engineTxs = state.transactions
+    .filter((tx) => tx._financeEngineVersion === 1 && !tx._nonFinancial)
+    .sort((a, b) => {
+      const cmp = String(a.date || '').localeCompare(String(b.date || ''));
+      if (cmp !== 0) return cmp;
+      return Number(a._financeSeq || 0) - Number(b._financeSeq || 0);
+    });
+
+  const dateSet = new Set<string>([todayISO]);
+  for (const pt of state.netWorthHistory || []) {
+    if (pt?.date && pt.date <= todayISO) dateSet.add(pt.date);
+  }
+  for (const tx of engineTxs) {
+    const d = String(tx.date || '').slice(0, 10);
+    if (d && d <= todayISO) {
+      // Include month-end or tx date for each active month so multi-month curves stay rich
+      const [y, m] = d.split('-').map(Number);
+      if (y && m) {
+        const lastDay = new Date(y, m, 0).getDate();
+        const monthEnd = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+        dateSet.add(monthEnd <= todayISO ? monthEnd : todayISO);
+      }
+    }
+  }
+  const targetDates = Array.from(dateSet).sort((a, b) => a.localeCompare(b)).slice(-365);
+  const sim = deepClone(state);
+  restoreFromBaseOrCheckpoint(sim, sim.financeEngine.base);
+
+  const rebuiltPoints: LedgerState['netWorthHistory'] = [];
+  let txIdx = 0;
+  for (const d of targetDates) {
+    while (txIdx < engineTxs.length && String(engineTxs[txIdx].date || '').slice(0, 10) <= d) {
+      applyFinanceEvent(sim, deepClone(engineTxs[txIdx]), engineTxs.slice(0, txIdx));
+      txIdx++;
+    }
+    const nw = computeNetWorthSummary(sim);
+    rebuiltPoints.push({
+      date: d,
+      netWorthHKD: nw.netWorthHKD,
+      liquidHKD: nw.liquidHKD,
+      depositHKD: nw.depositHKD,
+      mpfHKD: nw.mpfHKD,
+      stockHKD: nw.stockHKD,
+      debtHKD: nw.totalDebtHKD,
+    });
+  }
+
+  state.netWorthHistory = rebuiltPoints;
+  return { points: rebuiltPoints.length };
 }
 
 export function settleInstallmentPlanEarly(

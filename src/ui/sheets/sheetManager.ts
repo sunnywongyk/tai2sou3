@@ -132,10 +132,69 @@ export class SheetManager {
     // Accessible Focus Trap: focus the dialog container itself (WAI-ARIA Dialog pattern)
     // so iOS/Android never auto-opens the virtual keyboard or native <select> picker on sheet open.
     const panel = backdrop.querySelector<HTMLElement>('.sheet-panel');
+    const sheetBody = backdrop.querySelector<HTMLElement>('.sheet-body');
     const getFocusable = () =>
       Array.from(panel?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) || []).filter(
         (el) => el.offsetParent !== null
       );
+
+    // Mobile Pull-to-Dismiss gesture on grab handle / header (or top of body when scrollTop === 0)
+    if (panel) {
+      let dragStartY = 0;
+      let dragStartX = 0;
+      let dragActive = false;
+      let lastDy = 0;
+
+      panel.addEventListener(
+        'touchstart',
+        (e: TouchEvent) => {
+          dragActive = false;
+          lastDy = 0;
+          if (e.touches.length !== 1) return;
+          const target = e.target as HTMLElement | null;
+          if (!target) return;
+          const onHandleOrHeader = Boolean(target.closest('.sheet-grab-wrap, .sheet-header'));
+          const atBodyTop = !sheetBody || sheetBody.scrollTop <= 1;
+          if (!onHandleOrHeader && (!atBodyTop || target.closest('input, select, textarea, button'))) return;
+          if (onHandleOrHeader && target.closest('button')) return;
+          dragStartY = e.touches[0].clientY;
+          dragStartX = e.touches[0].clientX;
+          dragActive = true;
+        },
+        { passive: true }
+      );
+
+      panel.addEventListener(
+        'touchmove',
+        (e: TouchEvent) => {
+          if (!dragActive || e.touches.length !== 1) return;
+          const dy = e.touches[0].clientY - dragStartY;
+          const dx = e.touches[0].clientX - dragStartX;
+          if (dy <= 0 || Math.abs(dx) > dy * 0.85) {
+            if (lastDy === 0) dragActive = false;
+            return;
+          }
+          lastDy = dy;
+          panel.style.transition = 'none';
+          panel.style.transform = `translateY(${Math.min(dy, 260)}px)`;
+        },
+        { passive: true }
+      );
+
+      const finishDrag = () => {
+        if (!dragActive) return;
+        dragActive = false;
+        if (lastDy >= 84) {
+          this.close();
+        } else {
+          panel.style.transition = 'transform 180ms ease';
+          panel.style.transform = '';
+        }
+        lastDy = 0;
+      };
+      panel.addEventListener('touchend', finishDrag, { passive: true });
+      panel.addEventListener('touchcancel', finishDrag, { passive: true });
+    }
 
     panel?.focus({ preventScroll: true });
     queueMicrotask(() => {

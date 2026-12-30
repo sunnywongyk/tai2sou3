@@ -277,7 +277,10 @@ export function renderAnalyticsView(
           <div class="chart-tooltip-bar" data-chart-tooltip>${tr(lang, '點擊柱狀圖查看該月收支與儲蓄率', 'Tap a bar to view monthly income, spend & savings rate')}</div>
         </div>
         <div class="card stack-md">
-          <h2 class="section-title">${tr(lang, '淨資產歷史走勢曲線', 'Net Worth Growth Curve')}</h2>
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <h2 class="section-title">${tr(lang, '淨資產歷史走勢曲線', 'Net Worth Growth Curve')}</h2>
+            <button type="button" class="btn btn-sm btn-secondary" data-action="recalibrate-networth-history" title="${tr(lang, '根據最新交易紀錄重算歷史淨資產走勢', 'Recalibrate historical curve from ledger transactions')}">${svgIcon('refresh', 'xs')}<span>${tr(lang, '校準曲線', 'Recalibrate')}</span></button>
+          </div>
           ${buildNetWorthCurveSvg(state.netWorthHistory, hide, lang)}
           <div class="muted">${tr(lang, `系統每日自動記錄淨資產快照（現存 ${state.netWorthHistory.length} 個紀錄點）。`, `Daily net worth snapshots recorded automatically (${state.netWorthHistory.length} points).`)}</div>
         </div>
@@ -399,7 +402,7 @@ export function renderAnalyticsView(
           ${analyticsTabs
             .map(
               ([k, label]) =>
-                `<button type="button" class="seg-tab ${tab === k ? 'active' : ''}" data-analytics-tab="${k}">${label}</button>`
+                `<button type="button" role="tab" aria-selected="${tab === k ? 'true' : 'false'}" class="seg-tab ${tab === k ? 'active' : ''}" data-analytics-tab="${k}">${label}</button>`
             )
             .join('')}
         </div>

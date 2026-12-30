@@ -20,6 +20,7 @@ import {
   manualStatementRollover,
   pruneExpiredDeletedTransactions,
   rebuildFinanceState,
+  recalibrateNetWorthHistory,
   restoreDeletedTransaction,
 } from '../core/ledger.ts';
 import { processDueCardStatements, processDueSchedules } from '../core/recurring.ts';
@@ -69,6 +70,7 @@ import { renderAnalyticsView } from './views/analyticsView.ts';
 import { computeCardRebate, computeNextDueDateISO } from '../core/cards.ts';
 import { renderAssetsView } from './views/assetsView.ts';
 import { renderSettingsView } from './views/settingsView.ts';
+import { APP_SEMVER, APP_VERSION } from '../core/version.ts';
 import { SheetManager, type AppContext } from './sheets/sheetManager.ts';
 import {
   decideBottomTabAction,
@@ -149,7 +151,7 @@ export class Tai2Sou3App {
     try {
       const activeTab = this.state.activeTab;
       this.state = hydrateAndMigrateState(fresh.raw);
-      this.state.appVersion = '5.7.0 PWA';
+      this.state.appVersion = APP_VERSION;
       this.state.activeTab = activeTab;
       rebuildFinanceState(this.state);
       this.storage.unlockWrites();
@@ -233,7 +235,7 @@ export class Tai2Sou3App {
     if (loaded.raw) {
       try {
         this.state = hydrateAndMigrateState(loaded.raw);
-        this.state.appVersion = '5.7.0 PWA';
+        this.state.appVersion = APP_VERSION;
         rebuildFinanceState(this.state);
         if (loaded.source === 'legacy-ls') {
           await this.storage.save(this.state, { snapshotReason: '由 v3.0 localStorage 升級遷移' });
@@ -795,6 +797,7 @@ export class Tai2Sou3App {
     this.root.addEventListener('change', (e) => void this.handleRootChange(e));
     this.root.addEventListener('submit', (e) => void this.handleRootSubmit(e));
     this.root.addEventListener('mouseover', (e) => this.handleChartHover(e));
+    this.root.addEventListener('click', (e) => this.handleChartHover(e));
 
     // Horizontal swipe gesture on Assets & Analytics views to switch sub-tabs (safely skips scrollable tables/charts)
     let swipeStart: { x: number; y: number; t: number } | null = null;
@@ -1136,7 +1139,14 @@ export class Tai2Sou3App {
     if (smartFilterAttr) {
       this.smartFilter = this.smartFilter === smartFilterAttr ? 'all' : smartFilterAttr;
       this.pageSize = 60;
-      this.render();
+      if (this.txViewMode === 'list' && this.root.querySelector('[data-tx-feed-container]')) {
+        this.root.querySelectorAll<HTMLElement>('[data-smart-filter]').forEach((el) => {
+          el.classList.toggle('active', el.dataset.smartFilter === this.smartFilter);
+        });
+        this.updateDashboardTxFeedOnly();
+      } else {
+        this.render();
+      }
       return;
     }
 
@@ -1144,14 +1154,28 @@ export class Tai2Sou3App {
     if (typeFilter) {
       this.state.txTypeFilter = typeFilter;
       this.pageSize = 60;
-      this.render();
+      if (this.txViewMode === 'list' && this.root.querySelector('[data-tx-feed-container]')) {
+        this.root.querySelectorAll<HTMLElement>('[data-type-filter]').forEach((el) => {
+          el.classList.toggle('active', el.dataset.typeFilter === this.state.txTypeFilter);
+        });
+        this.updateDashboardTxFeedOnly();
+      } else {
+        this.render();
+      }
       return;
     }
 
     const recFilter = target.closest<HTMLElement>('[data-reconcile-filter]')?.dataset.reconcileFilter as LedgerState['txReconcileFilter'] | undefined;
     if (recFilter) {
       this.state.txReconcileFilter = recFilter;
-      this.render();
+      if (this.txViewMode === 'list' && this.root.querySelector('[data-tx-feed-container]')) {
+        this.root.querySelectorAll<HTMLElement>('[data-reconcile-filter]').forEach((el) => {
+          el.classList.toggle('active', el.dataset.reconcileFilter === this.state.txReconcileFilter);
+        });
+        this.updateDashboardTxFeedOnly();
+      } else {
+        this.render();
+      }
       return;
     }
 
@@ -1706,7 +1730,7 @@ export class Tai2Sou3App {
             this.storage.unlockWrites();
             this.stateLoadError = false;
             this.state = createEmptyState();
-            this.state.appVersion = '5.7.0 PWA';
+            this.state.appVersion = APP_VERSION;
             await this.persist('由安全恢復模式重設全新帳本', true);
             this.render(true);
             this.showToast(tr(lang, '已解除寫入保護並建立全新帳本', 'Write protection unlocked — started fresh ledger'));
@@ -1778,7 +1802,7 @@ export class Tai2Sou3App {
         this.stateLoadError = false;
         this.state = buildHongKongDemoState();
         this.state.generalSettings.language = prevLang;
-        this.state.appVersion = '5.7.0 PWA';
+        this.state.appVersion = APP_VERSION;
         await this.persist('載入香港示範帳本');
         this.render(true);
         this.showToast('已載入香港全能示範帳本（含定期、MPF、拆單與港美股）');
@@ -1997,6 +2021,21 @@ export class Tai2Sou3App {
       case 'lock-now':
         this.lockApp();
         break;
+      case 'recalibrate-networth-history': {
+        const lang = resolveLanguage(this.state.generalSettings.language);
+        const res = recalibrateNetWorthHistory(this.state);
+        triggerHapticLight();
+        await this.persist();
+        this.render();
+        this.showToast(
+          tr(
+            lang,
+            `已根據最新交易重算歷史淨資產走勢（共 ${res.points} 個紀錄點）`,
+            `Recalibrated historical net worth curve (${res.points} points)`
+          )
+        );
+        break;
+      }
       case 'export-encrypted-vault':
         (await this.loadSettingsSheets()).openExportEncryptedVaultSheet(this.ctx, false);
         break;
@@ -2120,7 +2159,7 @@ export class Tai2Sou3App {
         this.storage.unlockWrites();
         this.stateLoadError = false;
         this.state = hydrateAndMigrateState(snap.payload);
-        this.state.appVersion = '5.7.0 PWA';
+        this.state.appVersion = APP_VERSION;
         rebuildFinanceState(this.state);
         await this.persist(undefined, true);
         this.render(true);
@@ -2345,7 +2384,7 @@ export class Tai2Sou3App {
     if (bottomNav) bottomNav.setAttribute('aria-label', tr(lang, '手機底部導覽', 'Mobile bottom navigation'));
 
     if (sidebarTitle) sidebarTitle.textContent = t(lang, 'brandTitle');
-    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v5.7.0`;
+    if (sidebarSub) sidebarSub.textContent = `${t(lang, 'brandSub')} · v${APP_SEMVER}`;
     if (sidebarCta) sidebarCta.textContent = t(lang, 'quickAdd');
     if (sidebarFooter) {
       sidebarFooter.innerHTML = `

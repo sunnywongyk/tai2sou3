@@ -10,31 +10,38 @@ interface PinGuardState {
 }
 
 function loadPinGuard(): PinGuardState {
-  try {
-    const raw =
-      (typeof localStorage !== 'undefined' ? localStorage.getItem(PIN_GUARD_KEY) : null) ||
-      (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(PIN_GUARD_KEY) : null);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<PinGuardState>;
-      return {
-        failedAttempts: Math.max(0, Number(parsed.failedAttempts || 0)),
-        lockoutUntil: Math.max(0, Number(parsed.lockoutUntil || 0)),
-      };
+  const readFrom = (store: Storage | undefined): PinGuardState => {
+    try {
+      const raw = store?.getItem(PIN_GUARD_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<PinGuardState>;
+        return {
+          failedAttempts: Math.max(0, Number(parsed.failedAttempts || 0)),
+          lockoutUntil: Math.max(0, Number(parsed.lockoutUntil || 0)),
+        };
+      }
+    } catch {
+      // Ignore storage error
     }
-  } catch {
-    // Ignore storage error
-  }
-  return { failedAttempts: 0, lockoutUntil: 0 };
+    return { failedAttempts: 0, lockoutUntil: 0 };
+  };
+  const ls = readFrom(typeof localStorage !== 'undefined' ? localStorage : undefined);
+  const ss = readFrom(typeof sessionStorage !== 'undefined' ? sessionStorage : undefined);
+  return {
+    failedAttempts: Math.max(ls.failedAttempts, ss.failedAttempts),
+    lockoutUntil: Math.max(ls.lockoutUntil, ss.lockoutUntil),
+  };
 }
 
 function savePinGuard(guard: PinGuardState): void {
+  const val = JSON.stringify(guard);
   try {
-    const val = JSON.stringify(guard);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(PIN_GUARD_KEY, val);
-    } else if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(PIN_GUARD_KEY, val);
-    }
+    if (typeof localStorage !== 'undefined') localStorage.setItem(PIN_GUARD_KEY, val);
+  } catch {
+    // Ignore
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(PIN_GUARD_KEY, val);
   } catch {
     // Ignore
   }
