@@ -1074,6 +1074,11 @@ export class Tai2Sou3App {
       const text = await target.files[0].text();
       target.value = '';
       (await this.loadSettingsSheets()).openCsvImportOptionsSheet(this.ctx, text);
+    } else if (target.closest('#onboarding-form')) {
+      const form = target.closest<HTMLFormElement>('#onboarding-form');
+      if (form) {
+        (await this.loadOnboarding()).syncOnboardingFormUI(form, this.state, target);
+      }
     }
   }
 
@@ -1084,7 +1089,11 @@ export class Tai2Sou3App {
       (await this.loadOnboarding()).applyOnboardingForm(this.state, form);
       await this.persist('完成初次開帳設定');
       this.render();
-      this.showToast('帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.7！');
+      this.showToast(
+        this.state.accounts.length === 0 && this.state.creditCards.length === 0
+          ? '已進入純記帳模式，隨時點「+」即可記帳！'
+          : '帳本已準備就緒，歡迎使用 LookUp$ 睇數 v5.7！'
+      );
     }
   }
 

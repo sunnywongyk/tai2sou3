@@ -727,6 +727,12 @@ function applyFinanceEvent(state: LedgerState, tx: Transaction, replayedMonthTxs
           }
         }
       }
+    } else if (!tx.accountRef || tx.accountRef === 'none') {
+      tx.accountRef = 'none';
+      tx.isCard = false;
+      if (!tx.accountName) tx.accountName = '純記帳';
+      tx.accountAmount = null;
+      tx.accountCurrency = undefined;
     } else {
       const a = findAcc(accIdFromRef(tx.accountRef));
       if (!a) {
@@ -1591,6 +1597,18 @@ export function editTransaction(
         tx.isCard = true;
         tx.accountName = card.name;
         tx.accountAmount = null;
+      } else if (patch.accountRef === 'none') {
+        tx.accountRef = 'none';
+        tx.isCard = false;
+        tx.accountName = '純記帳';
+        tx.accountAmount = null;
+        tx.accountCurrency = undefined;
+        tx.accountFxRate = undefined;
+        tx.rebateEarned = 0;
+        tx.rebateUnit = undefined;
+        tx.rebateRuleId = null;
+        tx.rebateRuleName = undefined;
+        tx.isPromo = false;
       }
     }
 

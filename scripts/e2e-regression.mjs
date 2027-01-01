@@ -95,9 +95,45 @@ async function run() {
     });
 
     await page.goto(url, { waitUntil: 'networkidle' });
-    // Onboarding lazy view loads cleanly
-    await page.waitForSelector('#onboarding-form, [data-action="load-demo"]', { timeout: 10000 });
+    // Onboarding lazy view loads cleanly with HK preset bank dropdown and Pure Mode option
+    await page.waitForSelector('#onboarding-form select[name="bankPreset"]', { timeout: 10000 });
+    await page.selectOption('#onboarding-form select[name="bankPreset"]', 'vbank_387');
+    await page.waitForTimeout(150);
+    const chosenBankName = await page.inputValue('#onboarding-form input[name="bankName"]');
+    assert(chosenBankName.includes('ZA Bank'), `Expected preset bank name to auto-fill ZA Bank, got: ${chosenBankName}`);
     await assertNoHorizontalOverflow(page, 'Mobile Onboarding');
+
+    // Test Pure Expense Tracker (0 bank accounts) onboarding -> record expense directly
+    const pureCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const purePage = await pureCtx.newPage();
+    purePage.on('pageerror', (err) => errors.push(`[pure pageerror] ${err.message}`));
+    purePage.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`[pure console.error] ${msg.text()}`);
+    });
+    await purePage.goto(url, { waitUntil: 'networkidle' });
+    await purePage.waitForSelector('#onboarding-form input[name="featurePreset"][value="pure"]', { timeout: 10000 });
+    await purePage.check('#onboarding-form input[name="featurePreset"][value="pure"]');
+    await purePage.waitForTimeout(150);
+    const accountsHidden = await purePage.evaluate(() =>
+      document.querySelector('[data-onb-accounts-section]')?.classList.contains('hidden')
+    );
+    assert(accountsHidden, 'Accounts & Cards onboarding section should be hidden in Pure Mode');
+    await purePage.click('#onboarding-form button[type="submit"]');
+    await purePage.waitForSelector('.bottom-nav [data-action="open-add-tx"]', { timeout: 10000 });
+    await purePage.click('.bottom-nav [data-action="open-add-tx"]');
+    await purePage.waitForSelector('.sheet-panel input[name="amount"]', { timeout: 5000 });
+    await purePage.click('.sheet-panel input[name="amount"]');
+    await purePage.waitForSelector('.calc-backdrop', { timeout: 5000 });
+    for (const k of ['4', '5', 'OK']) {
+      await purePage.click(`.calc-backdrop [data-calc-key="${k}"]`);
+    }
+    await purePage.waitForSelector('.calc-backdrop', { state: 'detached', timeout: 5000 });
+    await purePage.fill('.sheet-panel input[name="title"]', 'Pure Mode Coffee');
+    await purePage.click('.sheet-panel button[type="submit"]');
+    await purePage.waitForTimeout(300);
+    const pureDashText = await purePage.textContent('main');
+    assert(pureDashText && pureDashText.includes('Pure Mode Coffee'), 'Pure Mode expense must save & display with 0 bank accounts');
+    await pureCtx.close();
 
     // Load HK Demo Ledger
     await page.click('[data-action="load-demo"]');

@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildHongKongDemoState } from '../src/core/demo.ts';
-import { commitTransaction, createEmptyState, rebuildFinanceState, registerBaseHolding } from '../src/core/ledger.ts';
+import { commitTransaction, createEmptyState, editTransaction, rebuildFinanceState, registerBaseAccount, registerBaseHolding } from '../src/core/ledger.ts';
 import { buildInteractiveTrendSvg, buildNetWorthCurveSvg } from '../src/core/analytics.ts';
 import { renderAssetsView } from '../src/ui/views/assetsView.ts';
 import { renderAnalyticsView } from '../src/ui/views/analyticsView.ts';
 import { renderSettingsView } from '../src/ui/views/settingsView.ts';
+import { renderOnboardingView } from '../src/ui/onboarding.ts';
 import { buildTxFormOptionGroups } from '../src/ui/sheets/txFormHelpers.ts';
 import { buildPdfFromJpegPages } from '../src/core/pdfReport.ts';
 
@@ -184,5 +185,60 @@ describe('Pack L1–L3: End-User Simulation Bugfixes, i18n Polish & Chart Readab
     expect(text.slice(xrefOffset, xrefOffset + 4)).toBe('xref');
     const obj1Offset = text.indexOf('1 0 obj\n');
     expect(text).toContain(`${String(obj1Offset).padStart(10, '0')} 00000 n `);
+  });
+
+  it('Onboarding: renders preset HK bank dropdown and Pure Expense Tracker (no bank account) option', () => {
+    const empty = createEmptyState();
+    const html = renderOnboardingView(empty);
+    expect(html).toContain('name="bankPreset"');
+    expect(html).toContain('value="bank_004"');
+    expect(html).toContain('value="vbank_387"');
+    expect(html).toContain('value="__skip__"');
+    expect(html).toContain('value="__custom__"');
+    expect(html).toContain('name="featurePreset" value="pure"');
+    expect(html).toContain('純記帳模式（無需開設銀行戶口）');
+  });
+
+  it('Pure Ledger Mode: commits, replays, and edits account-less (accountRef="none") expenses & incomes cleanly', () => {
+    const state = createEmptyState();
+    state.onboardingCompleted = true;
+
+    const expRes = commitTransaction(state, {
+      id: 'tx_pure_1',
+      date: '2027-01-01',
+      type: 'expense',
+      title: '早餐咖啡',
+      category: '飲食',
+      amountHKD: 42,
+      accountRef: 'none',
+      accountName: '純記帳',
+    });
+    expect(expRes.ok).toBe(true);
+    expect(state.transactions[0].accountRef).toBe('none');
+    expect(state.transactions[0].amountHKD).toBe(42);
+
+    // Replay stays 100% clean with 0 accounts
+    rebuildFinanceState(state);
+    expect(state.transactions[0]._financeError).toBeUndefined();
+
+    // Later user adds a bank account and binds the pure transaction to it, then switches back to 'none'
+    const bank = {
+      id: 'acc_later',
+      name: 'HSBC',
+      type: 'bank' as const,
+      balance: 1000,
+      currency: 'HKD',
+    };
+    state.accounts.push(bank);
+    registerBaseAccount(state, bank);
+
+    const bindRes = editTransaction(state, 'tx_pure_1', { accountRef: 'acc:acc_later' });
+    expect(bindRes.ok).toBe(true);
+    expect(bank.balance).toBe(958);
+
+    const unbindRes = editTransaction(state, 'tx_pure_1', { accountRef: 'none' });
+    expect(unbindRes.ok).toBe(true);
+    expect(bank.balance).toBe(1000);
+    expect(state.transactions[0].accountRef).toBe('none');
   });
 });

@@ -105,27 +105,38 @@ export function openAddTxSheet(
   const hasCashRebateCards = state.creditCards.some((c) => c.rewardUnit !== '飛行里數' && c.rebateBalance > 0);
   const hasPresetTags = Boolean(preset?.tags && preset.tags.length > 0);
 
-  const modeTabs: Array<[string, string]> = [
-    ['expense', tr(lang, '支出', 'Spend')],
-    ['income', tr(lang, '收入', 'Income')],
-    ['transfer', tr(lang, '轉帳', 'Transfer')],
-    ['repay', tr(lang, '還卡數', 'Repay')],
-    ['cashout', tr(lang, '套現', 'Cashout')],
-    ...(stocksEnabled ? ([['stock', tr(lang, '股票', 'Stocks')]] as Array<[string, string]>) : []),
-  ];
-
-  const advisorHeaderBtnHtml = cardAdvisorEnabled
-    ? `<button type="button" class="btn btn-sm ${startMode === 'expense' ? '' : 'hidden'}" data-open-advisor-from-tx title="${tr(lang, '精明揀卡軍師', 'Smart Card Advisor')}" aria-label="${tr(lang, '開啟精明揀卡軍師', 'Open Smart Card Advisor')}" style="background:var(--accent-soft);color:var(--accent-text);border:1px solid rgba(16,185,129,0.32);border-radius:999px;padding:4px 10px;font-size:11.5px;gap:4px">${svgIcon('award', 'xs')}<span>${tr(lang, '揀卡', 'Best Card')}</span></button>`
-    : '';
-
   const noSourcesYet = state.accounts.length === 0 && state.creditCards.length === 0;
+  const modeTabs: Array<[string, string]> = noSourcesYet
+    ? [
+        ['expense', tr(lang, '支出', 'Spend')],
+        ['income', tr(lang, '收入', 'Income')],
+      ]
+    : [
+        ['expense', tr(lang, '支出', 'Spend')],
+        ['income', tr(lang, '收入', 'Income')],
+        ['transfer', tr(lang, '轉帳', 'Transfer')],
+        ['repay', tr(lang, '還卡數', 'Repay')],
+        ['cashout', tr(lang, '套現', 'Cashout')],
+        ...(stocksEnabled ? ([['stock', tr(lang, '股票', 'Stocks')]] as Array<[string, string]>) : []),
+      ];
+
+  const advisorHeaderBtnHtml =
+    cardAdvisorEnabled && state.creditCards.length > 0
+      ? `<button type="button" class="btn btn-sm ${startMode === 'expense' ? '' : 'hidden'}" data-open-advisor-from-tx title="${tr(lang, '精明揀卡軍師', 'Smart Card Advisor')}" aria-label="${tr(lang, '開啟精明揀卡軍師', 'Open Smart Card Advisor')}" style="background:var(--accent-soft);color:var(--accent-text);border:1px solid rgba(16,185,129,0.32);border-radius:999px;padding:4px 10px;font-size:11.5px;gap:4px">${svgIcon('award', 'xs')}<span>${tr(lang, '揀卡', 'Best Card')}</span></button>`
+      : '';
+
+  const pureSourceOptHtml = `<option value="none">${tr(lang, '不綁定戶口（純記帳）', 'No Account (Simple Record)')}</option>`;
+  const stdAccountSelectOptsHtml = noSourcesYet
+    ? pureSourceOptHtml
+    : `${accOpts}${cardOpts}${pureSourceOptHtml}`;
+
   const noSourcesBannerHtml = noSourcesYet
-    ? `<div class="alert-banner warn" style="margin-bottom:2px">
-        <div class="stack-sm" style="gap:4px">
-          <strong style="font-size:12.5px">${tr(lang, '尚未建立任何戶口或信用卡', 'No accounts or credit cards yet')}</strong>
-          <span class="muted" style="font-size:11.5px">${tr(lang, '請先於「資產」頁建立第一個銀行戶口、電子錢包或信用卡，即可開始記帳。', 'Add your first bank account, e-wallet, or card under Assets to start recording.')}</span>
+    ? `<div class="alert-banner info" style="margin-bottom:2px">
+        <div class="stack-sm" style="gap:2px">
+          <strong style="font-size:12px">${tr(lang, '純記帳模式（未綁定銀行戶口）', 'Simple Mode (No Bank Account Linked)')}</strong>
+          <span class="muted" style="font-size:11px">${tr(lang, '直接輸入金額即可記帳；日後如需追蹤餘額或卡數，隨時到「資產」補加。', 'Just enter an amount to record; add bank accounts or cards anytime under Assets.')}</span>
         </div>
-        <button type="button" class="btn btn-sm btn-primary" data-empty-goto-assets style="flex-shrink:0">${tr(lang, '前往建立', 'Go to Assets')}</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-empty-goto-assets style="flex-shrink:0">${tr(lang, '新增戶口', 'Add Account')}</button>
       </div>`
     : '';
 
@@ -186,9 +197,9 @@ export function openAddTxSheet(
             </label>
           </div>
 
-          <label class="field">
+          <label class="field ${noSourcesYet ? 'hidden' : ''}">
             <span class="field-label" data-std-source-label>${startMode === 'income' ? tr(lang, '入帳來源', 'Deposit To') : tr(lang, '付款來源', 'Pay From')}</span>
-            <select class="select" name="accountRef">${accOpts}${cardOpts}</select>
+            <select class="select" name="accountRef">${stdAccountSelectOptsHtml}</select>
           </label>
 
           <label class="field hidden" data-std-acc-ccy-wrap>
@@ -1734,6 +1745,8 @@ export function openAddTxSheet(
               return;
             }
             accountName = acc.name;
+          } else if (!accRef || accRef === 'none') {
+            accountName = tr(lang, '純記帳', 'Simple Ledger');
           } else {
             ctx.showToast(tr(lang, '請選擇付款／入帳來源', 'Please select a payment or deposit source'), { isError: true });
             return;
@@ -1814,7 +1827,7 @@ export function openAddTxSheet(
             originalAmount: rawVal,
             txFxRate: ccy === 'HKD' ? 1 : Number((grossHKD / rawVal).toFixed(6)),
             fxFeeHKD,
-            accountRef: accRef,
+            accountRef: accRef || 'none',
             accountName,
             accountCurrency: stdAccCcy,
             isCard: accRef.startsWith('card:'),

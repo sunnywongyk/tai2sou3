@@ -75,6 +75,7 @@ export function openEditTxSheet(ctx: AppContext, txId: string): void {
             `<option value="card:${escapeHtml(c.id)}" ${tx.accountRef === `card:${c.id}` ? 'selected' : ''}>[${cardTag}] ${escapeHtml(displayCardName(c.name, lang))}</option>`
         )
       : []),
+    `<option value="none" ${!tx.accountRef || tx.accountRef === 'none' ? 'selected' : ''}>${tr(lang, '不綁定戶口（純記帳）', 'No Account (Simple Record)')}</option>`,
   ].join('');
 
   const canEditTransferAccounts = tx._financeEngineVersion === 1 && tx.type === 'transfer';
